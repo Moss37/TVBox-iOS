@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP=".build/Build/Products/Release-iphonesimulator/TVBox.app"
-UDID="${SIM_UDID:-$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1)}"
+UDID="${SIM_UDID:-$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1 || true)}"
 
 echo "==> xcodebuild (Release, derivedDataPath=.build)"
 xcodebuild -workspace TVBox.xcworkspace -scheme TVBox \

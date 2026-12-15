@@ -2,10 +2,13 @@
 # 准备 Kernarium Android 运行时 Framework (KRuntime_Android_6_18_4K.framework 等)
 #
 # 用法:
-#   1) 从官方 Release IPA 极速提取（推荐，免去本地编译内核与 Mesa 依赖）:
+#   1) 从官方 Release 自动下载最新 Andarium IPA 并提取运行库（支持断点续传）:
+#      ./scripts/setup-kernarium-runtime.sh --download-latest
+#
+#   2) 从本地已下载的官方 Release IPA 极速提取:
 #      ./scripts/setup-kernarium-runtime.sh --from-ipa /path/to/Andarium-1.3-20.ipa
 #
-#   2) 从 ThirdParty/Kernarium 源码本地构建:
+#   3) 从 ThirdParty/Kernarium 源码本地构建:
 #      ./scripts/setup-kernarium-runtime.sh --from-source --sdk device
 #      ./scripts/setup-kernarium-runtime.sh --from-source --sdk simulator
 #
@@ -28,6 +31,10 @@ SDK="device"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --download-latest)
+      MODE="download"
+      shift
+      ;;
     --from-ipa)
       MODE="ipa"
       IPA_PATH="${2:-}"
@@ -53,6 +60,24 @@ done
 
 [[ -n "$MODE" ]] || usage
 mkdir -p "$OUT_DIR"
+
+if [[ "$MODE" == "download" ]]; then
+  CACHE_DIR="$ROOT_DIR/.build/kernarium-cache"
+  mkdir -p "$CACHE_DIR"
+  echo "==> 查询 imxieyi/Kernarium 最新 Release IPA 链接..."
+  IPA_URL="$(curl -fsSL 'https://api.github.com/repos/imxieyi/Kernarium/releases/latest' | python3 -c "import sys, json
+r = json.load(sys.stdin)
+for a in r.get('assets', []):
+    if a['name'].endswith('.ipa'):
+        print(a['browser_download_url'])
+        break
+")"
+  [[ -n "$IPA_URL" ]] || { echo "错误: 未能从 GitHub Release 获取 Andarium IPA 链接" >&2; exit 1; }
+  IPA_PATH="$CACHE_DIR/$(basename "$IPA_URL")"
+  echo "==> 下载 $IPA_URL -> $IPA_PATH (支持断点续传)..."
+  curl -fL -C - -o "$IPA_PATH" "$IPA_URL"
+  MODE="ipa"
+fi
 
 if [[ "$MODE" == "ipa" ]]; then
   [[ -f "$IPA_PATH" ]] || { echo "错误: 找不到 IPA 文件: $IPA_PATH" >&2; exit 1; }
