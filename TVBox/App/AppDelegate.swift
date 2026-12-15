@@ -9,20 +9,31 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         LogManager.setup()
         LogManager.lifecycle(String(describing: Self.self), #function)
-        window = UIWindow(frame: UIScreen.main.bounds)
-        window?.overrideUserInterfaceStyle = .dark
+        return true
+    }
+
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let cfg = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        cfg.delegateClass = SceneDelegate.self
+        return cfg
+    }
+
+    func attachAndLaunch(in windowScene: UIWindowScene) -> UIWindow {
+        let win = UIWindow(windowScene: windowScene)
+        win.overrideUserInterfaceStyle = .dark
+        self.window = win
 
         let defaults = UserDefaults.standard
         if let vod = defaults.string(forKey: "api_url"), !vod.isEmpty {
-            // 已配置 → 直接进主页
             showMain()
         } else {
-            // 首次启动 → 显示配置引导页
             showInitialConfig()
         }
 
-        window?.makeKeyAndVisible()
-        return true
+        win.makeKeyAndVisible()
+        return win
     }
 
     func showInitialConfig() {
@@ -65,5 +76,22 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 NotificationCenter.default.post(name: .configDidReload, object: nil)
             }
         }
+    }
+}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene,
+               willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
+            self.window = appDelegate.attachAndLaunch(in: windowScene)
+        }
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        LocalSpiderVMManager.shared.suspendIfRunning()
     }
 }

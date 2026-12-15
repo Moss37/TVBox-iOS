@@ -9,23 +9,24 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         LogManager.setup()
         LogManager.lifecycle(String(describing: Self.self), #function)
-        window = UIWindow(frame: UIScreen.main.bounds)
-        window?.overrideUserInterfaceStyle = .dark
-
-        // 启动不弹配置引导页(安卓同):有配置就后台加载,没有则由用户在 设置 里手动配置。
-        //
-        // PORT_PARITY_PLAN P6 定论 —— iPad **有意**不接入共享的 `InitialConfigViewController`
-        // (它只被 TVBox/App/AppDelegate 引用,在 Pad 目标里是死代码):
-        //   · 引导页唯一独有的能力是「最近使用 top3」,iPad 上已由首页「配置」chip →
-        //     `ConfigManageViewController`(订阅历史/多仓线路)+ 设置 →「配置历史」覆盖,且上限 20 条 > 引导页的 10 条;
-        //   · 空配置时首页本身就提示「暂无数据\n请在设置中配置接口地址」,不存在无路可走的死角;
-        //   · 平板是常驻横屏、可随时开设置的大屏形态,开屏拦一层模态弹窗反而比安卓原版更重。
-        // 若日后要改主意:在此处判断 `api_url` 为空 → `window?.rootViewController = InitialConfigViewController()`,
-        // 该页成功后会自己调用 `showMain()`,无需其他改动。
-        showMain()
-
-        window?.makeKeyAndVisible()
         return true
+    }
+
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let cfg = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        cfg.delegateClass = SceneDelegate.self
+        return cfg
+    }
+
+    func attachAndLaunch(in windowScene: UIWindowScene) -> UIWindow {
+        let win = UIWindow(windowScene: windowScene)
+        win.overrideUserInterfaceStyle = .dark
+        self.window = win
+        showMain()
+        win.makeKeyAndVisible()
+        return win
     }
 
     /// iPad 版仅横屏(plist 已限制,这里兜底)
@@ -64,5 +65,22 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 NotificationCenter.default.post(name: .configDidReload, object: nil)
             }
         }
+    }
+}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene,
+               willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
+            self.window = appDelegate.attachAndLaunch(in: windowScene)
+        }
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        LocalSpiderVMManager.shared.suspendIfRunning()
     }
 }
