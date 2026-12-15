@@ -114,6 +114,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
                             vc.previewTapPlayerArea()
                         }
+                    } else if action == "fullscreenMenu" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+                            vc.previewShowFullscreenMenu()
+                        }
                     }
                 }
                 rootVC = vc

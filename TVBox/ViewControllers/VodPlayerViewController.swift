@@ -10,66 +10,158 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     var onToggleFullscreen: (() -> Void)?
     var onPlayRequested: (() -> Void)?
     var onProgress: ((Double) -> Void)?
+    var onPrevEpisode: (() -> Void)?
     var onNextEpisode: (() -> Void)?
+    var onRefresh: (() -> Void)?
+    var onReplay: (() -> Void)?
+    var onSelectEpisode: ((Int) -> Void)?
+    var onSelectParse: ((Int) -> Void)?
 
+    private let isLive: Bool
+    private var currentEngineType: PlayerEngine
     private var engine: PlaybackEngine
+
+    // ── 手势与全屏影视仓风格控制层 ──
     private let interactionView = UIView()
-    private let controlsView = PlayerControlsView()
-    private let topPanel = PlayerChromeView()
-    private let transportPanel = PlayerChromeView()
+    private let controlsView = UIView()
+
+    // 顶部信息栏（左上：剧名+分辨率，右上：时钟+网速）
+    private let topBarContainer = UIView()
     private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
-    private let pipButton = UIButton(type: .system)
-    private let fullscreenButton = UIButton(type: .system)
-    private let routePicker = AVRoutePickerView()
-    private let backwardButton = UIButton(type: .system)
-    private let playButton = UIButton(type: .system)
-    private let forwardButton = UIButton(type: .system)
-    private let nextButton = UIButton(type: .system)
+    private let resolutionLabel = UILabel()
+    private let clockLabel = UILabel()
+    private let topSpeedLabel = UILabel()
+
+    // 屏幕中央暂停/进度胶囊（确认键暂停样式：空心圆播放/暂停图标 + 01:01 / 45:33）
+    private let centerPauseCard = UIButton(type: .custom)
+    private let centerPauseIcon = UIImageView()
+    private let centerPauseTimeLabel = UILabel()
+
+    // 底部两行功能条 + 进度条（完全对齐影视仓）
+    private let bottomPanel = UIView()
+    private let actionScroll = UIScrollView()
+    private let actionStack = UIStackView()
+    private let parseScroll = UIScrollView()
+    private let parseStack = UIStackView()
     private let progressSlider = UISlider()
     private let elapsedLabel = UILabel()
-    private let remainingLabel = UILabel()
+    private let totalLabel = UILabel()
+
+    // 底部功能按钮引用（用于动态刷新文字状态）
+    private let nextBtn = VodControlTileButton(title: "下集", highlighted: true)
+    private let prevBtn = VodControlTileButton(title: "上集")
+    private let refreshBtn = VodControlTileButton(title: "刷新")
+    private let replayBtn = VodControlTileButton(title: "重播")
+    private let episodesBtn = VodControlTileButton(title: "选集")
+    private let speedBtn = VodControlTileButton(title: "x1.0")
+    private let engineBtn = VodControlTileButton(title: "系统")
+    private let decodeBtn = VodControlTileButton(title: "硬解")
+    private let introBtn = VodControlTileButton(title: "片头00:00")
+    private let outroBtn = VodControlTileButton(title: "片尾00:00")
+    private let scaleBtn = VodControlTileButton(title: "默认")
+    private let exitFullBtn = VodControlTileButton(title: "退出全屏")
+
+    // 全屏选集浮层
+    private let episodePickerOverlay = UIView()
+    private let episodePickerGrid: UICollectionView = {
+        let l = UICollectionViewFlowLayout()
+        l.minimumInteritemSpacing = 8
+        l.minimumLineSpacing = 8
+        l.sectionInset = UIEdgeInsets(top: 12, left: 16, bottom: 16, right: 16)
+        let cv = UICollectionView(frame: .zero, collectionViewLayout: l)
+        cv.backgroundColor = .clear
+        cv.register(FullscreenEpisodeCell.self, forCellWithReuseIdentifier: "ep")
+        return cv
+    }()
+    private let episodePickerTitle = UILabel()
+
+    // 播放区 Loading（居中白色大菊花 + 提示文案 + 实时网速）
     private let loadingStack = UIStackView()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let loadingTipLabel = UILabel()
     private let loadingSpeedLabel = UILabel()
-    private var speedTimer: Timer?
-    private var lastRxBytes: UInt64 = 0
+
+    // 错误提示层
     private let errorView = UIView()
     private let errorLabel = UILabel()
     private let retryButton = UIButton(type: .system)
+
+    // 播放状态与数据上下文
     private var pictureInPictureController: AVPictureInPictureController?
     private var pictureInPictureObservation: NSKeyValueObservation?
     private var progressTimer: Timer?
+    private var speedTimer: Timer?
+    private var lastRxBytes: UInt64 = 0
+    private var currentSpeedText: String = "0K/s"
     private var hideControlsWorkItem: DispatchWorkItem?
     private var pendingURL: URL?
     private var retryAction: (() -> Void)?
     private var pendingResumeTime: Double = 0
-    /// 引擎失败后是否已自动换引擎重试过(每个 URL 只兜底一次,防循环)
     private var engineFallbackUsed = false
-    /// 最近一次 load 的 headers,失败兜底换引擎时原样带上
     private var currentHeaders: [String: String] = [:]
-    private var controlsVisible = true
+    private var controlsVisible = false
     private var isScrubbing = false
-    private(set) var presentationMode: PresentationMode = .embedded
+    private var userPaused = false
+    private var hasNextEp = false
+    private var hasPrevEp = false
+    private var episodeTitles: [String] = []
+    private var selectedEpisodeIndex: Int = 0
+    private var parseNames: [String] = []
+    private var selectedParseIndex: Int = 0
 
+    // 播放参数状态（真实生效）
+    private let rateOptions: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+    private var rateIndex: Int = 2 // 1.0
+    private let scaleOptions: [String] = ["默认", "16:9", "4:3", "填充", "原始", "裁剪"]
+    private var scaleIndex: Int = 0
+    private var hardwareDecode: Bool = true
+    private var introSkipSec: Double = 0
+    private var outroSkipSec: Double = 0
+    private var didAutoSkipOutro = false
+
+    private(set) var presentationMode: PresentationMode = .embedded
     var currentTime: Double { engine.currentTime }
 
-    /// isLive: 直播类源（虎牙直播js 等）从首页/详情进来时，播放器容器仍是点播播放器，
-    /// 但内容是直播流，播放内核应跟随「直播播放器」设置（PLAY_TYPE_LIVE），否则切了直播内核不生效。
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard presentationMode == .fullscreen else { return nil }
+        return [
+            UIKeyCommand(input: " ", modifierFlags: [], action: #selector(handleConfirmPauseKey)),
+            UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleConfirmPauseKey)),
+            UIKeyCommand(input: "m", modifierFlags: [], action: #selector(handleMenuKey)),
+            UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(skipBackward)),
+            UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(skipForward)),
+            UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleEscapeKey)),
+        ]
+    }
+
     init(isLive: Bool = false) {
+        self.isLive = isLive
         var selected = PlayerEngine(rawValue: UserDefaults.standard.integer(forKey: isLive ? HawkConfig.PLAY_TYPE_LIVE : HawkConfig.PLAY_TYPE_VOD)) ?? .system
-        // AVPlayer 无法播放 FLV 直播流：直播源默认内核若落在 system，退回 VLC
         if isLive && selected == .system { selected = .vlc }
-        switch selected {
-        case .system: engine = SystemPlaybackEngine()
-        case .vlc: engine = VLCPlaybackEngine()
-        case .ijk: engine = IJKPlaybackEngine()
-        }
+        self.currentEngineType = selected
+        self.engine = Self.makeEngine(selected)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private static func makeEngine(_ type: PlayerEngine) -> PlaybackEngine {
+        switch type {
+        case .system: return SystemPlaybackEngine()
+        case .vlc: return VLCPlaybackEngine()
+        case .ijk: return IJKPlaybackEngine()
+        }
+    }
+
+    private static func engineDisplayName(_ type: PlayerEngine) -> String {
+        switch type {
+        case .system: return "系统"
+        case .vlc: return "VLC"
+        case .ijk: return "IJK"
+        }
+    }
 
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
@@ -94,15 +186,46 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             height: stackSize.height
         )
         errorView.frame = view.bounds
+        episodePickerOverlay.frame = view.bounds
+        layoutEpisodePicker()
+    }
+
+    // MARK: - Public API
+
+    func configureContext(
+        episodes: [String],
+        selectedEpisodeIndex: Int,
+        parses: [String],
+        selectedParseIndex: Int
+    ) {
+        loadViewIfNeeded()
+        self.episodeTitles = episodes
+        self.selectedEpisodeIndex = selectedEpisodeIndex
+        self.hasPrevEp = selectedEpisodeIndex > 0
+        self.hasNextEp = selectedEpisodeIndex + 1 < episodes.count
+        self.parseNames = parses
+        self.selectedParseIndex = selectedParseIndex
+        prevBtn.isEnabled = hasPrevEp
+        prevBtn.alpha = hasPrevEp ? 1 : 0.45
+        nextBtn.isEnabled = hasNextEp
+        nextBtn.alpha = hasNextEp ? 1 : 0.45
+        rebuildParseRow()
+        episodePickerGrid.reloadData()
     }
 
     func load(url: URL, title: String, subtitle: String, resumeAt seconds: Double = 0, hasNextEpisode: Bool = false, headers: [String: String] = [:]) {
         loadViewIfNeeded()
         engineFallbackUsed = false
+        didAutoSkipOutro = false
+        userPaused = false
         currentHeaders = headers
         ensureEngineForHeaders(headers)
         pendingURL = url
-        pendingResumeTime = max(0, seconds)
+        pendingResumeTime = max(seconds, introSkipSec)
+        hasNextEp = hasNextEpisode
+        nextBtn.isEnabled = hasNextEp
+        nextBtn.alpha = hasNextEp ? 1 : 0.45
+
         let reqHeaders = headers
         retryAction = { [weak self] in
             guard let self, let url = self.pendingURL else { return }
@@ -110,50 +233,41 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             self.engine.load(url: url, headers: reqHeaders)
             self.engine.play()
         }
-        titleLabel.text = title
-        subtitleLabel.text = subtitle
-        nextButton.isHidden = !hasNextEpisode
+        titleLabel.text = subtitle.isEmpty ? title : "\(title) \(subtitle)"
+        resolutionLabel.text = ""
         showLoading(tip: "正在缓冲…")
+        applyEngineSettings()
         engine.load(url: url, headers: headers)
         engine.play()
-    }
-
-    /// 需要自定义 HTTP header 的流(如网盘 CDN 的 Video-Auth cookie / Referer)AVPlayer 无法携带,
-    /// 通用规则:这类流一律切到 VLC 承载(VLC 支持 http-cookie / http-referrer),不特判任何源。
-    private func ensureEngineForHeaders(_ headers: [String: String]) {
-        guard !headers.isEmpty, engine is SystemPlaybackEngine else { return }
-        pictureInPictureController?.stopPictureInPicture()
-        pictureInPictureController = nil
-        pictureInPictureObservation = nil
-        engine.stop()
-        engine.view.removeFromSuperview()
-        engine = VLCPlaybackEngine()
-        setupEngine()
     }
 
     func setPresentationMode(_ mode: PresentationMode) {
         presentationMode = mode
         loadViewIfNeeded()
-        fullscreenButton.setImage(
-            UIImage(systemName: mode == .fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"),
-            for: .normal
-        )
-        titleLabel.isHidden = mode == .embedded
-        subtitleLabel.isHidden = mode == .embedded
         // 对齐影视仓：详情页小窗预览态不显示播放控制条，点击小窗直接进入全屏；全屏态才展示完整控制条
         controlsView.isHidden = mode == .embedded
+        episodePickerOverlay.isHidden = true
         if mode == .fullscreen {
+            startSpeedMonitor()
+            becomeFirstResponder()
             setControlsVisible(false, animated: false)
+            updateCenterPauseCardVisibility()
         } else {
             hideControlsWorkItem?.cancel()
             controlsVisible = false
             controlsView.alpha = 0
             controlsView.isUserInteractionEnabled = false
+            centerPauseCard.isHidden = true
+            if loadingStack.isHidden { stopSpeedMonitor() }
         }
         view.setNeedsLayout()
     }
 
-    func pause() { engine.pause(); updateControlState() }
+    func pause() {
+        userPaused = true
+        engine.pause()
+        updateControlState()
+    }
 
     func reset() {
         hideControlsWorkItem?.cancel()
@@ -161,17 +275,17 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         progressTimer = nil
         stopLoadingOverlay()
         errorView.isHidden = true
+        episodePickerOverlay.isHidden = true
         pendingURL = nil
         pendingResumeTime = 0
         retryAction = nil
+        userPaused = false
         engine.stop()
         progressSlider.value = 0
         elapsedLabel.text = "00:00"
-        remainingLabel.text = "--:--"
+        totalLabel.text = "00:00"
+        centerPauseTimeLabel.text = "00:00 / 00:00"
         updateControlState()
-        if presentationMode == .fullscreen {
-            setControlsVisible(true, animated: true)
-        }
     }
 
     func beginLoading(tip: String = "正在获取播放信息") {
@@ -200,12 +314,66 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         engine.stop()
     }
 
+    #if DEBUG
+    /// 模拟器预览验证辅助：直接展示影视仓全屏控制面板与暂停胶囊样式。
+    func previewShowFullscreenMenuAndPause(elapsed: Double = 61, total: Double = 2733, resolution: String = "[ 1920 X 800 ]") {
+        loadViewIfNeeded()
+        stopLoadingOverlay()
+        userPaused = true
+        resolutionLabel.text = resolution
+        elapsedLabel.text = formatTime(elapsed)
+        totalLabel.text = formatTime(total)
+        progressSlider.value = total > 0 ? Float(elapsed / total) : 0
+        centerPauseTimeLabel.text = "\(formatTime(elapsed)) / \(formatTime(total))"
+        centerPauseIcon.image = UIImage(systemName: "play.circle")
+        updateClockAndSpeedLabels()
+        setControlsVisible(true, animated: false)
+        hideControlsWorkItem?.cancel()
+        centerPauseCard.isHidden = false
+    }
+    #endif
+
+    // MARK: - Engine Management
+
+    private func ensureEngineForHeaders(_ headers: [String: String]) {
+        guard !headers.isEmpty, engine is SystemPlaybackEngine else { return }
+        switchEngine(to: .vlc, reloadCurrent: false)
+    }
+
+    private func switchEngine(to targetType: PlayerEngine, reloadCurrent: Bool) {
+        let resume = max(engine.currentTime, pendingResumeTime)
+        pictureInPictureController?.stopPictureInPicture()
+        pictureInPictureController = nil
+        pictureInPictureObservation = nil
+        engine.stop()
+        engine.view.removeFromSuperview()
+        currentEngineType = targetType
+        engine = Self.makeEngine(targetType)
+        engineBtn.setTitle(Self.engineDisplayName(targetType), for: .normal)
+        setupEngine()
+        applyEngineSettings()
+        if reloadCurrent, let url = pendingURL {
+            pendingResumeTime = resume
+            showLoading(tip: "正在切换内核…")
+            engine.load(url: url, headers: currentHeaders)
+            engine.play()
+        }
+    }
+
+    private func applyEngineSettings() {
+        engine.playbackRate = rateOptions[rateIndex]
+        engine.hardwareDecode = hardwareDecode
+        let scale = scaleOptions[scaleIndex]
+        engine.aspectRatio = (scale == "默认") ? nil : scale
+        speedBtn.setTitle(String(format: "x%.2g", rateOptions[rateIndex]), for: .normal)
+        engineBtn.setTitle(Self.engineDisplayName(currentEngineType), for: .normal)
+        decodeBtn.setTitle(hardwareDecode ? "硬解" : "软解", for: .normal)
+        scaleBtn.setTitle(scale, for: .normal)
+    }
+
     private func setupEngine() {
         engine.view.frame = view.bounds
         engine.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        // 引擎视图永远垫底:首次 viewDidLoad 时 addSubview 等价,但 ensureEngineForHeaders / handleEngineFailure
-        // 会在运行时重建引擎再调 setupEngine,若用 addSubview 会把新引擎视图盖到 interactionView/controlsView
-        // 之上,吞掉点按手势与按钮事件(控制菜单出不来、点了没用)。插到最底层保证控制层永远可点。
         view.insertSubview(engine.view, at: 0)
         engine.onReady = { [weak self] in
             guard let self else { return }
@@ -215,12 +383,12 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             }
             self.stopLoadingOverlay()
             self.errorView.isHidden = true
-            self.engine.play()
+            self.applyEngineSettings()
+            if !self.userPaused {
+                self.engine.play()
+            }
             self.startProgressUpdates()
             self.updateControlState()
-            if self.presentationMode == .fullscreen {
-                self.setControlsVisible(true, animated: true)
-            }
         }
         engine.onFailure = { [weak self] in self?.handleEngineFailure() }
 
@@ -236,6 +404,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         }
     }
 
+    // MARK: - Controls Setup（对照影视仓全屏控制与暂停样式）
+
     private func setupControls() {
         interactionView.backgroundColor = .clear
         interactionView.frame = view.bounds
@@ -243,49 +413,127 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         view.addSubview(interactionView)
 
         controlsView.backgroundColor = .clear
+        controlsView.alpha = 0
+        controlsView.isUserInteractionEnabled = false
         view.addSubview(controlsView)
-        controlsView.addSubview(topPanel)
-        controlsView.addSubview(transportPanel)
 
-        configureButton(pipButton, symbol: "pip.enter", action: #selector(togglePictureInPicture))
-        configureButton(fullscreenButton, symbol: "arrow.up.left.and.arrow.down.right", action: #selector(toggleFullscreen))
-        topPanel.contentView.addSubview(pipButton)
-        topPanel.contentView.addSubview(fullscreenButton)
-        topPanel.setVerticalSeparators([52])
+        // 1. 顶部信息栏
+        topBarContainer.backgroundColor = .clear
+        controlsView.addSubview(topBarContainer)
 
         titleLabel.textColor = .white
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
-        controlsView.addSubview(titleLabel)
-        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.7)
-        subtitleLabel.font = .systemFont(ofSize: 12)
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        controlsView.addSubview(subtitleLabel)
+        topBarContainer.addSubview(titleLabel)
 
-        configureButton(backwardButton, symbol: "gobackward.15", action: #selector(skipBackward))
-        configureButton(playButton, symbol: "play.fill", action: #selector(togglePlayback))
-        configureButton(forwardButton, symbol: "goforward.15", action: #selector(skipForward))
-        configureButton(nextButton, symbol: "forward.end.fill", action: #selector(nextEpisode))
-        routePicker.tintColor = .white
-        routePicker.activeTintColor = .white
-        routePicker.prioritizesVideoDevices = true
-        [routePicker, backwardButton, playButton, forwardButton, nextButton].forEach {
-            transportPanel.contentView.addSubview($0)
+        resolutionLabel.textColor = UIColor.white.withAlphaComponent(0.9)
+        resolutionLabel.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular)
+        topBarContainer.addSubview(resolutionLabel)
+
+        clockLabel.textColor = .white
+        clockLabel.font = .monospacedDigitSystemFont(ofSize: 15.5, weight: .medium)
+        clockLabel.textAlignment = .right
+        topBarContainer.addSubview(clockLabel)
+
+        topSpeedLabel.textColor = UIColor.white.withAlphaComponent(0.85)
+        topSpeedLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        topSpeedLabel.textAlignment = .right
+        topBarContainer.addSubview(topSpeedLabel)
+
+        // 2. 屏幕正中央暂停/进度胶囊（即使收起底部菜单，暂停态也独立显示！）
+        centerPauseCard.backgroundColor = UIColor.black.withAlphaComponent(0.52)
+        centerPauseCard.layer.cornerRadius = 10
+        centerPauseCard.clipsToBounds = true
+        centerPauseCard.isHidden = true
+        centerPauseCard.addTarget(self, action: #selector(togglePlayback), for: .touchUpInside)
+        view.addSubview(centerPauseCard)
+
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 24, weight: .regular)
+        centerPauseIcon.image = UIImage(systemName: "play.circle", withConfiguration: iconCfg)
+        centerPauseIcon.tintColor = .white
+        centerPauseIcon.contentMode = .scaleAspectFit
+        centerPauseIcon.isUserInteractionEnabled = false
+        centerPauseCard.addSubview(centerPauseIcon)
+
+        centerPauseTimeLabel.text = "00:00 / 00:00"
+        centerPauseTimeLabel.textColor = .white
+        centerPauseTimeLabel.font = .monospacedDigitSystemFont(ofSize: 16, weight: .medium)
+        centerPauseTimeLabel.isUserInteractionEnabled = false
+        centerPauseCard.addSubview(centerPauseTimeLabel)
+
+        // 3. 底部控制面板（半透明黑底 + 2行横滑按钮 + 蓝色进度条）
+        bottomPanel.backgroundColor = UIColor.black.withAlphaComponent(0.76)
+        controlsView.addSubview(bottomPanel)
+
+        actionScroll.showsHorizontalScrollIndicator = false
+        actionStack.axis = .horizontal
+        actionStack.spacing = 6
+        actionStack.alignment = .fill
+        actionScroll.addSubview(actionStack)
+        bottomPanel.addSubview(actionScroll)
+
+        nextBtn.addTarget(self, action: #selector(nextEpisode), for: .touchUpInside)
+        prevBtn.addTarget(self, action: #selector(prevEpisode), for: .touchUpInside)
+        refreshBtn.addTarget(self, action: #selector(refreshEpisode), for: .touchUpInside)
+        replayBtn.addTarget(self, action: #selector(replayEpisode), for: .touchUpInside)
+        episodesBtn.addTarget(self, action: #selector(openEpisodePicker), for: .touchUpInside)
+        speedBtn.addTarget(self, action: #selector(cyclePlaybackRate), for: .touchUpInside)
+        engineBtn.addTarget(self, action: #selector(cyclePlayerEngine), for: .touchUpInside)
+        decodeBtn.addTarget(self, action: #selector(toggleHardwareDecode), for: .touchUpInside)
+        introBtn.addTarget(self, action: #selector(toggleIntroSkip), for: .touchUpInside)
+        outroBtn.addTarget(self, action: #selector(toggleOutroSkip), for: .touchUpInside)
+        scaleBtn.addTarget(self, action: #selector(cycleAspectRatio), for: .touchUpInside)
+        exitFullBtn.addTarget(self, action: #selector(toggleFullscreen), for: .touchUpInside)
+
+        [nextBtn, prevBtn, refreshBtn, replayBtn, episodesBtn, speedBtn,
+         engineBtn, decodeBtn, introBtn, outroBtn, scaleBtn, exitFullBtn].forEach {
+            actionStack.addArrangedSubview($0)
         }
 
-        progressSlider.minimumTrackTintColor = .white
-        progressSlider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.25)
+        parseScroll.showsHorizontalScrollIndicator = false
+        parseStack.axis = .horizontal
+        parseStack.spacing = 6
+        parseStack.alignment = .fill
+        parseScroll.addSubview(parseStack)
+        bottomPanel.addSubview(parseScroll)
+
+        progressSlider.minimumTrackTintColor = UIColor(hex: "1E88E5")
+        progressSlider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.28)
+        progressSlider.thumbTintColor = UIColor(hex: "1E88E5")
         progressSlider.addTarget(self, action: #selector(scrubbingBegan), for: .touchDown)
         progressSlider.addTarget(self, action: #selector(scrubbingChanged), for: .valueChanged)
         progressSlider.addTarget(self, action: #selector(scrubbingEnded), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        transportPanel.contentView.addSubview(progressSlider)
-        [elapsedLabel, remainingLabel].forEach {
-            $0.textColor = UIColor.white.withAlphaComponent(0.9)
-            $0.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            transportPanel.contentView.addSubview($0)
-        }
-        remainingLabel.textAlignment = .right
+        bottomPanel.addSubview(progressSlider)
 
+        elapsedLabel.text = "00:00"
+        elapsedLabel.textColor = .white
+        elapsedLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        bottomPanel.addSubview(elapsedLabel)
+
+        totalLabel.text = "00:00"
+        totalLabel.textColor = .white
+        totalLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        totalLabel.textAlignment = .right
+        bottomPanel.addSubview(totalLabel)
+
+        // 4. 全屏选集浮层
+        episodePickerOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.86)
+        episodePickerOverlay.isHidden = true
+        let dismissTap = UITapGestureRecognizer(target: self, action: #selector(closeEpisodePicker))
+        dismissTap.cancelsTouchesInView = false
+        episodePickerOverlay.addGestureRecognizer(dismissTap)
+        view.addSubview(episodePickerOverlay)
+
+        episodePickerTitle.text = "选集"
+        episodePickerTitle.textColor = .white
+        episodePickerTitle.font = .systemFont(ofSize: 16, weight: .semibold)
+        episodePickerOverlay.addSubview(episodePickerTitle)
+
+        episodePickerGrid.dataSource = self
+        episodePickerGrid.delegate = self
+        episodePickerOverlay.addSubview(episodePickerGrid)
+
+        // 5. Loading 层（白色大菊花 + 提示文案 + 实时网速）
         loadingStack.axis = .vertical
         loadingStack.alignment = .center
         loadingStack.spacing = 6
@@ -310,6 +558,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         loadingStack.addArrangedSubview(loadingSpeedLabel)
         view.addSubview(loadingStack)
 
+        // 6. 错误层
         errorView.backgroundColor = UIColor.black.withAlphaComponent(0.78)
         errorView.isHidden = true
         view.addSubview(errorView)
@@ -324,59 +573,112 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         retryButton.layer.cornerRadius = 6
         retryButton.addTarget(self, action: #selector(retry), for: .touchUpInside)
         errorView.addSubview(retryButton)
+
+        applyEngineSettings()
         updateControlState()
     }
 
     private func setupGestures() {
-        let tap = UITapGestureRecognizer(target: self, action: #selector(toggleControls))
-        tap.cancelsTouchesInView = false
-        interactionView.addGestureRecognizer(tap)
+        let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
+        singleTap.cancelsTouchesInView = false
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.cancelsTouchesInView = false
+        singleTap.require(toFail: doubleTap)
+        interactionView.addGestureRecognizer(singleTap)
+        interactionView.addGestureRecognizer(doubleTap)
     }
 
-    private func configureButton(_ button: UIButton, symbol: String, action: Selector) {
-        let configuration = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
-        button.setImage(UIImage(systemName: symbol, withConfiguration: configuration), for: .normal)
-        button.tintColor = .white
-        button.addTarget(self, action: action, for: .touchUpInside)
+    private func rebuildParseRow() {
+        parseStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (idx, name) in parseNames.enumerated() {
+            let btn = VodControlTileButton(title: name, isParseSelected: idx == selectedParseIndex)
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(parseButtonTapped(_:)), for: .touchUpInside)
+            parseStack.addArrangedSubview(btn)
+        }
+        parseScroll.isHidden = parseNames.isEmpty
+        view.setNeedsLayout()
     }
 
     private func layoutControls() {
         let safe = view.safeAreaInsets
-        let side = max(10, safe.left + 8)
-        let top = max(8, safe.top + 6)
-        let panelHeight: CGFloat = 48
-        topPanel.frame = CGRect(x: side, y: top, width: 104, height: panelHeight)
-        pipButton.frame = CGRect(x: 0, y: 0, width: 52, height: panelHeight)
-        fullscreenButton.frame = CGRect(x: 52, y: 0, width: 52, height: panelHeight)
-        topPanel.updateCornerRadius()
+        let side = max(16, safe.left + 8)
+        let rightSide = max(16, safe.right + 8)
+        let top = max(10, safe.top + 6)
+        let W = view.bounds.width
+        let H = view.bounds.height
 
-        titleLabel.frame = CGRect(x: topPanel.frame.maxX + 12, y: top + 4,
-                                  width: max(0, view.bounds.width - topPanel.frame.maxX - side - 12), height: 20)
-        subtitleLabel.frame = CGRect(x: titleLabel.frame.minX, y: titleLabel.frame.maxY,
-                                     width: titleLabel.frame.width, height: 17)
+        // 顶部栏
+        topBarContainer.frame = CGRect(x: 0, y: top, width: W, height: 48)
+        let clockW: CGFloat = 110
+        titleLabel.frame = CGRect(x: side, y: 0, width: max(120, W - side - rightSide - clockW - 12), height: 22)
+        resolutionLabel.frame = CGRect(x: side, y: 23, width: titleLabel.frame.width, height: 18)
+        clockLabel.frame = CGRect(x: W - rightSide - clockW, y: 0, width: clockW, height: 22)
+        topSpeedLabel.frame = CGRect(x: W - rightSide - clockW, y: 23, width: clockW, height: 18)
 
-        let bottom = max(8, safe.bottom + 6)
-        let height: CGFloat = presentationMode == .fullscreen ? 86 : 76
-        transportPanel.frame = CGRect(x: side, y: view.bounds.height - bottom - height,
-                                      width: view.bounds.width - side * 2, height: height)
-        transportPanel.updateCornerRadius()
+        // 中央暂停/进度胶囊
+        let timeW = (centerPauseTimeLabel.text as NSString?)?.size(withAttributes: [.font: centerPauseTimeLabel.font!]).width ?? 100
+        let cardW = max(168, 20 + 26 + 10 + ceil(timeW) + 20)
+        let cardH: CGFloat = 54
+        centerPauseCard.frame = CGRect(x: (W - cardW) / 2, y: (H - cardH) / 2, width: cardW, height: cardH)
+        centerPauseIcon.frame = CGRect(x: 18, y: (cardH - 26) / 2, width: 26, height: 26)
+        centerPauseTimeLabel.frame = CGRect(x: centerPauseIcon.frame.maxX + 10, y: 0, width: cardW - centerPauseIcon.frame.maxX - 24, height: cardH)
 
-        let width = transportPanel.bounds.width
-        // 时长可能带小时(如 "-2:43:00"),48pt 会截断显示省略号;加宽到 64pt 容纳 "H:MM:SS" 完整值
-        elapsedLabel.frame = CGRect(x: 12, y: 5, width: 64, height: 22)
-        remainingLabel.frame = CGRect(x: width - 76, y: 5, width: 64, height: 22)
-        progressSlider.frame = CGRect(x: 80, y: 4, width: max(0, width - 160), height: 24)
-        let buttonY: CGFloat = 29
-        let buttonHeight = height - buttonY
-        let buttonWidth = width / 5
-        [routePicker, backwardButton, playButton, forwardButton, nextButton].enumerated().forEach { index, button in
-            button.frame = CGRect(x: CGFloat(index) * buttonWidth, y: buttonY,
-                                  width: buttonWidth, height: buttonHeight)
+        // 底部面板
+        let hasParses = !parseNames.isEmpty
+        let rowH: CGFloat = 32
+        let sliderRowH: CGFloat = 28
+        let bottomPad = max(8, safe.bottom + 4)
+        let panelH: CGFloat = 10 + rowH + (hasParses ? (6 + rowH) : 0) + 8 + sliderRowH + bottomPad
+        bottomPanel.frame = CGRect(x: 0, y: H - panelH, width: W, height: panelH)
+
+        var y: CGFloat = 10
+        actionScroll.frame = CGRect(x: side, y: y, width: W - side - rightSide, height: rowH)
+        let actionSize = actionStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        actionStack.frame = CGRect(x: 0, y: 0, width: actionSize.width, height: rowH)
+        actionScroll.contentSize = CGSize(width: actionSize.width, height: rowH)
+        y += rowH
+
+        if hasParses {
+            y += 6
+            parseScroll.frame = CGRect(x: side, y: y, width: W - side - rightSide, height: rowH)
+            let parseSize = parseStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            parseStack.frame = CGRect(x: 0, y: 0, width: parseSize.width, height: rowH)
+            parseScroll.contentSize = CGSize(width: parseSize.width, height: rowH)
+            y += rowH
         }
 
-        errorLabel.frame = CGRect(x: 24, y: view.bounds.midY - 38, width: view.bounds.width - 48, height: 42)
-        retryButton.frame = CGRect(x: view.bounds.midX - 38, y: view.bounds.midY + 10, width: 76, height: 34)
+        y += 8
+        let timeColW: CGFloat = 52
+        elapsedLabel.frame = CGRect(x: side, y: y, width: timeColW, height: sliderRowH)
+        totalLabel.frame = CGRect(x: W - rightSide - timeColW, y: y, width: timeColW, height: sliderRowH)
+        progressSlider.frame = CGRect(
+            x: elapsedLabel.frame.maxX + 8,
+            y: y,
+            width: max(40, totalLabel.frame.minX - elapsedLabel.frame.maxX - 16),
+            height: sliderRowH
+        )
+
+        errorLabel.frame = CGRect(x: 24, y: H / 2 - 38, width: W - 48, height: 42)
+        retryButton.frame = CGRect(x: W / 2 - 38, y: H / 2 + 10, width: 76, height: 34)
     }
+
+    private func layoutEpisodePicker() {
+        let safe = view.safeAreaInsets
+        let side = max(24, safe.left + 16)
+        let W = view.bounds.width
+        let H = view.bounds.height
+        episodePickerTitle.frame = CGRect(x: side, y: max(16, safe.top + 10), width: W - side * 2, height: 26)
+        episodePickerGrid.frame = CGRect(
+            x: side - 16,
+            y: episodePickerTitle.frame.maxY + 8,
+            width: W - (side - 16) * 2,
+            height: max(80, H - episodePickerTitle.frame.maxY - 20)
+        )
+    }
+
+    // MARK: - Loading / Speed / Error
 
     private func showLoading(tip: String = "正在获取播放信息") {
         errorView.isHidden = true
@@ -392,21 +694,23 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     }
 
     private func stopLoadingOverlay() {
-        stopSpeedMonitor()
+        if presentationMode == .embedded { stopSpeedMonitor() }
         loadingIndicator.stopAnimating()
         loadingStack.isHidden = true
     }
 
     private func startSpeedMonitor() {
+        if speedTimer != nil { return }
         lastRxBytes = Self.currentInterfaceRxBytes()
-        loadingSpeedLabel.text = "0K/s"
-        speedTimer?.invalidate()
+        currentSpeedText = "0K/s"
+        updateClockAndSpeedLabels()
         speedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             let now = Self.currentInterfaceRxBytes()
             let delta = now >= self.lastRxBytes ? (now - self.lastRxBytes) : 0
             self.lastRxBytes = now
-            self.loadingSpeedLabel.text = Self.formatSpeed(bytesPerSec: delta)
+            self.currentSpeedText = Self.formatSpeed(bytesPerSec: delta)
+            self.updateClockAndSpeedLabels()
         }
     }
 
@@ -415,7 +719,18 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         speedTimer = nil
     }
 
-    /// 统计当前设备非回环网卡的累计接收字节数，用于计算实时加载网速（对齐影视仓 `39K/s` / `1.2M/s` 显示）。
+    private func updateClockAndSpeedLabels() {
+        loadingSpeedLabel.text = currentSpeedText
+        topSpeedLabel.text = currentSpeedText
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        clockLabel.text = df.string(from: Date())
+        let sz = engine.videoSize
+        if sz.width > 0 && sz.height > 0 {
+            resolutionLabel.text = "[ \(Int(sz.width)) X \(Int(sz.height)) ]"
+        }
+    }
+
     private static func currentInterfaceRxBytes() -> UInt64 {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return 0 }
@@ -438,9 +753,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     private static func formatSpeed(bytesPerSec: UInt64) -> String {
         let kb = Double(bytesPerSec) / 1024.0
-        if kb >= 1024.0 {
-            return String(format: "%.1fM/s", kb / 1024.0)
-        }
+        if kb >= 1024.0 { return String(format: "%.1fM/s", kb / 1024.0) }
         return String(format: "%.0fK/s", kb)
     }
 
@@ -452,9 +765,6 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         view.bringSubviewToFront(errorView)
     }
 
-    /// 引擎失败通用兜底:IJK 的 ffmpeg 未编入 crypto 协议,AES-128 HLS 段会按 crypto+https:// 打开而失败;
-    /// AVPlayer/VLC 原生支持 AES-128 HLS。当前引擎播 m3u8 失败时,换一个能播的引擎重试一次,不特判任何源。
-    /// 有自定义 header 时退 VLC(AVPlayer 无法携带,见 ensureEngineForHeaders),无 header 退系统播放器。
     private func handleEngineFailure() {
         guard let url = pendingURL, !engineFallbackUsed else {
             showError("播放失败，请检查线路或切换播放器内核")
@@ -466,48 +776,50 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             showError("播放失败，请检查线路或切换播放器内核")
             return
         }
-        let target: PlaybackEngine
+        let target: PlayerEngine
         if engine is IJKPlaybackEngine {
-            target = currentHeaders.isEmpty ? SystemPlaybackEngine() : VLCPlaybackEngine()
+            target = currentHeaders.isEmpty ? .system : .vlc
         } else if engine is SystemPlaybackEngine {
-            target = VLCPlaybackEngine()
+            target = .vlc
         } else {
-            // VLC 已是最全的兜底,不再换
             showError("播放失败，请检查线路或切换播放器内核")
             return
         }
         engineFallbackUsed = true
-        pictureInPictureController?.stopPictureInPicture()
-        pictureInPictureController = nil
-        pictureInPictureObservation = nil
-        engine.stop()
-        engine.view.removeFromSuperview()
-        engine = target
-        setupEngine()
-        showLoading()
-        engine.load(url: url, headers: currentHeaders)
-        engine.play()
+        tvboxLog("播放器兜底切换", "\(type(of: engine)) → \(target) (\(url.lastPathComponent))")
+        switchEngine(to: target, reloadCurrent: true)
     }
+
+    // MARK: - Progress Updates
 
     private func startProgressUpdates() {
         progressTimer?.invalidate()
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.updateProgress()
+            self?.refreshProgress()
         }
-        updateProgress()
     }
 
-    private func updateProgress() {
-        guard !isScrubbing else { return }
-        let duration = engine.duration
+    private func refreshProgress() {
         let current = engine.currentTime
-        let seekable = duration > 0
-        progressSlider.isEnabled = seekable
-        progressSlider.value = seekable ? Float(min(1, current / duration)) : 0
-        elapsedLabel.text = formatTime(current)
-        remainingLabel.text = seekable ? "−\(formatTime(max(0, duration - current)))" : "--:--"
+        let duration = engine.duration
         onProgress?(current)
+
+        if !isScrubbing {
+            progressSlider.value = duration > 0 ? Float(min(1, max(0, current / duration))) : 0
+            elapsedLabel.text = formatTime(current)
+            totalLabel.text = duration > 0 ? formatTime(duration) : "00:00"
+            centerPauseTimeLabel.text = "\(formatTime(current)) / \(duration > 0 ? formatTime(duration) : "00:00")"
+        }
+        updateClockAndSpeedLabels()
         updateControlState()
+
+        // 片尾自动跳过并切下一集
+        if outroSkipSec > 0 && duration > outroSkipSec + 5 && !didAutoSkipOutro && hasNextEp {
+            if duration - current <= outroSkipSec {
+                didAutoSkipOutro = true
+                onNextEpisode?()
+            }
+        }
     }
 
     private func formatTime(_ seconds: Double) -> String {
@@ -519,75 +831,310 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     }
 
     private func updateControlState() {
-        playButton.setImage(UIImage(systemName: engine.isPlaying ? "pause.fill" : "play.fill"), for: .normal)
-        pipButton.isEnabled = pictureInPictureController?.isPictureInPicturePossible == true
-        pipButton.alpha = pipButton.isEnabled ? 1 : 0.42
+        let playing = engine.isPlaying && !userPaused
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 24, weight: .regular)
+        centerPauseIcon.image = UIImage(systemName: playing ? "pause.circle" : "play.circle", withConfiguration: iconCfg)
+        updateCenterPauseCardVisibility()
+    }
+
+    private func updateCenterPauseCardVisibility() {
+        guard presentationMode == .fullscreen else {
+            centerPauseCard.isHidden = true
+            return
+        }
+        // 暂停态或菜单展开态均显示中央暂停/进度胶囊（对齐影视仓）
+        let show = (userPaused || controlsVisible) && loadingStack.isHidden && errorView.isHidden && episodePickerOverlay.isHidden
+        centerPauseCard.isHidden = !show
+        if show {
+            view.bringSubviewToFront(centerPauseCard)
+            view.setNeedsLayout()
+        }
     }
 
     private func setControlsVisible(_ visible: Bool, animated: Bool) {
         hideControlsWorkItem?.cancel()
         controlsVisible = visible
         controlsView.isUserInteractionEnabled = visible
+        if visible { updateClockAndSpeedLabels() }
         let changes: () -> Void = { [weak self] in self?.controlsView.alpha = visible ? 1 : 0 }
         animated
             ? UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState], animations: changes)
             : changes()
-        if visible { scheduleControlsHide() }
+        updateCenterPauseCardVisibility()
+        if visible && !userPaused { scheduleControlsHide() }
     }
 
     private func scheduleControlsHide() {
         hideControlsWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in self?.setControlsVisible(false, animated: true) }
         hideControlsWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: workItem)
     }
 
-    @objc private func toggleControls() {
+    // MARK: - Actions & Gestures
+
+    @objc private func handleSingleTap() {
         if presentationMode == .embedded {
             onToggleFullscreen?()
             return
         }
         setControlsVisible(!controlsVisible, animated: true)
     }
+
+    @objc private func handleDoubleTap() {
+        guard presentationMode == .fullscreen else {
+            onToggleFullscreen?()
+            return
+        }
+        togglePlayback()
+    }
+
+    @objc private func handleMenuKey() {
+        guard presentationMode == .fullscreen else { return }
+        if !episodePickerOverlay.isHidden {
+            closeEpisodePicker()
+            return
+        }
+        setControlsVisible(!controlsVisible, animated: true)
+    }
+
+    @objc private func handleConfirmPauseKey() {
+        guard presentationMode == .fullscreen else { return }
+        togglePlayback()
+    }
+
+    @objc private func handleEscapeKey() {
+        if !episodePickerOverlay.isHidden {
+            closeEpisodePicker()
+        } else if controlsVisible {
+            setControlsVisible(false, animated: true)
+        } else {
+            onToggleFullscreen?()
+        }
+    }
+
     @objc private func togglePlayback() {
-        LogManager.action(String(describing: Self.self), "播放/暂停: \(engine.isPlaying ? "暂停" : "播放")")
         guard pendingURL != nil else {
             onPlayRequested?()
             return
         }
-        engine.isPlaying ? engine.pause() : engine.play()
+        if engine.isPlaying && !userPaused {
+            userPaused = true
+            engine.pause()
+            hideControlsWorkItem?.cancel()
+            LogManager.action(String(describing: Self.self), "播放/暂停: 暂停")
+        } else {
+            userPaused = false
+            engine.play()
+            if controlsVisible { scheduleControlsHide() }
+            LogManager.action(String(describing: Self.self), "播放/暂停: 播放")
+        }
         updateControlState()
+    }
+
+    @objc private func skipBackward() {
+        engine.seek(to: max(0, engine.currentTime - 15))
+        if presentationMode == .fullscreen { setControlsVisible(true, animated: true) }
+    }
+
+    @objc private func skipForward() {
+        let target = engine.duration > 0 ? min(engine.duration, engine.currentTime + 15) : (engine.currentTime + 15)
+        engine.seek(to: target)
+        if presentationMode == .fullscreen { setControlsVisible(true, animated: true) }
+    }
+
+    @objc private func nextEpisode() {
+        guard hasNextEp else { return }
+        LogManager.action(String(describing: Self.self), "下一集")
+        onNextEpisode?()
         scheduleControlsHide()
     }
-    @objc private func skipBackward() { engine.seek(to: engine.currentTime - 15); scheduleControlsHide() }
-    @objc private func skipForward() { engine.seek(to: engine.currentTime + 15); scheduleControlsHide() }
-    @objc private func nextEpisode() {
-        LogManager.action(String(describing: Self.self), "下一集")
-        onNextEpisode?(); scheduleControlsHide()
+
+    @objc private func prevEpisode() {
+        guard hasPrevEp else { return }
+        LogManager.action(String(describing: Self.self), "上一集")
+        onPrevEpisode?()
+        scheduleControlsHide()
     }
+
+    @objc private func refreshEpisode() {
+        LogManager.action(String(describing: Self.self), "刷新播放")
+        onRefresh?()
+        scheduleControlsHide()
+    }
+
+    @objc private func replayEpisode() {
+        LogManager.action(String(describing: Self.self), "重播")
+        if let onReplay {
+            onReplay()
+        } else {
+            engine.seek(to: 0)
+            userPaused = false
+            engine.play()
+        }
+        scheduleControlsHide()
+    }
+
+    @objc private func openEpisodePicker() {
+        guard !episodeTitles.isEmpty else { return }
+        setControlsVisible(false, animated: false)
+        episodePickerOverlay.isHidden = false
+        view.bringSubviewToFront(episodePickerOverlay)
+        episodePickerGrid.reloadData()
+    }
+
+    @objc private func closeEpisodePicker() {
+        episodePickerOverlay.isHidden = true
+        updateCenterPauseCardVisibility()
+    }
+
+    @objc private func cyclePlaybackRate() {
+        rateIndex = (rateIndex + 1) % rateOptions.count
+        applyEngineSettings()
+        scheduleControlsHide()
+    }
+
+    @objc private func cyclePlayerEngine() {
+        let order: [PlayerEngine] = [.system, .vlc, .ijk]
+        let curIdx = order.firstIndex(of: currentEngineType) ?? 0
+        let next = order[(curIdx + 1) % order.count]
+        UserDefaults.standard.set(next.rawValue, forKey: isLive ? HawkConfig.PLAY_TYPE_LIVE : HawkConfig.PLAY_TYPE_VOD)
+        switchEngine(to: next, reloadCurrent: true)
+        scheduleControlsHide()
+    }
+
+    @objc private func toggleHardwareDecode() {
+        hardwareDecode.toggle()
+        applyEngineSettings()
+        if let url = pendingURL {
+            pendingResumeTime = engine.currentTime
+            showLoading(tip: "正在切换解码…")
+            engine.load(url: url, headers: currentHeaders)
+            engine.play()
+        }
+        scheduleControlsHide()
+    }
+
+    @objc private func toggleIntroSkip() {
+        if introSkipSec > 0 {
+            introSkipSec = 0
+        } else {
+            introSkipSec = max(0, engine.currentTime)
+        }
+        introBtn.setTitle("片头\(formatTime(introSkipSec))", for: .normal)
+        view.setNeedsLayout()
+        scheduleControlsHide()
+    }
+
+    @objc private func toggleOutroSkip() {
+        if outroSkipSec > 0 {
+            outroSkipSec = 0
+        } else if engine.duration > engine.currentTime {
+            outroSkipSec = max(0, engine.duration - engine.currentTime)
+        }
+        outroBtn.setTitle("片尾\(formatTime(outroSkipSec))", for: .normal)
+        view.setNeedsLayout()
+        scheduleControlsHide()
+    }
+
+    @objc private func cycleAspectRatio() {
+        scaleIndex = (scaleIndex + 1) % scaleOptions.count
+        applyEngineSettings()
+        scheduleControlsHide()
+    }
+
+    @objc private func parseButtonTapped(_ sender: UIButton) {
+        selectedParseIndex = sender.tag
+        rebuildParseRow()
+        onSelectParse?(sender.tag)
+        scheduleControlsHide()
+    }
+
     @objc private func toggleFullscreen() { onToggleFullscreen?() }
-    @objc private func retry() {
-        retryAction?()
-    }
+    @objc private func retry() { retryAction?() }
     @objc private func scrubbingBegan() { isScrubbing = true; hideControlsWorkItem?.cancel() }
     @objc private func scrubbingChanged() {
         let target = engine.duration * Double(progressSlider.value)
         elapsedLabel.text = formatTime(target)
-        remainingLabel.text = "−\(formatTime(max(0, engine.duration - target)))"
+        centerPauseTimeLabel.text = "\(formatTime(target)) / \(formatTime(engine.duration))"
     }
     @objc private func scrubbingEnded() {
         isScrubbing = false
         engine.seek(to: engine.duration * Double(progressSlider.value))
-        scheduleControlsHide()
-    }
-    @objc private func togglePictureInPicture() {
-        guard let controller = pictureInPictureController, controller.isPictureInPicturePossible else { return }
-        LogManager.action(String(describing: Self.self), "画中画: \(controller.isPictureInPictureActive ? "关闭" : "开启")")
-        controller.isPictureInPictureActive ? controller.stopPictureInPicture() : controller.startPictureInPicture()
+        if !userPaused { scheduleControlsHide() }
     }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         setControlsVisible(false, animated: true)
+    }
+}
+
+// MARK: - 全屏选集网格 DataSource / Delegate
+
+extension VodPlayerViewController: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+    func collectionView(_ cv: UICollectionView, numberOfItemsInSection section: Int) -> Int { episodeTitles.count }
+
+    func collectionView(_ cv: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = cv.dequeueReusableCell(withReuseIdentifier: "ep", for: indexPath) as! FullscreenEpisodeCell
+        cell.configure(title: episodeTitles[indexPath.item], selected: indexPath.item == selectedEpisodeIndex)
+        return cell
+    }
+
+    func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let cols: CGFloat = 6
+        let totalSpacing = 16 * 2 + 8 * (cols - 1)
+        let w = floor((cv.bounds.width - totalSpacing) / cols)
+        return CGSize(width: max(60, w), height: 38)
+    }
+
+    func collectionView(_ cv: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        selectedEpisodeIndex = indexPath.item
+        closeEpisodePicker()
+        onSelectEpisode?(indexPath.item)
+    }
+}
+
+// MARK: - 影视仓全屏底部控制按钮与选集 Cell
+
+private final class VodControlTileButton: UIButton {
+    init(title: String, highlighted: Bool = false, isParseSelected: Bool = false) {
+        super.init(frame: .zero)
+        setTitle(title, for: .normal)
+        titleLabel?.font = .systemFont(ofSize: 13.5, weight: .medium)
+        layer.cornerRadius = 5
+        clipsToBounds = true
+        contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        if highlighted {
+            backgroundColor = UIColor(hex: "007AFF")
+            setTitleColor(.white, for: .normal)
+        } else {
+            backgroundColor = UIColor(white: 0.17, alpha: 0.92)
+            setTitleColor(isParseSelected ? UIColor(hex: "17C5C5") : .white, for: .normal)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+private final class FullscreenEpisodeCell: UICollectionViewCell {
+    private let titleLabel = UILabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = UIColor(white: 0.16, alpha: 0.95)
+        contentView.layer.cornerRadius = 6
+        contentView.layer.borderWidth = 1
+        contentView.layer.borderColor = UIColor.clear.cgColor
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        titleLabel.textAlignment = .center
+        titleLabel.frame = contentView.bounds
+        titleLabel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.addSubview(titleLabel)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(title: String, selected: Bool) {
+        titleLabel.text = title
+        titleLabel.textColor = selected ? UIColor(hex: "17C5C5") : .white
+        contentView.layer.borderColor = selected ? UIColor.white.cgColor : UIColor.clear.cgColor
     }
 }
 
@@ -637,7 +1184,6 @@ final class VodPlayerFullscreenHostViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidAppear(animated)
-        // 模态 overFullScreen 呈现后强制重估状态栏外观(否则部分机型/iPad 上 prefersStatusBarHidden 不生效)。
         setNeedsStatusBarAppearanceUpdate()
         guard !didAnimateIn else { return }
         didAnimateIn = true
@@ -662,6 +1208,8 @@ final class VodPlayerFullscreenHostViewController: UIViewController {
             playerView.center = CGPoint(x: self.view.bounds.midX, y: self.view.bounds.midY)
             playerView.transform = rotatesToLandscape ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
             playerView.layoutIfNeeded()
+        } completion: { [weak self] _ in
+            self?.playerViewController.becomeFirstResponder()
         }
     }
 

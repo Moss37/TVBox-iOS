@@ -176,11 +176,31 @@ final class DetailViewController: UIViewController {
         vodPlayerViewController.onToggleFullscreen = { [weak self] in self?.tapPrimary() }
         vodPlayerViewController.onPlayRequested = { [weak self] in self?.startPlay() }
         vodPlayerViewController.onProgress = { [weak self] seconds in self?.resumeSec = seconds }
+        vodPlayerViewController.onPrevEpisode = { [weak self] in
+            guard let self, self.selectedEpisodeIdx > 0 else { return }
+            self.selectEpisode(index: self.selectedEpisodeIdx - 1)
+        }
         vodPlayerViewController.onNextEpisode = { [weak self] in
             guard let self, let info = self.vodInfo else { return }
             let next = self.selectedEpisodeIdx + 1
             guard next < info.currentEpisodes.count else { return }
             self.selectEpisode(index: next)
+        }
+        vodPlayerViewController.onRefresh = { [weak self] in
+            guard let self else { return }
+            self.selectEpisode(index: max(0, self.selectedEpisodeIdx), resumeAt: self.resumeSec)
+        }
+        vodPlayerViewController.onReplay = { [weak self] in
+            guard let self else { return }
+            self.selectEpisode(index: max(0, self.selectedEpisodeIdx), resumeAt: 0)
+        }
+        vodPlayerViewController.onSelectEpisode = { [weak self] idx in
+            self?.selectEpisode(index: idx)
+        }
+        vodPlayerViewController.onSelectParse = { [weak self] parseIdx in
+            guard let self else { return }
+            self.selectedParseIdx = parseIdx
+            self.selectEpisode(index: max(0, self.selectedEpisodeIdx), resumeAt: self.resumeSec)
         }
 
         // 右侧信息栏 + 底部 4 彩色胶囊按钮（对齐影视仓 DetailActivity 布局）
@@ -285,6 +305,19 @@ final class DetailViewController: UIViewController {
     func previewSelectEpisode(_ index: Int) { selectEpisode(index: index) }
     func previewSelectFlag(_ index: Int) { selectFlag(index) }
     func previewTapPlayerArea() { tapPrimary() }
+    func previewShowFullscreenMenu() {
+        tapPrimary()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            self.vodPlayerViewController.configureContext(
+                episodes: (self.vodInfo?.playUrlMap[self.selectedFlag] ?? []).map(\.name),
+                selectedEpisodeIndex: self.selectedEpisodeIdx,
+                parses: ["超级解析", "测试", "JY", "菜妮丝", "虾米", "冰豆", "bl解析", "777", "CK", "杰森"],
+                selectedParseIndex: 0
+            )
+            self.vodPlayerViewController.previewShowFullscreenMenuAndPause()
+        }
+    }
     #endif
 
     private func loadDetail() async {
@@ -328,6 +361,19 @@ final class DetailViewController: UIViewController {
         infoPanel.setWide(wide)
     }
 
+    private var selectedParseIdx = 0
+
+    private func syncPlayerContext() {
+        let eps = (vodInfo?.playUrlMap[selectedFlag] ?? []).map(\.name)
+        let parses = ApiConfig.shared.parseBeanList.map(\.name)
+        vodPlayerViewController.configureContext(
+            episodes: eps,
+            selectedEpisodeIndex: selectedEpisodeIdx,
+            parses: parses,
+            selectedParseIndex: min(selectedParseIdx, max(0, parses.count - 1))
+        )
+    }
+
     private func refreshUI() {
         let sourceName = SourceNameCache.shared.get(video.sourceKey) ?? ""
         infoPanel.configure(video: video, vodInfo: vodInfo, sourceName: sourceName,
@@ -336,6 +382,7 @@ final class DetailViewController: UIViewController {
         flagView.isHidden = (vodInfo?.playFlags.count ?? 0) <= 1
         episodeBox.setEpisodes(vodInfo?.playUrlMap[selectedFlag] ?? [],
                                selectedIndex: selectedEpisodeIdx, reversed: isReversed)
+        syncPlayerContext()
         updateActionBar()
     }
 
@@ -1052,6 +1099,7 @@ final class DetailViewController: UIViewController {
         episodeBox.setEpisodes(vodInfo?.playUrlMap[selectedFlag] ?? [],
                                selectedIndex: index, reversed: isReversed)
         infoPanel.setPlayUrl(currentEpisodeURL())
+        syncPlayerContext()
         guard index < info.currentEpisodes.count else { return }
         hasStartedPlayback = true
 
@@ -1133,10 +1181,9 @@ final class DetailViewController: UIViewController {
     private func selectFlag(_ idx: Int) {
         guard let info = vodInfo, idx < info.playFlags.count else { return }
         let newFlag = info.playFlags[idx]
-        guard newFlag != selectedFlag else { return }
         LogManager.action(String(describing: Self.self), "切换片源: \(newFlag)")
 
-        // 对齐影视仓切源逻辑：优先按当前集数名称匹配，其次保持当前集索引（超出则 clamp 到末尾），并自动起播新来源
+        // 对齐影视仓切源逻辑：无论切换到新来源还是再次点击当前来源，都自动匹配/保持当前集数并重新尝试解析播放
         let oldEpisodes = info.playUrlMap[selectedFlag] ?? []
         let oldEpisodeName = (selectedEpisodeIdx >= 0 && selectedEpisodeIdx < oldEpisodes.count)
             ? oldEpisodes[selectedEpisodeIdx].name : nil
@@ -1157,9 +1204,10 @@ final class DetailViewController: UIViewController {
         flagView.setFlags(info.playFlags, selected: selectedFlag)
         episodeBox.setEpisodes(newEpisodes, selectedIndex: targetIdx, reversed: isReversed)
         infoPanel.setPlayUrl(currentEpisodeURL())
+        syncPlayerContext()
 
         if !newEpisodes.isEmpty {
-            // 保留当前播放进度 resumeSec，无缝切源续播
+            // 保留当前播放进度 resumeSec，无缝切源重新尝试播放
             selectEpisode(index: targetIdx, resumeAt: resumeSec)
         } else {
             hasStartedPlayback = false

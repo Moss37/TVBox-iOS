@@ -18,6 +18,8 @@ protocol PlaybackEngine: AnyObject {
     var aspectRatio: String? { get set }
     /// 是否启用硬件解码（VLC avcodec-hw / IJK videotoolbox）；默认 true。
     var hardwareDecode: Bool { get set }
+    /// 播放倍速（0.5 ~ 2.0）；默认 1.0。
+    var playbackRate: Float { get set }
     /// 当前视频画面尺寸(点);未知为 .zero。用于直播左上角分辨率显示。
     var videoSize: CGSize { get }
     /// 当前下载速度(字节/秒);未知为 0。用于直播右下角网速显示。
@@ -45,6 +47,11 @@ final class SystemPlaybackEngine: PlaybackEngine {
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
     var hardwareDecode: Bool = true
+    var playbackRate: Float = 1.0 {
+        didSet {
+            if isPlaying { player?.rate = playbackRate }
+        }
+    }
     private var player: AVPlayer?
     private var statusObservation: NSKeyValueObservation?
 
@@ -125,7 +132,10 @@ final class SystemPlaybackEngine: PlaybackEngine {
         }
     }
 
-    func play() { player?.play() }
+    func play() {
+        player?.play()
+        if playbackRate != 1.0 { player?.rate = playbackRate }
+    }
     func pause() { player?.pause() }
     func seek(to seconds: Double) {
         player?.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600),
@@ -148,6 +158,11 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
     var hardwareDecode: Bool = true
+    var playbackRate: Float = 1.0 {
+        didSet {
+            if isPlaying { mediaPlayer.rate = playbackRate }
+        }
+    }
     private let mediaPlayer = VLCMediaPlayer()
     private var didBecomeReady = false
     /// 用户播放意图:play() 置真 / pause() stop() 置假。VLC 对直播流常在 .buffering 状态下持续渲染,
@@ -273,7 +288,11 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
         mediaPlayer.media = media
     }
 
-    func play() { wantsPlayback = true; mediaPlayer.play() }
+    func play() {
+        wantsPlayback = true
+        mediaPlayer.play()
+        if playbackRate != 1.0 { mediaPlayer.rate = playbackRate }
+    }
     func pause() { wantsPlayback = false; mediaPlayer.pause() }
     func seek(to seconds: Double) {
         let total = duration
@@ -321,6 +340,11 @@ final class IJKPlaybackEngine: PlaybackEngine {
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
     var hardwareDecode: Bool = true
+    var playbackRate: Float = 1.0 {
+        didSet {
+            if isPlaying { mediaPlayer?.playbackRate = playbackRate }
+        }
+    }
     private var mediaPlayer: IJKFFMoviePlayerController?
     private var notificationTokens: [NSObjectProtocol] = []
     private var muted = false
@@ -419,7 +443,10 @@ final class IJKPlaybackEngine: PlaybackEngine {
         player.prepareToPlay()
     }
 
-    func play() { mediaPlayer?.play() }
+    func play() {
+        mediaPlayer?.play()
+        if playbackRate != 1.0 { mediaPlayer?.playbackRate = playbackRate }
+    }
     func pause() { mediaPlayer?.pause() }
     func seek(to seconds: Double) { mediaPlayer?.currentPlaybackTime = max(0, seconds) }
     func stop() { releasePlayer() }
