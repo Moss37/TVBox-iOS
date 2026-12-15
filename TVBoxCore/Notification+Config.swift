@@ -7,4 +7,6 @@ extension Notification.Name {
     /// 直播页(读 liveChannelGroupList)据此刷新——否则 configDidReload 发出时
     /// 直播列表还是空的,parseLives 完成后再更新就没有通知可刷新了。
     static let liveChannelsDidLoad = Notification.Name("tvbox.liveChannelsDidLoad")
+    /// 内置 Android 虚拟机状态变更通知（设置页、状态栏据此刷新）。
+    static let spiderVMStateDidChange = Notification.Name("tvbox.spiderVMStateDidChange")
 }

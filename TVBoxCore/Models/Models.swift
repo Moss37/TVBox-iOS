@@ -35,6 +35,15 @@ struct HawkConfig {
     /// 默认 Spider 代理地址(Route A:Mac 上网关 8090,LAN IP)。
     /// 改部署时只需改这一处;模拟器与局域网内真机共用。
     static let SPIDER_PROXY_DEFAULT = "http://192.168.1.19:8090"
+    /// Spider 代理模式: "remote" (外部代理) / "embedded_vm" (内置 Android 虚拟机)
+    static let SPIDER_PROXY_MODE = "spider_proxy_mode"
+    /// 内置 Android 虚拟机无头镜像下载地址（rootfs.erofs）
+    static let SPIDER_VM_IMAGE_URL = "spider_vm_image_url"
+    /// 内置 Android 虚拟机内存预算（MB，0 表示按设备物理内存自动决策）
+    static let SPIDER_VM_RAM_MB = "spider_vm_ram_mb"
+    /// 内置 Android 虚拟机宿主机映射端口（默认 9090，与 worker-android 同号避免 URL 改写）
+    static let SPIDER_VM_PORT = "spider_vm_port"
+    static let SPIDER_VM_DEFAULT_PORT = 9090
     static let ALI_TOKEN = "ali_token"
     /// 自定网盘排序的当前选择(网盘配置卡选中后本地记录,对齐安卓 jar 持久化选择)。
     static let PAN_SORT_ORDER = "pan_sort_order"

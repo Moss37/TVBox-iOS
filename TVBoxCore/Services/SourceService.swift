@@ -431,9 +431,13 @@ actor SourceService {
     // MARK: - Spider Proxy
 
     private func resolveSpider(_ source: SourceBean, method: String, extra: [String: Any] = [:]) async throws -> String {
-        let proxyUrl = UserDefaults.standard.string(forKey: "spider_proxy_url") ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let mode = LocalSpiderVMManager.currentMode
+        if mode == .embeddedVM {
+            try await LocalSpiderVMManager.shared.ensureRunning()
+        }
+        let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
         guard !proxyUrl.isEmpty else {
-            throw SourceError.parse("type=3 (JAR/Spider) 源需要配置 Spider 代理地址\n请在 设置 → Spider代理地址 中填入代理服务 URL")
+            throw SourceError.parse("type=3 (JAR/Spider) 源需要配置 Spider 代理地址\n请在 设置 → Spider代理地址 中填入代理服务 URL，或切换为内置 Android 虚拟机模式")
         }
 
         // Android semantics: jar is the executable JAR URL; ext is only the
@@ -533,7 +537,7 @@ extension SourceService {
 extension SourceService {
     /// 同步阿里云盘 Token 到网关(token.txt),与设置页"配置阿里云盘 Token"一致。
     static func syncAliToken(_ token: String) {
-        let base = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
         guard let url = URL(string: base + "/api/token") else { return }
         var request = URLRequest(url: url); request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -544,7 +548,7 @@ extension SourceService {
     /// 清空 worker 的 spider 缓存。jar 的 spider 按 sourceKey 缓存、`init` 只跑一次,
     /// 扫码拿到新 token 后必须清一次,下一次请求才会用带 token 的 ext 重新 init。
     static func clearSpiderCache() {
-        let base = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
         guard let url = URL(string: base + "/api/spider/clear") else { return }
         var request = URLRequest(url: url); request.httpMethod = "POST"
         URLSession.shared.dataTask(with: request).resume()

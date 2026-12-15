@@ -279,8 +279,8 @@ class ApiConfig: ObservableObject {
         if let saved = defaults.string(forKey: "home_api"), let found = srcs.first(where: { $0.key == saved }) {
             homeSourceBean = found
         } else {
-            // 默认首页源：优先选不需要代理的（type≠3），配置了代理后才选 type=3
-            let hasProxy = (defaults.string(forKey: "spider_proxy_url") ?? HawkConfig.SPIDER_PROXY_DEFAULT).isEmpty == false
+            // 默认首页源：优先选不需要代理的（type≠3），配置了代理（含内置 VM）后才选 type=3
+            let hasProxy = LocalSpiderVMManager.hasAvailableProxy
             // Always prefer non-Spider sources; fall back to type=3 only if proxy is available
             let preferred = srcs.first(where: { $0.type != 3 }) ?? (hasProxy ? srcs.first(where: { $0.type == 3 }) : nil) ?? srcs.first
             homeSourceBean = preferred

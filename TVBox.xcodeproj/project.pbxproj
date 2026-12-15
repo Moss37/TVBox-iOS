@@ -15,6 +15,10 @@
 		05C9E21999C78C70DBD73110 /* Notification+Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */; };
 		05EADC9B5590EF9332DF38BE /* PlaybackEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */; };
 		07489ABFE6A4A777CD36F02D /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1742A2F9450A371EBF5AFB4 /* SourceService.swift */; };
+		A1B2C3D4E5F6012345678901 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
+		A1B2C3D4E5F6012345678902 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
+		A1B2C3D4E5F6012345678903 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
+		A1B2C3D4E5F6012345678904 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
 		08A90E9C5F3F1F0357109CEE /* LaunchScreen.xib in Resources */ = {isa = PBXBuildFile; fileRef = 81CF62A4753E852A0E2DF470 /* LaunchScreen.xib */; };
 		08AC4CBFDF21BC0EDB5509DC /* DataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162E59C951DC6DC0E16805F6 /* DataStore.swift */; };
 		0DB3527EF8E96B131572863F /* AliyunQRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BB7C71E8C3576D78A4E264 /* AliyunQRService.swift */; };
@@ -278,6 +282,7 @@
 		B000E58E03A516B8BA75CD8A /* Pods-TVBoxMac.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxMac.debug.xcconfig"; path = "Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac.debug.xcconfig"; sourceTree = "<group>"; };
 		B01E0AE5B04BF53B94CEED10 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
 		B1742A2F9450A371EBF5AFB4 /* SourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSpiderVMManager.swift; sourceTree = "<group>"; };
 		B51C0AB8EF2971751FAD1F32 /* AliyunQRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AliyunQRService.swift; sourceTree = "<group>"; };
 		B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngines.swift; sourceTree = "<group>"; };
 		B85148E20DCD328DBA681782 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -509,6 +514,7 @@
 				98A1082267CDCB1F033B29D2 /* NetworkMonitor.swift */,
 				20F603B879FDBE6E167DB173 /* SourceNameCache.swift */,
 				B1742A2F9450A371EBF5AFB4 /* SourceService.swift */,
+				A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1163,6 +1169,7 @@
 				05C9E21999C78C70DBD73110 /* Notification+Config.swift in Sources */,
 				1D2BB0CC445EB2394B750241 /* SourceNameCache.swift in Sources */,
 				18BA4FB0EB3736566960DB1C /* SourceService.swift in Sources */,
+				A1B2C3D4E5F6012345678901 /* LocalSpiderVMManager.swift in Sources */,
 				27BD4E20980AE454980D8BC8 /* TVActionButton.swift in Sources */,
 				55A8295717244A493EB49AEA /* TVAliyunQRLoginOverlay.swift in Sources */,
 				36E8A4E000F3824EC532A631 /* TVAudioPlayerViewController.swift in Sources */,
@@ -1236,6 +1243,7 @@
 				570AF70C0A5815005C6A68A8 /* SettingsViewController.swift in Sources */,
 				1356718D3ECD600DC2A413E0 /* SourceNameCache.swift in Sources */,
 				AEA49FF4413613EF8EC4723C /* SourceService.swift in Sources */,
+				A1B2C3D4E5F6012345678902 /* LocalSpiderVMManager.swift in Sources */,
 				C378A8BBCB2320A37198DBFE /* VodCardCollectionViewItem.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1276,6 +1284,7 @@
 				8909AE61FDA09EF09856AD69 /* SettingsViewController.swift in Sources */,
 				F4911932B295C05E2FA38D7A /* SourceNameCache.swift in Sources */,
 				52816648E44C39007B78C877 /* SourceService.swift in Sources */,
+				A1B2C3D4E5F6012345678903 /* LocalSpiderVMManager.swift in Sources */,
 				053F90CB7497C46FB666FB38 /* SpiderAuthOverlayView.swift in Sources */,
 				EEAF64D0DBA04D3060C983F7 /* UIColor+Hex.swift in Sources */,
 				C37ED4BA114101244D83AE63 /* UIImageView+loadImage.swift in Sources */,
@@ -1322,6 +1331,7 @@
 				23AC7831CE801444580AB82A /* SettingsViewController.swift in Sources */,
 				917D12B0A0912DAF88C2F91B /* SourceNameCache.swift in Sources */,
 				07489ABFE6A4A777CD36F02D /* SourceService.swift in Sources */,
+				A1B2C3D4E5F6012345678904 /* LocalSpiderVMManager.swift in Sources */,
 				BCB166638B414C0B96E58F9C /* SpiderAuthOverlayView.swift in Sources */,
 				BB32A9693BEB74EAC325C438 /* UIColor+Hex.swift in Sources */,
 				B4CB83F240E9EDB9940352F2 /* UIImageView+loadImage.swift in Sources */,

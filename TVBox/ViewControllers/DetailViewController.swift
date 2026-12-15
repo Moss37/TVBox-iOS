@@ -523,7 +523,7 @@ final class DetailViewController: UIViewController {
     // 换源只需 worker 加契约数据映射,iOS 零改动。
 
     private func handleCloudDriveConfigCard() {
-        let proxyUrl = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
         let mb: SourceBean? = ApiConfig.shared.getSource(key: video.sourceKey)
         let hb: SourceBean? = ApiConfig.shared.homeSourceBean
         guard let bean = mb ?? hb else {
@@ -593,7 +593,7 @@ final class DetailViewController: UIViewController {
     /// 时 injectCookiesToJar 会把已清 drive 的 cookie 重新注入、worker 重启又读盘恢复。
     /// 提示契约里的 msg(缺失时用通用「已执行卡名」文案,不硬编码)+ 退出详情。
     private func clearDriveCard(drive: String, successMsg: String?) {
-        let proxyUrl = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
         var comps = URLComponents(string: proxyUrl + "/proxy")
         comps?.queryItems = [
             URLQueryItem(name: "do", value: "clearCookie"),
@@ -820,7 +820,7 @@ final class DetailViewController: UIViewController {
             vodPlayerViewController.showErrorMessage("找不到数据源")
             return
         }
-        let proxyUrl = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
         Task { [weak self] in
             guard let self else { return }
             let jarUrl = await SourceService.shared.spiderJarURL(for: bean)
