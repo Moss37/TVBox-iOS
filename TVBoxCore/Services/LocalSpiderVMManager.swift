@@ -110,9 +110,9 @@ protocol SpiderVMRuntimeBackend: AnyObject {
 }
 
 #if os(iOS)
-private func kernariumConsoleCallback(_ bytes: UnsafePointer<CChar>?, _ length: Int, _ context: UnsafeMutableRawPointer?) {
-    guard let bytes, length > 0 else { return }
-    let data = Data(bytes: bytes, count: length)
+private func kernariumConsoleCallback(_ context: UnsafeMutableRawPointer?, _ buffer: UnsafeRawPointer?, _ length: Int) {
+    guard let buffer, length > 0 else { return }
+    let data = Data(bytes: buffer, count: length)
     if let text = String(data: data, encoding: .utf8)?
         .trimmingCharacters(in: .whitespacesAndNewlines),
        !text.isEmpty {
@@ -217,7 +217,7 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         if config.headless {
             _ = api.pointee.set_gpu_hold?(1)
         }
-        _ = api.pointee.set_console_output_callback?(kernariumConsoleCallback, nil)
+        api.pointee.set_console_output_callback?(kernariumConsoleCallback, nil)
 
         // 2. 配置 libslirp TCP 端口转发：host 127.0.0.1:<hostPort> -> guest :<guestPort>
         _ = api.pointee.enable_port_forwarding?(1)
@@ -322,16 +322,16 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         lock.lock()
         let api = apiPtr
         lock.unlock()
-        _ = api?.pointee.quiesce?()
+        var settle = kernarium_runtime_settle()
+        settle.struct_size = UInt32(MemoryLayout<kernarium_runtime_settle>.size)
+        _ = api?.pointee.quiesce?(&settle)
     }
 
     func resume() throws {
         lock.lock()
         let api = apiPtr
         lock.unlock()
-        if let rc = api?.pointee.resume?(), rc != 0 {
-            throw SpiderVMError.backendFailure("Kernarium resume 失败 (rc=\(rc))")
-        }
+        api?.pointee.resume?()
     }
 
     func trimPageCache() {

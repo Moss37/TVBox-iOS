@@ -111,5 +111,5 @@ Kernarium 采用 **User-Mode Linux (UML) 混合架构**：
 - [x] **Phase 0**：工程 Git 化（忽略 `tvbox-worker/`、`tvbox-proxy/` 及构建缓存）与方案落盘。
 - [x] **Phase 1**：完成 `TVBoxCore` 中 `LocalSpiderVMManager`、`SpiderVMRuntimeBackend` 及 `SourceService` 模式路由与懒启动机制。
 - [x] **Phase 2**：完成 iOS / iPad 设置页管理 UI 与 `AppDelegate` 内存告警/前后台生命周期联动（`TVBox`、`TVBoxPad` 编译通过）。
-- [ ] **Phase 3**：拉取 `imxieyi/Kernarium` 编译 `KernariumHeadless.xcframework`，并制作无头裁剪版 Android 镜像（预装 `worker-android`）。
-- [ ] **Phase 4**：真机联调（冷启动、JAR 源解析、`/proxy` 流播放、内存压测）与 JS 源原生执行补齐。
+- [x] **Phase 3**：对接真实 `KernariumRuntime.h`（API v65）`dlopen` 动态加载器与 `set_port_forwards` 端口转发，提供 `scripts/setup-kernarium-runtime.sh`（支持从官方 `Andarium-1.3` IPA 一键提取或源码编译）与 `scripts/prepare-android-vm-image.sh` 镜像准备脚本，`TVBox` / `TVBoxPad` 编译通过。
+- [ ] **Phase 4**：在真机侧载部署嵌入的 `KRuntime_Android_6_18_4K.framework` + Android Release 镜像，完成冷启动、JAR 源解析、`/proxy` 流播放与内存压测。
