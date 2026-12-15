@@ -740,3 +740,383 @@ final class SpiderVMVsockTCPTunnel {
         #endif
     }
 }
+
+// MARK: - ADB Reverse HTTP Proxy (Guest 127.0.0.1:9099 -> vsock:5555 -> iOS Host URLSession)
+
+extension SpiderVMAdbClient {
+    /// 通过当前已握手的 ADB 长连接注册 `reverse:forward:tcp:<guestPort>;tcp:<guestPort>`，
+    /// 并持续受理 Guest 内 `worker-android` 发起的 HTTP 转发请求，使用宿主机原生 `URLSession` 代发外网请求。
+    func runReverseHTTPProxy(guestPort: UInt16 = 9099, isStopped: @escaping () -> Bool) throws {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        // 长连接读循环不设短超时，靠 stop() 关闭 fd 立即唤醒退出
+        var noTimeout = timeval(tv_sec: 0, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &noTimeout, socklen_t(MemoryLayout<timeval>.size))
+
+        let writeLock = NSLock()
+        func safeWrite(cmd: UInt32, arg0: UInt32, arg1: UInt32, payload: Data) throws {
+            writeLock.lock()
+            defer { writeLock.unlock() }
+            try writePacket(cmd: cmd, arg0: arg0, arg1: arg1, payload: payload)
+        }
+
+        // 1. 发送 reverse:forward 命令让 Guest adbd 在 127.0.0.1:<guestPort> 开启监听
+        let regLocalId = allocLocalId()
+        let regDest = Data("reverse:forward:tcp:\(guestPort);tcp:\(guestPort)\0".utf8)
+        try safeWrite(cmd: Self.cmdOPEN, arg0: regLocalId, arg1: 0, payload: regDest)
+
+        var regDone = false
+        var regRemoteId: UInt32 = 0
+        var regPayload = Data()
+        while !regDone && !isStopped() {
+            let pkt = try readPacket()
+            if pkt.arg1 != regLocalId { continue }
+            switch pkt.cmd {
+            case Self.cmdOKAY:
+                regRemoteId = pkt.arg0
+            case Self.cmdWRTE:
+                regRemoteId = pkt.arg0
+                regPayload.append(pkt.payload)
+                try safeWrite(cmd: Self.cmdOKAY, arg0: regLocalId, arg1: regRemoteId, payload: Data())
+            case Self.cmdCLSE:
+                if regRemoteId != 0 {
+                    try? safeWrite(cmd: Self.cmdCLSE, arg0: regLocalId, arg1: regRemoteId, payload: Data())
+                }
+                regDone = true
+            default:
+                break
+            }
+        }
+        let regResp = String(decoding: regPayload, as: UTF8.self)
+        if regResp.hasPrefix("FAIL") {
+            throw SpiderVMError.backendFailure("ADB reverse 注册失败: \(regResp)")
+        }
+        tvboxLog("SpiderVM[HostRelay]: ADB reverse tcp:\(guestPort) 注册成功 (\(regResp.isEmpty ? "OKAY" : regResp))")
+
+        final class ReverseStream {
+            let localId: UInt32
+            let remoteId: UInt32
+            var reqBuffer = Data()
+            var dispatched = false
+            var closed = false
+            let okaySem = DispatchSemaphore(value: 0)
+            init(localId: UInt32, remoteId: UInt32) {
+                self.localId = localId
+                self.remoteId = remoteId
+            }
+        }
+
+        let streamsLock = NSLock()
+        var streams: [UInt32: ReverseStream] = [:]
+
+        defer {
+            streamsLock.lock()
+            for s in streams.values {
+                s.closed = true
+                s.okaySem.signal()
+            }
+            streams.removeAll()
+            streamsLock.unlock()
+        }
+
+        // 2. 主循环：受理 Guest adbd 发起的反向流 OPEN / WRTE / OKAY / CLSE
+        while !isStopped() {
+            let pkt = try readPacket()
+            switch pkt.cmd {
+            case Self.cmdOPEN:
+                let remoteId = pkt.arg0
+                let localId = allocLocalId()
+                let stream = ReverseStream(localId: localId, remoteId: remoteId)
+                streamsLock.lock()
+                streams[localId] = stream
+                streamsLock.unlock()
+                try safeWrite(cmd: Self.cmdOKAY, arg0: localId, arg1: remoteId, payload: Data())
+
+            case Self.cmdWRTE:
+                let localId = pkt.arg1
+                streamsLock.lock()
+                let stream = streams[localId]
+                var readyData: Data?
+                if let stream, !stream.dispatched {
+                    stream.reqBuffer.append(pkt.payload)
+                    if Self.isCompleteHTTPRequest(stream.reqBuffer) {
+                        stream.dispatched = true
+                        readyData = stream.reqBuffer
+                    }
+                }
+                streamsLock.unlock()
+
+                if let stream {
+                    try safeWrite(cmd: Self.cmdOKAY, arg0: localId, arg1: stream.remoteId, payload: Data())
+                    if let rawReq = readyData {
+                        let chunkLimit = max(4096, min(self.maxPayload, 65536))
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let httpResp = SpiderVMHostHTTPProxyRelay.executeForwardedHTTP(rawRequest: rawReq)
+                            var offset = 0
+                            while offset < httpResp.count && !isStopped() {
+                                streamsLock.lock()
+                                let isClosed = stream.closed
+                                streamsLock.unlock()
+                                if isClosed { break }
+                                let end = min(httpResp.count, offset + chunkLimit)
+                                let slice = httpResp.subdata(in: offset..<end)
+                                do {
+                                    try safeWrite(cmd: Self.cmdWRTE, arg0: stream.localId, arg1: stream.remoteId, payload: slice)
+                                } catch {
+                                    break
+                                }
+                                if stream.okaySem.wait(timeout: .now() + 20) == .timedOut {
+                                    break
+                                }
+                                offset = end
+                            }
+                            try? safeWrite(cmd: Self.cmdCLSE, arg0: stream.localId, arg1: stream.remoteId, payload: Data())
+                            streamsLock.lock()
+                            stream.closed = true
+                            streams.removeValue(forKey: stream.localId)
+                            streamsLock.unlock()
+                        }
+                    }
+                }
+
+            case Self.cmdOKAY:
+                let localId = pkt.arg1
+                streamsLock.lock()
+                let stream = streams[localId]
+                streamsLock.unlock()
+                stream?.okaySem.signal()
+
+            case Self.cmdCLSE:
+                let localId = pkt.arg1
+                streamsLock.lock()
+                if let stream = streams.removeValue(forKey: localId) {
+                    stream.closed = true
+                    stream.okaySem.signal()
+                }
+                streamsLock.unlock()
+
+            default:
+                break
+            }
+        }
+        #endif
+    }
+
+    private static func isCompleteHTTPRequest(_ data: Data) -> Bool {
+        let sep = Data([0x0D, 0x0A, 0x0D, 0x0A])
+        guard let range = data.range(of: sep) else { return false }
+        let headerData = data.subdata(in: 0..<range.lowerBound)
+        let headerStr = String(decoding: headerData, as: UTF8.self)
+        var contentLength = 0
+        for line in headerStr.split(separator: "\r\n").dropFirst() {
+            let lower = line.lowercased()
+            if lower.hasPrefix("content-length:") {
+                let val = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                contentLength = Int(val) ?? 0
+                break
+            }
+        }
+        return data.count >= range.upperBound + contentLength
+    }
+}
+
+/// 宿主机反向 HTTP 代理中继器：通过 Kernarium vsock:5555 注册 Guest `127.0.0.1:9099`，
+/// 让 Guest 内 `worker-android` 的全部外网 HTTP/HTTPS 请求经 iOS 原生 `URLSession` 发出，
+/// 彻底免疫 Android 17 `netd` / `libslirp` / DNS / 证书隔离问题。
+final class SpiderVMHostHTTPProxyRelay {
+    private let guestPort: UInt16
+    private let keyPair: SpiderVMAdbKeyPair
+    private let connectVsock: (UInt32, Int32) -> Int32
+    private let lock = NSLock()
+    private var running = false
+    private var activeClient: SpiderVMAdbClient?
+
+    private static let redirectSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 35
+        cfg.httpShouldSetCookies = false
+        return URLSession(configuration: cfg)
+    }()
+
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession,
+                        task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private static let noRedirectDelegate = NoRedirectDelegate()
+    private static let noRedirectSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 35
+        cfg.httpShouldSetCookies = false
+        return URLSession(configuration: cfg, delegate: noRedirectDelegate, delegateQueue: nil)
+    }()
+
+    init(guestPort: UInt16 = 9099,
+         keyPair: SpiderVMAdbKeyPair,
+         connectVsock: @escaping (UInt32, Int32) -> Int32) {
+        self.guestPort = guestPort
+        self.keyPair = keyPair
+        self.connectVsock = connectVsock
+    }
+
+    deinit {
+        stop()
+    }
+
+    func start() {
+        lock.lock()
+        if running {
+            lock.unlock()
+            return
+        }
+        running = true
+        lock.unlock()
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.runLoop()
+        }
+    }
+
+    func stop() {
+        lock.lock()
+        running = false
+        let client = activeClient
+        activeClient = nil
+        lock.unlock()
+        client?.closeConnection()
+    }
+
+    private func isRunning() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running
+    }
+
+    private func runLoop() {
+        while isRunning() {
+            let fd = connectVsock(5555, 2000)
+            if fd < 0 {
+                Thread.sleep(forTimeInterval: 1.0)
+                continue
+            }
+            let client = SpiderVMAdbClient(fd: fd, keyPair: keyPair)
+            lock.lock()
+            if !running {
+                lock.unlock()
+                client.closeConnection()
+                break
+            }
+            activeClient = client
+            lock.unlock()
+
+            do {
+                try client.connect()
+                try client.runReverseHTTPProxy(guestPort: guestPort, isStopped: { [weak self] in
+                    !(self?.isRunning() ?? false)
+                })
+            } catch {
+                if isRunning() {
+                    tvboxLog("SpiderVM[HostRelay]: 反向隧道重连中 (\(error.localizedDescription))")
+                }
+            }
+
+            lock.lock()
+            if activeClient === client { activeClient = nil }
+            lock.unlock()
+            client.closeConnection()
+            if isRunning() {
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+        }
+    }
+
+    /// 解析 Guest 发来的 HTTP/1.1 转发请求并用 iOS 原生 `URLSession` 执行，返回标准 HTTP/1.1 响应字节流。
+    static func executeForwardedHTTP(rawRequest: Data) -> Data {
+        let sep = Data([0x0D, 0x0A, 0x0D, 0x0A])
+        guard let range = rawRequest.range(of: sep) else {
+            return buildHTTPResponse(status: 400, headers: ["Content-Type": "text/plain"], body: Data("Bad Request".utf8))
+        }
+        let headerStr = String(decoding: rawRequest.subdata(in: 0..<range.lowerBound), as: UTF8.self)
+        var reqHeaders: [String: String] = [:]
+        for line in headerStr.split(separator: "\r\n").dropFirst() {
+            if let colon = line.firstIndex(of: ":") {
+                let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                reqHeaders[k] = v
+            }
+        }
+        guard let targetStr = reqHeaders["x-target-url"], let targetURL = URL(string: targetStr) else {
+            return buildHTTPResponse(status: 400, headers: ["Content-Type": "text/plain"], body: Data("Missing X-Target-URL".utf8))
+        }
+        let method = (reqHeaders["x-target-method"] ?? "GET").uppercased()
+        let followRedirects = (reqHeaders["x-target-follow-redirects"] ?? "1") != "0"
+
+        var urlReq = URLRequest(url: targetURL)
+        urlReq.httpMethod = method
+        urlReq.timeoutInterval = 20
+
+        if let b64 = reqHeaders["x-target-headers"],
+           let decoded = Data(base64Encoded: b64),
+           let dict = try? JSONSerialization.jsonObject(with: decoded) as? [String: Any] {
+            for (k, v) in dict {
+                let lk = k.lowercased()
+                if lk == "host" || lk == "content-length" || lk == "accept-encoding" || lk == "connection" {
+                    continue
+                }
+                urlReq.setValue(String(describing: v), forHTTPHeaderField: k)
+            }
+        }
+        let bodyData = rawRequest.subdata(in: range.upperBound..<rawRequest.count)
+        if !bodyData.isEmpty && (method == "POST" || method == "PUT" || method == "PATCH") {
+            urlReq.httpBody = bodyData
+        }
+
+        let sem = DispatchSemaphore(value: 0)
+        var outStatus = 502
+        var outHeaders: [String: String] = ["Content-Type": "text/plain"]
+        var outBody = Data()
+
+        let session = followRedirects ? redirectSession : noRedirectSession
+        let task = session.dataTask(with: urlReq) { data, response, error in
+            if let http = response as? HTTPURLResponse {
+                outStatus = http.statusCode
+                var hdrs: [String: String] = [:]
+                for (k, v) in http.allHeaderFields {
+                    hdrs[String(describing: k)] = String(describing: v)
+                }
+                outHeaders = hdrs
+                outBody = data ?? Data()
+            } else if let error {
+                outStatus = 502
+                outBody = Data(error.localizedDescription.utf8)
+            }
+            sem.signal()
+        }
+        task.resume()
+        if sem.wait(timeout: .now() + 25) == .timedOut {
+            task.cancel()
+            outStatus = 504
+            outBody = Data("Host relay timeout".utf8)
+        }
+        return buildHTTPResponse(status: outStatus, headers: outHeaders, body: outBody)
+    }
+
+    private static func buildHTTPResponse(status: Int, headers: [String: String], body: Data) -> Data {
+        let hdrJson = (try? JSONSerialization.data(withJSONObject: headers)) ?? Data("{}".utf8)
+        let hdrB64 = hdrJson.base64EncodedString()
+        let head = "HTTP/1.1 200 OK\r\n" +
+            "X-Real-Status: \(status)\r\n" +
+            "X-Real-Headers: \(hdrB64)\r\n" +
+            "Content-Length: \(body.count)\r\n" +
+            "Connection: close\r\n\r\n"
+        var out = Data(head.utf8)
+        out.append(body)
+        return out
+    }
+}

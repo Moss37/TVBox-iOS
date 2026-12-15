@@ -516,6 +516,7 @@ final class LocalSpiderVMManager: NSObject {
     private var lastHealthError: String = ""
     private var lastHealthyTime: CFAbsoluteTime = 0
     private var vsockTunnel: SpiderVMVsockTCPTunnel?
+    private var hostHTTPProxyRelay: SpiderVMHostHTTPProxyRelay?
     private lazy var downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.waitsForConnectivity = true
@@ -913,8 +914,11 @@ final class LocalSpiderVMManager: NSObject {
         lastHealthyTime = 0
         let tunnel = vsockTunnel
         vsockTunnel = nil
+        let relay = hostHTTPProxyRelay
+        hostHTTPProxyRelay = nil
         lock.unlock()
         tunnel?.stop()
+        relay?.stop()
         backend.stop()
         updateState(isImageInstalled ? .stopped : .notInstalled)
     }
@@ -1055,6 +1059,20 @@ final class LocalSpiderVMManager: NSObject {
             } catch {
                 tvboxLog("SpiderVM[Tunnel]: 启动本地 vsock TCP 隧道失败: \(error.localizedDescription)")
             }
+
+            // 启动反向 HTTP 代理中继（Guest 127.0.0.1:9099 -> vsock:5555 -> iOS URLSession）
+            let relay = SpiderVMHostHTTPProxyRelay(
+                guestPort: 9099,
+                keyPair: keyPair,
+                connectVsock: { [weak self] port, timeoutMs in
+                    self?.backend.connectVsock(port: port, timeoutMs: UInt32(timeoutMs)) ?? -1
+                }
+            )
+            lock.lock()
+            hostHTTPProxyRelay?.stop()
+            hostHTTPProxyRelay = relay
+            lock.unlock()
+            relay.start()
         }
 
         let startTime = Date()
@@ -1140,8 +1158,12 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM[ADB]: 等待 sys.boot_completed 超时，尝试继续安装")
             }
 
-            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=6，内置 UDP 公共 DNS 兜底解决 Android 17 VM 无系统 DNS 问题）；未安装或旧版本则推送并覆盖安装
-            let expectedVersionCode = "versionCode=6"
+            // 1.5 确保 Android 17 VM 内默认路由与网络可用（关闭 Google Captive Portal 检测 + 补全 libslirp 默认网关 10.0.2.2）
+            let netSetup = (try? client.shell("settings put global captive_portal_detection_enabled 0; settings put global captive_portal_mode 0; ip route replace default via 10.0.2.2 dev eth0 2>/dev/null || ip route replace default via 10.0.2.2 dev wlan0 2>/dev/null || true; ip route | head -n 3")) ?? ""
+            tvboxLog("SpiderVM[ADB]: Guest 网络路由就绪: \(netSetup.replacingOccurrences(of: "\n", with: " | "))")
+
+            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=7，10.0.2.3 libslirp DNS 优先兜底）；未安装或旧版本则推送并覆盖安装
+            let expectedVersionCode = "versionCode=7"
             let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
             let verOutput = pkgOutput.contains("package:")
                 ? ((try? client.shell("dumpsys package com.tvbox.worker 2>&1 | grep -m1 versionCode")) ?? "")
@@ -1258,7 +1280,7 @@ final class LocalSpiderVMManager: NSObject {
                 defer { client.closeConnection(); cont.resume() }
                 do {
                     try client.connect()
-                    let cmd = "logcat -d -s System.err:V AndroidRuntime:E SpiderDebug:V 2>&1 | grep -E 'Exception|Error|Caused|SpiderJS|JSEngine|OkGo|JARHTTP|JARDNS|http' | tail -n 20"
+                    let cmd = "ip route 2>&1 | head -n 5; logcat -d -s System.err:V 2>&1 | grep -E 'Exception|Error|Caused by' | grep -v 'NullPointerException' | tail -n 12"
                     let out = try client.shell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
                     if out.isEmpty {
                         tvboxLog("SpiderVM[GuestLog:\(reason)]: (无匹配异常行)")
