@@ -13,9 +13,10 @@ final class SettingsViewController: UIViewController {
     }
 
     private let defaults = UserDefaults.standard
+    private let titleLabel = UILabel()
+    private let closeButton = UIButton(type: .system)
     private let scrollView = UIScrollView()
     private let contentContainer = UIView()
-    private let backButton = UIButton(type: .system)
     private var tileViews: [SettingTileButton] = []
     private var items: [SettingTile] = []
     private var hudView: UIView?
@@ -42,6 +43,8 @@ final class SettingsViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
+        navigationController?.interactivePopGestureRecognizer?.delegate = nil
+        navigationController?.interactivePopGestureRecognizer?.isEnabled = true
         rebuildItems()
     }
 
@@ -51,39 +54,46 @@ final class SettingsViewController: UIViewController {
     // MARK: - UI 搭建
 
     private func setupUI() {
+        titleLabel.text = "设置"
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        view.addSubview(titleLabel)
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: cfg), for: .normal)
+        closeButton.tintColor = .white
+        closeButton.backgroundColor = UIColor(hex: "24262B")
+        closeButton.layer.cornerRadius = 15
+        closeButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
+        view.addSubview(closeButton)
+
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(scrollView)
         scrollView.addSubview(contentContainer)
-
-        backButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
-        backButton.setTitle(" 返回", for: .normal)
-        backButton.tintColor = UIColor.white.withAlphaComponent(0.72)
-        backButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
-        backButton.backgroundColor = UIColor(hex: "17181B").withAlphaComponent(0.9)
-        backButton.layer.cornerRadius = 15
-        backButton.layer.borderWidth = 0.6
-        backButton.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
-        backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
-        view.addSubview(backButton)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let safe = view.safeAreaInsets
         let padX = max(14, max(safe.left, safe.right) + 6)
-        let topPad = max(10, safe.top + 6)
-        let bottomPad = max(12, safe.bottom + 8)
+        let topPad = max(8, safe.top + 4)
+        let bottomPad = max(10, safe.bottom + 6)
+        let headerH: CGFloat = 34
         let contentW = max(320, view.bounds.width - padX * 2)
 
-        scrollView.frame = view.bounds
+        titleLabel.frame = CGRect(x: padX, y: topPad, width: 120, height: headerH)
+        closeButton.frame = CGRect(x: view.bounds.width - padX - 30, y: topPad + 2, width: 30, height: 30)
+
+        let scrollY = topPad + headerH + 6
+        scrollView.frame = CGRect(x: 0, y: scrollY, width: view.bounds.width, height: max(100, view.bounds.height - scrollY))
 
         let gapX: CGFloat = 6
         let gapY: CGFloat = 6
-        let rowH: CGFloat = 40
-        var y = topPad
+        let rowH: CGFloat = 38
+        var y: CGFloat = 0
 
         let wideTiles = tileViews.filter { $0.isWide }
         let normalTiles = tileViews.filter { !$0.isWide }
@@ -118,17 +128,9 @@ final class SettingsViewController: UIViewController {
             y += CGFloat(normalRows) * (rowH + gapY)
         }
 
-        let totalH = max(view.bounds.height, y + bottomPad + 44)
+        let totalH = max(scrollView.bounds.height, y + bottomPad)
         contentContainer.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: totalH)
         scrollView.contentSize = CGSize(width: view.bounds.width, height: totalH)
-
-        // 右下角轻量返回按钮（不侵占顶部网格视觉）
-        let btnW: CGFloat = 72
-        let btnH: CGFloat = 30
-        backButton.frame = CGRect(x: view.bounds.width - padX - btnW,
-                                  y: view.bounds.height - bottomPad - btnH,
-                                  width: btnW, height: btnH)
-        backButton.isHidden = (navigationController?.viewControllers.count ?? 0) <= 1
     }
 
     // MARK: - 构建真实设置项
@@ -234,7 +236,11 @@ final class SettingsViewController: UIViewController {
     // MARK: - 交互分发
 
     @objc private func backTapped() {
-        navigationController?.popViewController(animated: true)
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else {
+            dismiss(animated: true)
+        }
     }
 
     @objc private func tileTapped(_ sender: UIButton) {
