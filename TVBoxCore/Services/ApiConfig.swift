@@ -40,6 +40,7 @@ class ApiConfig: ObservableObject {
         tvboxLog("点播地址: \(vod)")
         guard !vod.isEmpty else { throw ConfigError.parse("点播接口地址为空") }
         configUrl = vod
+        activeRepoUrl = vod
         loadPersistedMultiRepos()
         didResolveMulti = false
 
@@ -250,7 +251,7 @@ class ApiConfig: ObservableObject {
         let start = Date()
         isSwitchingRepo = true
         lastSwitchError = nil
-        resetConfigState()
+        resetConfigState(activeRepoUrl: vodApiUrl)
         var switchError: String?
         do {
             try await loadConfigs(vodApiUrl: vodApiUrl, liveApiUrl: liveApiUrl)
@@ -260,23 +261,24 @@ class ApiConfig: ObservableObject {
             LogManager.logDebug("配置切换失败 [\(vodApiUrl)] (\(LogManager.fmtDuration(Date().timeIntervalSince(start)))s): \(error)")
             switchError = error.localizedDescription
             lastSwitchError = switchError
-            resetConfigState()   // 失败:保持未配置空态
+            // 失败:清空站点与直播数据为空态，但保留当前选中的线路 activeRepoUrl
+            resetConfigState(activeRepoUrl: vodApiUrl)
         }
         isSwitchingRepo = false
         let info: [AnyHashable: Any]? = switchError.map { ["error": $0] }
         NotificationCenter.default.post(name: .configDidReload, object: nil, userInfo: info)
     }
 
-    /// 清空当前配置状态,使首页回到「未设置配置」空态(源列表空 → 源菜单/分类/内容都空)。
-    /// 保留 multiRepoList:线路切换失败时线路列表仍在,用户可切回原线路。
-    private func resetConfigState() {
+    /// 清空当前配置状态,使首页回到空数据态(源列表空 → 源菜单/分类/内容都空)。
+    /// 保留 multiRepoList 与用户选中的 activeRepoUrl:线路切换失败时选中态仍停留在所选线路上。
+    private func resetConfigState(activeRepoUrl keepUrl: String = "") {
         sourceBeanList = []
         homeSourceBean = nil
         parseBeanList = []
         liveChannelGroupList = []
         wallpaper = ""
         globalSpiderUrl = ""
-        activeRepoUrl = ""
+        activeRepoUrl = keepUrl
         UserDefaults.standard.removeObject(forKey: "home_api")
     }
 
