@@ -1140,8 +1140,8 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM[ADB]: 等待 sys.boot_completed 超时，尝试继续安装")
             }
 
-            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=2）；未安装或旧版本则推送并覆盖安装
-            let expectedVersionCode = "versionCode=2"
+            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=3）；未安装或旧版本则推送并覆盖安装
+            let expectedVersionCode = "versionCode=3"
             let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
             let verOutput = pkgOutput.contains("package:")
                 ? ((try? client.shell("dumpsys package com.tvbox.worker 2>&1 | grep -m1 versionCode")) ?? "")

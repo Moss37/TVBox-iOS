@@ -344,14 +344,103 @@ actor SourceService {
                 return obj
             }
         }
+        var playObj: [String: Any] = ["parse": 0, "url": url, "flag": flag]
         if source.type == 3 {
             let json = try await resolveSpider(source, method: "playerContent", extra: ["flag": flag, "id": url, "vipFlags": [String]()])
             if let data = json.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                return obj
+                playObj = obj
             }
         }
-        // 非 Spider 源直接返回
-        return ["parse": 0, "url": url, "flag": flag]
+
+        // 若返回 parse == 1 且运行在内置 Android 虚拟机模式，通过 Android Chromium WebView 嗅探真实媒体流
+        let needSniff: Bool = {
+            if let p = playObj["parse"] as? Int { return p == 1 }
+            if let p = playObj["parse"] as? String { return p == "1" }
+            return false
+        }()
+        if needSniff,
+           let pageUrl = playObj["url"] as? String,
+           pageUrl.hasPrefix("http://") || pageUrl.hasPrefix("https://"),
+           LocalSpiderVMManager.currentMode == .embeddedVM {
+            if let sniffed = await sniffViaAndroidWebView(url: pageUrl, headers: playObj["header"] as? [String: String]) {
+                playObj["url"] = sniffed.url
+                playObj["parse"] = 0
+                if !sniffed.headers.isEmpty {
+                    var merged = (playObj["header"] as? [String: String]) ?? [:]
+                    for (k, v) in sniffed.headers { merged[k] = v }
+                    playObj["header"] = merged
+                }
+            }
+        }
+
+        // 特殊协议（thunder:// / magnet: / ed2k:// / tvbox-xg: / jianpian://）交由内置虚拟机协议解析器处理
+        if let rawPlayUrl = playObj["url"] as? String,
+           Self.isSpecialMediaProtocol(rawPlayUrl),
+           LocalSpiderVMManager.currentMode == .embeddedVM {
+            if let resolved = await resolveSpecialProtocol(url: rawPlayUrl) {
+                if let resolvedUrl = resolved.url, !resolvedUrl.isEmpty {
+                    playObj["url"] = resolvedUrl
+                    playObj["parse"] = 0
+                } else if let errMsg = resolved.error, !errMsg.isEmpty {
+                    playObj["error"] = errMsg
+                }
+            }
+        }
+
+        return playObj
+    }
+
+    private static func isSpecialMediaProtocol(_ url: String) -> Bool {
+        let lower = url.lowercased()
+        return lower.hasPrefix("thunder://")
+            || lower.hasPrefix("magnet:")
+            || lower.hasPrefix("ed2k://")
+            || lower.hasPrefix("tvbox-xg:")
+            || lower.hasPrefix("jianpian://")
+            || lower.hasPrefix("xg://")
+            || lower.hasPrefix("xgplay://")
+    }
+
+    /// 调用内置 Android 虚拟机 Chromium WebView 嗅探接口（POST /api/sniff）。
+    private func sniffViaAndroidWebView(url: String, headers: [String: String]?) async -> (url: String, headers: [String: String])? {
+        try? await LocalSpiderVMManager.shared.ensureRunning()
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
+        let endpoint = "\(base)/api/sniff"
+        var body: [String: Any] = ["url": url, "timeoutMs": 12000]
+        if let headers, !headers.isEmpty {
+            body["headers"] = headers
+        }
+        tvboxLog("SpiderVM[Sniff]: 开始 Android WebView 嗅探 -> \(url.truncated(100))")
+        guard let respStr = try? await net.postJSON(endpoint, body: body),
+              let data = respStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["ok"] as? Bool) == true,
+              let hitUrl = obj["url"] as? String, !hitUrl.isEmpty else {
+            tvboxLog("SpiderVM[Sniff]: 未命中媒体流或超时")
+            return nil
+        }
+        let hitHeaders = (obj["headers"] as? [String: String]) ?? [:]
+        tvboxLog("SpiderVM[Sniff]: 命中媒体流 -> \(hitUrl.truncated(100))")
+        return (hitUrl, hitHeaders)
+    }
+
+    /// 调用内置 Android 虚拟机特殊协议解析接口（POST /api/protocol/resolve）。
+    private func resolveSpecialProtocol(url: String) async -> (url: String?, error: String?)? {
+        try? await LocalSpiderVMManager.shared.ensureRunning()
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
+        let endpoint = "\(base)/api/protocol/resolve"
+        guard let respStr = try? await net.postJSON(endpoint, body: ["url": url]),
+              let data = respStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if (obj["ok"] as? Bool) == true, let resolvedUrl = obj["url"] as? String {
+            tvboxLog("SpiderVM[Protocol]: 解析成功 -> \(resolvedUrl.truncated(100))")
+            return (resolvedUrl, nil)
+        }
+        let err = obj["error"] as? String
+        if let err { tvboxLog("SpiderVM[Protocol]: \(err)") }
+        return (nil, err)
     }
 
     // MARK: - Parse Helpers
