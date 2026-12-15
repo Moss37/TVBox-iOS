@@ -100,6 +100,7 @@ struct SpiderVMRuntimeConfig {
     let androidReleaseDirectory: URL
     let userdataImageURL: URL
     let sessionRecordURL: URL
+    let adbPublicKeyBase64: String?
     let ramMB: Int
     let cpuCores: Int
     let dataDiskGiB: Int
@@ -119,6 +120,7 @@ protocol SpiderVMRuntimeBackend: AnyObject {
     func suspend()
     func resume() throws
     func trimPageCache()
+    func connectVsock(port: UInt32, timeoutMs: UInt32) -> Int32
 }
 
 #if os(iOS)
@@ -318,11 +320,13 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
             let dataCStr = strdup(config.userdataImageURL.path)
             let sessionCStr = strdup(config.sessionRecordURL.path)
             let tzCStr = strdup(TimeZone.current.identifier)
+            let adbKeyCStr = config.adbPublicKeyBase64.flatMap { strdup($0) }
             defer {
                 free(releaseCStr)
                 free(dataCStr)
                 free(sessionCStr)
                 free(tzCStr)
+                if let adbKeyCStr { free(adbKeyCStr) }
             }
 
             var boot = kernarium_runtime_boot()
@@ -339,6 +343,9 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
             boot.android_data_gib = UInt32(config.dataDiskGiB)
             boot.session_record_path = UnsafePointer(sessionCStr)
             boot.android_time_zone = UnsafePointer(tzCStr)
+            if let adbKeyCStr {
+                boot.android_adb_public_key = UnsafePointer(adbKeyCStr)
+            }
             // JIT 可用时自动启用，否则无感回退到无 JIT gadget 解释器
             boot.use_jit = UInt32(KERNARIUM_RUNTIME_ENGINE_JIT)
             boot.android_host_features = 0
@@ -397,6 +404,13 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         let api = apiPtr
         lock.unlock()
         _ = api?.pointee.set_page_cache_trimming?(1)
+    }
+
+    func connectVsock(port: UInt32, timeoutMs: UInt32) -> Int32 {
+        lock.lock()
+        let api = apiPtr
+        lock.unlock()
+        return api?.pointee.connect_vsock?(port, timeoutMs) ?? -1
     }
 
     private func clearRunThread() {
@@ -472,6 +486,7 @@ private final class UnavailableSpiderVMBackend: SpiderVMRuntimeBackend {
         throw SpiderVMError.runtimeUnavailable("当前平台不支持内置 Android 虚拟机")
     }
     func trimPageCache() {}
+    func connectVsock(port: UInt32, timeoutMs: UInt32) -> Int32 { -1 }
 }
 #endif
 
@@ -898,11 +913,13 @@ final class LocalSpiderVMManager: NSObject {
             throw SpiderVMError.imageNotInstalled
         }
 
+        let adbKeyPair = try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory)
         let config = SpiderVMRuntimeConfig(
             storageDirectory: storageDirectory,
             androidReleaseDirectory: androidReleaseDirectory,
             userdataImageURL: userdataImageURL,
             sessionRecordURL: sessionRecordURL,
+            adbPublicKeyBase64: adbKeyPair?.androidPublicKeyBase64,
             ramMB: Self.configuredRAMMB,
             cpuCores: min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 2)),
             dataDiskGiB: 0,
@@ -934,7 +951,9 @@ final class LocalSpiderVMManager: NSObject {
         }
 
         let startTime = Date()
-        let deadline = startTime.addingTimeInterval(timeout)
+        let deadline = startTime.addingTimeInterval(max(timeout, 90))
+        var workerProvisioningStarted = false
+
         while Date() < deadline {
             if Task.isCancelled {
                 backend.stop()
@@ -956,22 +975,26 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM: worker-android 已就绪 (\(Self.localBaseURL)/health)")
                 return
             }
-            // 若 Android 内核和系统已稳定运行超过 12s 且 ADB 端口已通（说明尚未安装 worker-android），
-            // 保留虚拟机运行状态而非误判为超时强杀。
-            if Date().timeIntervalSince(startTime) >= 12,
-               backend.isRunLoopActive,
-               probeTCPPort(host: "127.0.0.1", port: 15555) {
-                updateState(.running)
-                tvboxLog("SpiderVM: Android 已启动（ADB 127.0.0.1:15555 在线），等待 worker-android (9090)")
-                return
+
+            // 当 Android adbd (vsock 5555) 可连通时，自动静默安装内嵌的 tvbox-worker.apk 并拉起 WorkerService
+            if !workerProvisioningStarted,
+               let keyPair = adbKeyPair,
+               Date().timeIntervalSince(startTime) >= 8 {
+                let probeFD = backend.connectVsock(port: 5555, timeoutMs: 250)
+                if probeFD >= 0 {
+                    workerProvisioningStarted = true
+                    tvboxLog("SpiderVM: Android adbd (vsock:5555) 已连通，开始自动部署/拉起 worker-android")
+                    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                        self?.provisionAndStartWorker(initialFD: probeFD, keyPair: keyPair)
+                    }
+                }
             }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
 
         if backend.isRunLoopActive {
-            // 虚拟机主循环仍健康运行（例如首次格式化 data 分区较慢），不强杀，保持运行中由用户观察日志
             updateState(.running)
-            tvboxLog("SpiderVM: 虚拟机已运行超过 \(Int(timeout))s，worker-android 尚未就绪（可能正在首次初始化或尚未安装 APK）")
+            tvboxLog("SpiderVM: 虚拟机主循环运行中，worker-android 仍在初始化")
             return
         }
 
@@ -979,6 +1002,50 @@ final class LocalSpiderVMManager: NSObject {
         let timeoutErr = SpiderVMError.bootTimeout(timeout)
         updateState(.failed(timeoutErr.localizedDescription))
         throw timeoutErr
+    }
+
+    /// 通过 Kernarium vsock:5555 ADB 自动静默安装内置 `tvbox-worker.apk` 并拉起 `WorkerService`。
+    private func provisionAndStartWorker(initialFD: Int32, keyPair: SpiderVMAdbKeyPair) {
+        let client = SpiderVMAdbClient(fd: initialFD, keyPair: keyPair)
+        defer { client.closeConnection() }
+        do {
+            try client.connect()
+            tvboxLog("SpiderVM[ADB]: 静默密钥认证成功")
+
+            // 1. 等待包管理器就绪（首次启动 system_server 需要十余秒）
+            var pkgOutput = ""
+            for _ in 0..<40 {
+                let out = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
+                if out.contains("package:") || out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    pkgOutput = out
+                    break
+                }
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+
+            // 2. 若未安装 com.tvbox.worker，则推送内置 tvbox-worker.apk 并静默安装
+            if !pkgOutput.contains("package:") {
+                if let apkURL = Bundle.main.url(forResource: "tvbox-worker", withExtension: "apk") {
+                    let remoteAPK = "/data/local/tmp/tvbox-worker.apk"
+                    tvboxLog("SpiderVM[ADB]: 正在推送内置 tvbox-worker.apk -> \(remoteAPK)")
+                    try client.push(localURL: apkURL, remotePath: remoteAPK)
+                    tvboxLog("SpiderVM[ADB]: 推送完成，执行 pm install -r -t ...")
+                    let installRes = try client.shell("pm install -r -t \(remoteAPK) && rm -f \(remoteAPK)")
+                    tvboxLog("SpiderVM[ADB]: pm install 结果: \(installRes.trimmingCharacters(in: .whitespacesAndNewlines))")
+                } else {
+                    tvboxLog("SpiderVM[ADB]: 未在 App Bundle 中找到 tvbox-worker.apk")
+                    return
+                }
+            } else {
+                tvboxLog("SpiderVM[ADB]: 检测到已安装 com.tvbox.worker，跳过安装")
+            }
+
+            // 3. 拉起前台常驻服务 WorkerService (监听 0.0.0.0:9090)
+            let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService || am startservice -n com.tvbox.worker/.WorkerService")
+            tvboxLog("SpiderVM[ADB]: 启动 WorkerService 结果: \(startRes.trimmingCharacters(in: .whitespacesAndNewlines))")
+        } catch {
+            tvboxLog("SpiderVM[ADB]: 自动部署 worker-android 失败: \(error.localizedDescription)")
+        }
     }
 
     private func probeTCPPort(host: String, port: UInt16) -> Bool {

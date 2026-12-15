@@ -125,6 +125,12 @@
 		A1B2C3D4E5F6012345678902 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
 		A1B2C3D4E5F6012345678903 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
 		A1B2C3D4E5F6012345678904 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
+		A1B2C3D4E5F6012345678931 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
+		A1B2C3D4E5F6012345678932 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
+		A1B2C3D4E5F6012345678933 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
+		A1B2C3D4E5F6012345678934 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
+		A1B2C3D4E5F6012345678941 /* tvbox-worker.apk in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */; };
+		A1B2C3D4E5F6012345678942 /* tvbox-worker.apk in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */; };
 		A1B2C3D4E5F6012345678911 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
 		A1B2C3D4E5F6012345678912 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
 		A56E4D62A35EC3FCD40A3098 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF92C8A4C19C4A2ED8D83F3C /* AppDelegate.swift */; };
@@ -278,6 +284,8 @@
 		9F45DF94360E4D3E7D2F41DA /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
 		A138B5BBC7132790E5E791FC /* InitialConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InitialConfigViewController.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSpiderVMManager.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMAdbClient.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */ = {isa = PBXFileReference; lastKnownFileType = file; path = "tvbox-worker.apk"; sourceTree = "<group>"; };
 		A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMSettingsViewController.swift; sourceTree = "<group>"; };
 		A1C80E4798F8B8C3F22FAD7F /* TVBox.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TVBox.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2DA1AE8184DF8DB0F55B2A6 /* TVGhostButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVGhostButton.swift; sourceTree = "<group>"; };
@@ -443,6 +451,7 @@
 		34AD5A8FEF7841D8E6324A4F /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -526,6 +535,7 @@
 				20F603B879FDBE6E167DB173 /* SourceNameCache.swift */,
 				B1742A2F9450A371EBF5AFB4 /* SourceService.swift */,
 				A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */,
+				A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -960,6 +970,7 @@
 				761AA9398EE3F4DE2687037A /* Assets.xcassets in Resources */,
 				41A9E4B2653335258D03483E /* LaunchScreen.xib in Resources */,
 				667350191C3A17501629C3BB /* Main.storyboard in Resources */,
+				A1B2C3D4E5F6012345678942 /* tvbox-worker.apk in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -986,6 +997,7 @@
 				0ECC9880E7BDFB2E28F7BBD0 /* Assets.xcassets in Resources */,
 				08A90E9C5F3F1F0357109CEE /* LaunchScreen.xib in Resources */,
 				C8A0ED91A01B7C0E3FC1D030 /* Main.storyboard in Resources */,
+				A1B2C3D4E5F6012345678941 /* tvbox-worker.apk in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1217,6 +1229,7 @@
 				1D2BB0CC445EB2394B750241 /* SourceNameCache.swift in Sources */,
 				18BA4FB0EB3736566960DB1C /* SourceService.swift in Sources */,
 				A1B2C3D4E5F6012345678901 /* LocalSpiderVMManager.swift in Sources */,
+				A1B2C3D4E5F6012345678931 /* SpiderVMAdbClient.swift in Sources */,
 				27BD4E20980AE454980D8BC8 /* TVActionButton.swift in Sources */,
 				55A8295717244A493EB49AEA /* TVAliyunQRLoginOverlay.swift in Sources */,
 				36E8A4E000F3824EC532A631 /* TVAudioPlayerViewController.swift in Sources */,
@@ -1291,6 +1304,7 @@
 				1356718D3ECD600DC2A413E0 /* SourceNameCache.swift in Sources */,
 				AEA49FF4413613EF8EC4723C /* SourceService.swift in Sources */,
 				A1B2C3D4E5F6012345678902 /* LocalSpiderVMManager.swift in Sources */,
+				A1B2C3D4E5F6012345678932 /* SpiderVMAdbClient.swift in Sources */,
 				C378A8BBCB2320A37198DBFE /* VodCardCollectionViewItem.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1333,6 +1347,7 @@
 				F4911932B295C05E2FA38D7A /* SourceNameCache.swift in Sources */,
 				52816648E44C39007B78C877 /* SourceService.swift in Sources */,
 				A1B2C3D4E5F6012345678903 /* LocalSpiderVMManager.swift in Sources */,
+				A1B2C3D4E5F6012345678933 /* SpiderVMAdbClient.swift in Sources */,
 				053F90CB7497C46FB666FB38 /* SpiderAuthOverlayView.swift in Sources */,
 				EEAF64D0DBA04D3060C983F7 /* UIColor+Hex.swift in Sources */,
 				C37ED4BA114101244D83AE63 /* UIImageView+loadImage.swift in Sources */,
@@ -1381,6 +1396,7 @@
 				917D12B0A0912DAF88C2F91B /* SourceNameCache.swift in Sources */,
 				07489ABFE6A4A777CD36F02D /* SourceService.swift in Sources */,
 				A1B2C3D4E5F6012345678904 /* LocalSpiderVMManager.swift in Sources */,
+				A1B2C3D4E5F6012345678934 /* SpiderVMAdbClient.swift in Sources */,
 				BCB166638B414C0B96E58F9C /* SpiderAuthOverlayView.swift in Sources */,
 				BB32A9693BEB74EAC325C438 /* UIColor+Hex.swift in Sources */,
 				B4CB83F240E9EDB9940352F2 /* UIImageView+loadImage.swift in Sources */,
