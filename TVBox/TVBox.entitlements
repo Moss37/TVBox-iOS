@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- 允许扩展虚拟地址空间，供 Kernarium UML ELF 加载器映射内核地址窗口 -->
+	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
+	<true/>
 	<!-- 允许 iOS 为内嵌 Kernarium Android 虚拟机 + 播放器分配更高内存上限，避免触发 Jetsam OOM -->
 	<key>com.apple.developer.kernel.increased-memory-limit</key>
 	<true/>

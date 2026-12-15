@@ -150,6 +150,7 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
     private var dummyMetalView: MTKView?
     private var activePortForwards: [kernarium_runtime_port_forward] = []
     private var consoleRing: [String] = []
+    private var stderrCaptureInstalled = false
     var onExit: ((Int32) -> Void)?
 
     var isRunLoopActive: Bool {
@@ -246,6 +247,7 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
     }
 
     func start(config: SpiderVMRuntimeConfig) throws {
+        installStderrCaptureIfNeeded()
         let api = try loadAPIIfNeeded()
         stop()
 
@@ -402,6 +404,47 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         lock.lock()
         runThread = nil
         lock.unlock()
+    }
+
+    /// 捕获 Kernarium / UML ELF 输出到 stderr 的诊断行并写入 tvboxLog 与 consoleRing。
+    private func installStderrCaptureIfNeeded() {
+        lock.lock()
+        if stderrCaptureInstalled {
+            lock.unlock()
+            return
+        }
+        stderrCaptureInstalled = true
+        lock.unlock()
+
+        var fds: [Int32] = [0, 0]
+        guard pipe(&fds) == 0 else { return }
+        let readFD = fds[0]
+        let writeFD = fds[1]
+        let origStderr = dup(STDERR_FILENO)
+        dup2(writeFD, STDERR_FILENO)
+        close(writeFD)
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = read(readFD, &buf, buf.count)
+                if n <= 0 { break }
+                if origStderr >= 0 {
+                    _ = write(origStderr, &buf, n)
+                }
+                let text = String(decoding: buf[0..<n], as: UTF8.self)
+                for line in text.split(separator: "\n") {
+                    let s = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !s.isEmpty else { continue }
+                    if s.contains("Kernarium") || s.contains("UML") || s.contains("ELF") || s.contains("error") || s.contains("fail") {
+                        tvboxLog("Kernarium[stderr]", s)
+                        self?.appendConsoleLog(s)
+                    }
+                }
+            }
+            close(readFD)
+            if origStderr >= 0 { close(origStderr) }
+        }
     }
 
     private static func makeHiddenMetalView() -> MTKView {
