@@ -121,6 +121,7 @@ protocol SpiderVMRuntimeBackend: AnyObject {
     func resume() throws
     func trimPageCache()
     func connectVsock(port: UInt32, timeoutMs: UInt32) -> Int32
+    func checkPortForwardsSummary() -> String
 }
 
 #if os(iOS)
@@ -413,6 +414,21 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         return api?.pointee.connect_vsock?(port, timeoutMs) ?? -1
     }
 
+    func checkPortForwardsSummary() -> String {
+        lock.lock()
+        let api = apiPtr
+        lock.unlock()
+        _ = api?.pointee.check_port_forwards?()
+        var states = [kernarium_runtime_port_forward_state](repeating: kernarium_runtime_port_forward_state(), count: 16)
+        let count = states.withUnsafeMutableBufferPointer { buf -> Int32 in
+            api?.pointee.port_forward_states?(buf.baseAddress, buf.count) ?? -1
+        }
+        guard count > 0 else { return "count=\(count)" }
+        return states.prefix(Int(count)).map { st in
+            "\(st.forward.host_port)->\(st.forward.guest_port)(listening=\(st.listening),err=\(st.error),wait=\(st.waiting_for_resume))"
+        }.joined(separator: ", ")
+    }
+
     private func clearRunThread() {
         lock.lock()
         runThread = nil
@@ -487,6 +503,7 @@ private final class UnavailableSpiderVMBackend: SpiderVMRuntimeBackend {
     }
     func trimPageCache() {}
     func connectVsock(port: UInt32, timeoutMs: UInt32) -> Int32 { -1 }
+    func checkPortForwardsSummary() -> String { "unavailable" }
 }
 #endif
 
@@ -1059,9 +1076,24 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM[ADB]: 检测到已安装 com.tvbox.worker，跳过安装")
             }
 
-            // 3. 拉起前台常驻服务 WorkerService (监听 0.0.0.0:9090)
+            // 3. 拉起 WorkerService（先用 LauncherActivity 解除 Android 14+ 后台前台服务限制，再拉起 WorkerService）
+            let actRes = (try? client.shell("am start -n com.tvbox.worker/.LauncherActivity 2>&1")) ?? ""
+            tvboxLog("SpiderVM[ADB]: 启动 LauncherActivity: \(actRes.trimmingCharacters(in: .whitespacesAndNewlines))")
             let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService 2>&1 || am startservice -n com.tvbox.worker/.WorkerService 2>&1")
-            tvboxLog("SpiderVM[ADB]: 启动 WorkerService 结果: \(startRes.trimmingCharacters(in: .whitespacesAndNewlines))")
+            tvboxLog("SpiderVM[ADB]: 启动 WorkerService: \(startRes.trimmingCharacters(in: .whitespacesAndNewlines))")
+
+            Thread.sleep(forTimeInterval: 2.0)
+            let pidOut = ((try? client.shell("pidof com.tvbox.worker 2>&1")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let tcpOut = ((try? client.shell("grep -i 2382 /proc/net/tcp /proc/net/tcp6 2>&1")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let pfSummary = backend.checkPortForwardsSummary()
+            tvboxLog("SpiderVM[ADB]: 诊断 pid=\(pidOut.isEmpty ? "无" : pidOut) | tcp9090=\(tcpOut.isEmpty ? "未监听" : "已监听") | hostPF=[\(pfSummary)]")
+            if pidOut.isEmpty || tcpOut.isEmpty {
+                let lc = ((try? client.shell("logcat -d -t 40 2>&1 | grep -iE 'tvbox|RemoteServer|AndroidRuntime|WorkerService|NanoHTTPD' | tail -n 15")) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !lc.isEmpty {
+                    tvboxLog("SpiderVM[ADB][logcat]: \(lc)")
+                }
+            }
         } catch {
             tvboxLog("SpiderVM[ADB]: 自动部署 worker-android 失败: \(error.localizedDescription)")
         }
