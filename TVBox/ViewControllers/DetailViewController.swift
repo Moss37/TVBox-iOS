@@ -56,13 +56,16 @@ final class DetailViewController: UIViewController {
         return name.contains("直播") || name.contains("live") || name.contains("huya")
     }
 
+    override var prefersStatusBarHidden: Bool { true }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
-        view.backgroundColor = UIColor(hex: "0d0d1a")
+        view.backgroundColor = .black
         navigationController?.setNavigationBarHidden(true, animated: false)
-        setupNavBar()
         setupContent()
+        setupNavBar()
         refreshCollectState()
         Task { await loadDetail(); await restoreHistory(); autoPresentAuthIfNeeded() }
     }
@@ -88,39 +91,40 @@ final class DetailViewController: UIViewController {
     // MARK: - Nav
 
     private func setupNavBar() {
+        // 影视仓详情页无独立 48pt 顶栏，左上角放极简半透明返回键以支持触摸返回
         let backBtn = UIButton(type: .system)
-        backBtn.setImage(UIImage(systemName: "chevron.left"), for: .normal); backBtn.tintColor = .white
+        let cfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        backBtn.setImage(UIImage(systemName: "chevron.left", withConfiguration: cfg), for: .normal)
+        backBtn.tintColor = UIColor.white.withAlphaComponent(0.85)
+        backBtn.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        backBtn.layer.cornerRadius = 14
+        backBtn.clipsToBounds = true
         backBtn.addTarget(self, action: #selector(goBack), for: .touchUpInside)
         view.addSubview(backBtn)
         backBtn.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            backBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-            backBtn.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
-            backBtn.widthAnchor.constraint(equalToConstant: 40), backBtn.heightAnchor.constraint(equalToConstant: 40),
-        ])
-        let tl = UILabel(); tl.text = video.name; tl.textColor = .white; tl.font = .systemFont(ofSize: 17, weight: .bold)
-        tl.textAlignment = .center; tl.lineBreakMode = .byTruncatingTail
-        view.addSubview(tl); tl.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            tl.centerYAnchor.constraint(equalTo: backBtn.centerYAnchor),
-            tl.leadingAnchor.constraint(equalTo: backBtn.trailingAnchor, constant: 8),
-            tl.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -56),
+            backBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            backBtn.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            backBtn.widthAnchor.constraint(equalToConstant: 28),
+            backBtn.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
     // MARK: - Content
 
     private func setupContent() {
-        scrollView.alwaysBounceVertical = true; view.addSubview(scrollView)
+        scrollView.alwaysBounceVertical = true
+        scrollView.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scrollView)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            scrollView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
-        contentStack.axis = .vertical; contentStack.spacing = 12; contentStack.alignment = .fill
+        contentStack.axis = .vertical; contentStack.spacing = 8; contentStack.alignment = .fill
         scrollView.addSubview(contentStack); contentStack.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor),
@@ -179,8 +183,12 @@ final class DetailViewController: UIViewController {
             self.selectEpisode(index: next)
         }
 
-        // 右侧信息栏(横版)/ 播放器下方信息栏(竖版)
-        headerStack.addArrangedSubview(infoPanel)
+        // 右侧信息栏 + 底部 4 彩色胶囊按钮（对齐影视仓 DetailActivity 布局）
+        let rightColumn = UIStackView(arrangedSubviews: [infoPanel, actionBar])
+        rightColumn.axis = .vertical
+        rightColumn.spacing = 8
+        rightColumn.alignment = .fill
+        headerStack.addArrangedSubview(rightColumn)
         infoPanel.onPlayUrlTap = { [weak self] in self?.copyPlayUrl() }
         infoPanel.onDescriptionToggle = { [weak self] in
             guard let self else { return }
@@ -188,15 +196,13 @@ final class DetailViewController: UIViewController {
         }
         applyLayoutMode(wide: DetailSpec.isWide(view.bounds.width), force: true)
 
-        // 一行四个彩色按钮
-        contentStack.addArrangedSubview(actionBar)
         actionBar.onTap = { [weak self] action in
             guard let self else { return }
             switch action {
-            case .primary:     self.tapPrimary()
             case .quickSearch: self.presentQuickSearch()
             case .sort:        self.toggleSort()
             case .collect:     self.toggleCollect()
+            case .synopsis:    self.showFullDescription()
             }
         }
         updateActionBar()
@@ -210,7 +216,7 @@ final class DetailViewController: UIViewController {
         episodeBox.onSelect = { [weak self] in self?.selectEpisode(index: $0) }
 
         // ── Loading overlay (full screen, above everything) ──
-        loadingOverlay.backgroundColor = UIColor(hex: "0d0d1a")
+        loadingOverlay.backgroundColor = .black
         loadingOverlay.alpha = 0; view.addSubview(loadingOverlay)
         loadingOverlay.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -243,6 +249,19 @@ final class DetailViewController: UIViewController {
             self.loadingOverlay.alpha = 0
         } completion: { _ in self.loadingSpinner.stopAnimating() }
     }
+
+    #if DEBUG
+    func applyPreviewVodInfo(_ info: VodInfo, sourceDisplayName: String) {
+        self.vodInfo = info
+        self.selectedFlag = info.playFlag
+        self.selectedEpisodeIdx = 0
+        self.hideLoading()
+        self.infoPanel.configure(video: video, vodInfo: info, sourceName: sourceDisplayName, playUrl: info.currentEpisodes.first?.url ?? "")
+        self.flagView.setFlags(info.playFlags, selected: info.playFlag)
+        self.episodeBox.setEpisodes(info.currentEpisodes, selectedIndex: 0, reversed: false)
+        self.updateActionBar()
+    }
+    #endif
 
     private func loadDetail() async {
         showLoading()
@@ -301,9 +320,21 @@ final class DetailViewController: UIViewController {
     }
 
     private func updateActionBar() {
-        actionBar.configure(primaryTitle: DetailSpec.primaryTitle(hasInlinePlayer: true),
-                            sortTitle: DetailSpec.sortTitle(reversed: isReversed),
+        actionBar.configure(sortTitle: DetailSpec.sortTitle(reversed: isReversed),
                             collectTitle: DetailSpec.collectTitle(collected: isCollected))
+    }
+
+    private func showFullDescription() {
+        let raw = vodInfo?.des ?? video.des.replacingOccurrences(
+            of: "<[^>]+>", with: "", options: .regularExpression)
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alert = UIAlertController(
+            title: vodInfo?.name ?? video.name,
+            message: text.isEmpty ? "暂无内容简介" : text,
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "知道了", style: .default))
+        present(alert, animated: true)
     }
 
     private func refreshCollectState() {
@@ -1216,32 +1247,29 @@ final class DetailInfoPanelView: UIView {
     }
 }
 
-// MARK: - 一行四个彩色按钮(全屏 / 快速搜索 / 倒序 / 加入收藏)
+// MARK: - 一行四个影视仓彩色胶囊按钮(快速搜索 / 倒序 / 加入收藏 / 内容简介)
 
-/// 四个色值直接取安卓 `button_detail_*.xml`(见 DetailSpec),不跟系统强调色走。
 final class DetailActionBarView: UIView {
-    enum Action { case primary, quickSearch, sort, collect }
+    enum Action { case quickSearch, sort, collect, synopsis }
     var onTap: ((Action) -> Void)?
 
-    static let barHeight: CGFloat = 40
-    private static let side: CGFloat = 16
-    private static let gap: CGFloat = 10
-    private static let maxButtonWidth: CGFloat = 150
-    private static let colors = [DetailSpec.playColorHex, DetailSpec.quickSearchColorHex,
-                                 DetailSpec.sortColorHex, DetailSpec.collectColorHex]
+    static let barHeight: CGFloat = 30
+    private static let gap: CGFloat = 8
+    private static let colors = ["1890FF", "90CA09", "1890FF", "90CA09"]
 
     private let buttons: [UIButton]
-    private let actions: [Action] = [.primary, .quickSearch, .sort, .collect]
+    private let actions: [Action] = [.quickSearch, .sort, .collect, .synopsis]
 
     override init(frame: CGRect) {
         buttons = (0..<4).map { i in
             let b = UIButton(type: .system)
             b.backgroundColor = UIColor(hex: DetailActionBarView.colors[i])
             b.setTitleColor(.white, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
+            b.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
             b.titleLabel?.adjustsFontSizeToFitWidth = true
             b.titleLabel?.minimumScaleFactor = 0.75
-            b.layer.cornerRadius = 8
+            b.layer.cornerRadius = DetailActionBarView.barHeight / 2
+            b.clipsToBounds = true
             b.tag = i
             return b
         }
@@ -1255,26 +1283,25 @@ final class DetailActionBarView: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 手写 frame 而不是 UIStackView:四个按钮要「等宽 + 上限 150 + 左对齐」,
-    /// 用 fillEqually 在 iPad 上会拉成一排大色块,加约束反而比直接算更绕。
     override func layoutSubviews() {
         super.layoutSubviews()
         let n = CGFloat(buttons.count)
-        let avail = bounds.width - Self.side * 2 - Self.gap * (n - 1)
+        let avail = bounds.width - Self.gap * (n - 1)
         guard avail > 0 else { return }
-        let w = min(Self.maxButtonWidth, avail / n)
-        var x = Self.side
+        let w = min(92, floor(avail / n))
+        var x: CGFloat = 0
         for b in buttons {
             b.frame = CGRect(x: x, y: 0, width: w, height: bounds.height)
+            b.layer.cornerRadius = bounds.height / 2
             x += w + Self.gap
         }
     }
 
-    func configure(primaryTitle: String, sortTitle: String, collectTitle: String) {
-        buttons[0].setTitle(primaryTitle, for: .normal)
-        buttons[1].setTitle(DetailSpec.quickSearchTitle, for: .normal)
-        buttons[2].setTitle(sortTitle, for: .normal)
-        buttons[3].setTitle(collectTitle, for: .normal)
+    func configure(sortTitle: String, collectTitle: String) {
+        buttons[0].setTitle("快速搜索", for: .normal)
+        buttons[1].setTitle(sortTitle, for: .normal)
+        buttons[2].setTitle(collectTitle, for: .normal)
+        buttons[3].setTitle("内容简介", for: .normal)
     }
 
     @objc private func handleTap(_ sender: UIButton) {
@@ -1283,10 +1310,8 @@ final class DetailActionBarView: UIView {
     }
 }
 
-// MARK: - 线路(flag)标签条
+// MARK: - 线路(flag)标签条（深灰圆角框 + 选中底部 #1890FF 短蓝线）
 
-/// 选中态是「文字变亮 + 底部一条 #1890FF 横线」,对齐安卓 shape_source_flag_line,
-/// 不再是老实现的橙色胶囊填充。
 final class FlagSelectorView: UIView {
     var onSelect: ((Int) -> Void)?
     private let scroll = UIScrollView()
@@ -1295,7 +1320,7 @@ final class FlagSelectorView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 44).isActive = true
+        heightAnchor.constraint(equalToConstant: 36).isActive = true
         scroll.showsHorizontalScrollIndicator = false
         addSubview(scroll)
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -1309,11 +1334,11 @@ final class FlagSelectorView: UIView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 4),
+            stack.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 2),
             stack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: -4),
-            stack.heightAnchor.constraint(equalTo: scroll.heightAnchor, constant: -8),
+            stack.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: -2),
+            stack.heightAnchor.constraint(equalTo: scroll.heightAnchor, constant: -4),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -1328,7 +1353,7 @@ final class FlagSelectorView: UIView {
     }
 }
 
-/// 一个 flag = 居中文字 + 底部选中横线。
+/// 影视仓线路/分组胶囊：#1C1C1E 圆角深灰底 + 居中白字 + 选中态底部 #1890FF 蓝色短横线。
 final class FlagItemView: UIControl {
     var onTap: (() -> Void)?
     private let label = UILabel()
@@ -1337,28 +1362,33 @@ final class FlagItemView: UIControl {
     init(title: String, selected: Bool) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        // 量宽和显示用同一个 font 对象:选中态是粗体,用常规体去量会算窄、文字被挤掉
-        let font = UIFont.systemFont(ofSize: 14, weight: selected ? .bold : .regular)
+        backgroundColor = UIColor(hex: "1C1C1E")
+        layer.cornerRadius = 6
+        clipsToBounds = true
+
+        let font = UIFont.systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
         label.font = font
         label.text = title
-        label.textColor = selected ? .white : UIColor.white.withAlphaComponent(0.55)
+        label.textColor = selected ? .white : UIColor.white.withAlphaComponent(0.75)
         label.textAlignment = .center
         addSubview(label)
-        underline.backgroundColor = UIColor(hex: DetailSpec.flagUnderlineHex)
+
+        underline.backgroundColor = UIColor(hex: "1890FF")
         underline.isHidden = !selected
         underline.layer.cornerRadius = 1.5
         addSubview(underline)
+
         addTarget(self, action: #selector(handleTap), for: .touchUpInside)
-        let w = max(60, (title as NSString).size(withAttributes: [.font: font]).width + 24)
+        let w = max(52, (title as NSString).size(withAttributes: [.font: font]).width + 20)
         widthAnchor.constraint(equalToConstant: w).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 5))
-        underline.frame = CGRect(x: 6, y: bounds.height - 3,
-                                 width: max(0, bounds.width - 12), height: 3)
+        label.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 4))
+        let lineW = max(18, bounds.width * 0.55)
+        underline.frame = CGRect(x: (bounds.width - lineW) / 2, y: bounds.height - 4, width: lineW, height: 2.5)
     }
 
     @objc private func handleTap() { onTap?() }
@@ -1486,8 +1516,9 @@ final class EpisodeBoxView: UIView {
 
     private func recomputeMetrics(width: CGFloat) {
         let avail = max(0, width - Self.side * 2)
-        columns = DetailSpec.episodeColumns(availableWidth: avail)
-        groupSize = DetailSpec.groupSize(count: episodes.count, columns: columns)
+        // 对齐影视仓横屏 6 列选集 + 40 集分组
+        columns = avail >= 520 ? 6 : DetailSpec.episodeColumns(availableWidth: avail)
+        groupSize = episodes.count > 40 ? 40 : DetailSpec.groupSize(count: episodes.count, columns: columns)
     }
 
     private func updateItemSize(width: CGFloat) {
@@ -1534,23 +1565,18 @@ final class EpisodeBoxView: UIView {
         let h: CGFloat = show ? Self.groupBarHeight : 0
         if abs(groupHeight.constant - h) > 0.5 { groupHeight.constant = h }
         guard show else { return }
-        let font = UIFont.systemFont(ofSize: 12)
         for (i, t) in titles.enumerated() {
             let sel = i == currentGroup
-            let b = UIButton(type: .system)
-            b.setTitle(t, for: .normal)
-            b.titleLabel?.font = font
-            b.setTitleColor(sel ? UIColor(hex: DetailSpec.episodeSelectedHex)
-                                : UIColor.white.withAlphaComponent(0.7), for: .normal)
-            b.backgroundColor = UIColor(hex: DetailSpec.chipHex)
-                .withAlphaComponent(DetailSpec.chipAlpha)
-            b.layer.cornerRadius = 6
-            b.tag = i
-            b.addTarget(self, action: #selector(handleGroup(_:)), for: .touchUpInside)
-            let w = (t as NSString).size(withAttributes: [.font: font]).width + 24
-            b.widthAnchor.constraint(equalToConstant: max(56, w)).isActive = true
-            b.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            groupStack.addArrangedSubview(b)
+            let item = FlagItemView(title: t, selected: sel)
+            item.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            item.onTap = { [weak self] in
+                guard let self, i != self.currentGroup else { return }
+                self.currentGroup = i
+                self.buildGroups()
+                self.cv.reloadData()
+                self.updateGridHeight()
+            }
+            groupStack.addArrangedSubview(item)
         }
     }
 
@@ -1601,8 +1627,7 @@ private final class EpCell: UICollectionViewCell {
             lbl.topAnchor.constraint(equalTo: contentView.topAnchor),
             lbl.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
-        contentView.backgroundColor = UIColor(hex: DetailSpec.chipHex)
-            .withAlphaComponent(DetailSpec.chipAlpha)
+        contentView.backgroundColor = UIColor(hex: "1C1C1E")
         contentView.layer.cornerRadius = 6
         contentView.layer.masksToBounds = true
     }
@@ -1610,8 +1635,10 @@ private final class EpCell: UICollectionViewCell {
     func configure(_ name: String, selected: Bool) {
         lbl.text = name
         lbl.textColor = selected ? UIColor(hex: DetailSpec.episodeSelectedHex)
-                                 : UIColor.white.withAlphaComponent(0.8)
-        lbl.font = .systemFont(ofSize: 12, weight: selected ? .bold : .regular)
+                                 : UIColor.white.withAlphaComponent(0.88)
+        lbl.font = .systemFont(ofSize: 12.5, weight: selected ? .semibold : .regular)
+        contentView.layer.borderWidth = selected ? 1.5 : 0
+        contentView.layer.borderColor = selected ? UIColor.white.cgColor : UIColor.clear.cgColor
     }
 }
 

@@ -48,6 +48,68 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func showMain() {
+        #if DEBUG
+        if let idx = ProcessInfo.processInfo.arguments.firstIndex(of: "--screenshot-page"),
+           idx + 1 < ProcessInfo.processInfo.arguments.count {
+            let page = ProcessInfo.processInfo.arguments[idx + 1]
+            let rootVC: UIViewController
+            switch page {
+            case "search":
+                _ = SearchSpec.addHistory("醒来")
+                _ = SearchSpec.addHistory("三国演义")
+                rootVC = SearchViewController()
+            case "fastsearch":
+                let vc = FastSearchViewController(keyword: "三国演义")
+                let mockSources = [
+                    ("s1", "😈心魔自用😈"), ("s2", "🐝电影蜜蜂"), ("s3", "❤️红牛资源"),
+                    ("s4", "❤️光速资源"), ("s5", "❤️暴风资源"), ("s6", "❤️非凡资源"),
+                    ("s7", "❤️新浪资源"), ("s8", "❤️量子资源2"), ("s9", "❤️淘片资源"), ("s10", "😻app影院"),
+                ]
+                func makeMock(_ id: String, _ name: String, _ note: String, _ key: String) -> Movie.Video {
+                    var v = Movie.Video(id: id, name: name, sourceKey: key)
+                    v.note = note
+                    return v
+                }
+                let mockResults: [Movie.Video] = [
+                    makeMock("1", "三国演义", "全84集", "s8"),
+                    makeMock("2", "三国演义3D", "更新第60集", "s8"),
+                    makeMock("3", "三国演义动画", "更新第86集", "s9"),
+                    makeMock("4", "三国演义 第一季", "已完结 共40集", "s9"),
+                    makeMock("5", "三国演义 第二季", "已完结 共20集", "s9"),
+                    makeMock("6", "三国演义动画版", "已完结", "s8"),
+                    makeMock("7", "三国演义 1994", "已完结", "s8"),
+                    makeMock("8", "三国演义 动画版", "已完结 共60集", "s9"),
+                    makeMock("9", "三国演义 第一季", "已完结 共40集", "s10"),
+                    makeMock("10", "三国演义 第二季", "已完结 共20集", "s10"),
+                ]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    vc.applyPreviewData(sources: mockSources, results: mockResults, totalSources: 151)
+                }
+                rootVC = vc
+            case "detail":
+                var v = Movie.Video(id: "1", name: "三国演义", sourceKey: "s8")
+                v.note = "全84集"
+                let vc = DetailViewController(video: v)
+                let eps = (1...84).map { String(format: "第%02d集$https://vip1.lz-cdn6.com/20220821/23321_52c53b68/index.m3u8", $0) }.joined(separator: "#")
+                var info = VodInfo.from(video: v, playFrom: "lzm3u8$$$liangzi", playUrl: "\(eps)$$$\(eps)")
+                info.year = "1994"; info.area = "大陆"; info.typeName = "国产剧"
+                info.actor = "唐国强,鲍国安,孙彦军,陆树铭,李靖飞,洪宇宙,吴晓东,魏宗万"
+                info.director = "王扶林,蔡晓晴,张绍林,孙光明,张中一,沈好放"
+                info.des = "东汉末年，山河动荡，刘汉王朝气数将尽。内有十常侍颠倒黑白，祸乱朝纲。外有张氏兄弟高呼“苍天已死，黄巾当立”的口号，掀起浩大的农民起义。一时间狼烟四起，刘家朝廷宛如大厦将倾，岌岌可危。正所谓乱世出英雄，曹操、刘备、孙权等群雄并起。"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    vc.applyPreviewVodInfo(info, sourceDisplayName: "❤️量子资源2")
+                }
+                rootVC = vc
+            default:
+                rootVC = HomeViewController()
+            }
+            let nav = RootNavigationController(rootViewController: rootVC)
+            rootNav = nav
+            window?.rootViewController = nav
+            return
+        }
+        #endif
+
         LocalSpiderVMManager.shared.autoStartIfReady()
         let nav = RootNavigationController(rootViewController: HomeViewController())
         rootNav = nav
