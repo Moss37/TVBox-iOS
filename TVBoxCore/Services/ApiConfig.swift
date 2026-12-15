@@ -248,6 +248,7 @@ class ApiConfig: ObservableObject {
         wallpaper = ""
         globalSpiderUrl = ""
         activeRepoUrl = ""
+        UserDefaults.standard.removeObject(forKey: "home_api")
     }
 
     /// 去重 + 前置插入 + cap 20(与设置页各平台 recordApiHistory 一致)。
@@ -317,10 +318,12 @@ class ApiConfig: ObservableObject {
         if let saved = defaults.string(forKey: "home_api"), let found = srcs.first(where: { $0.key == saved }) {
             homeSourceBean = found
         } else {
-            // 默认首页源：优先选不需要代理的（type≠3），配置了代理（含内置 VM）后才选 type=3
+            // 对齐影视仓：有可用代理/内置 Android 虚拟机时直接默认选第 1 个站点（srcs.first）；
+            // 仅在无任何代理时才跳过 type=3 回退到非 Spider 源。
             let hasProxy = LocalSpiderVMManager.hasAvailableProxy
-            // Always prefer non-Spider sources; fall back to type=3 only if proxy is available
-            let preferred = srcs.first(where: { $0.type != 3 }) ?? (hasProxy ? srcs.first(where: { $0.type == 3 }) : nil) ?? srcs.first
+            let preferred = hasProxy
+                ? srcs.first
+                : (srcs.first(where: { $0.type != 3 }) ?? srcs.first)
             homeSourceBean = preferred
         }
     }

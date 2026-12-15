@@ -536,35 +536,21 @@ actor SourceService {
             rawJar = await ApiConfig.shared.globalSpiderUrl
         }
         // Resolve relative path
+        let configBase = await ApiConfig.shared.configUrl
         if !rawJar.isEmpty && (rawJar.hasPrefix("./") || rawJar.hasPrefix("../") || (!rawJar.hasPrefix("http") && rawJar.contains(".jar"))) {
-            let configBase = await ApiConfig.shared.configUrl
-            if let baseURL = URL(string: configBase) {
-                let baseDir = baseURL.deletingLastPathComponent()
-                if let resolved = URL(string: rawJar, relativeTo: baseDir)?.absoluteString {
-                    rawJar = resolved
-                }
-            }
+            rawJar = Self.resolveRelativeURL(rawJar, against: configBase)
         }
         // 处理 Android 格式 "url;md5;hash" → 取 URL 部分
         let jarUrl = rawJar.components(separatedBy: ";md5;").first?.trimmingCharacters(in: .whitespaces) ?? rawJar
 
-        // Relative Spider extensions are resolved against the loaded config,
-        // matching Android's config handling (for example ./libs/market.json).
+        // 相对路径展开（支持含中文的文件名如 ./dr/js/360影视.js，避免 URL(string:) 因未编码返回 nil）
         var spiderExt = source.ext ?? ""
         if spiderExt.hasPrefix("./") || spiderExt.hasPrefix("../") {
-            let configBase = await ApiConfig.shared.configUrl
-            if let baseURL = URL(string: configBase),
-               let resolved = URL(string: spiderExt, relativeTo: baseURL.deletingLastPathComponent())?.absoluteString {
-                spiderExt = resolved
-            }
+            spiderExt = Self.resolveRelativeURL(spiderExt, against: configBase)
         }
         var spiderApi = source.api
         if spiderApi.hasPrefix("./") || spiderApi.hasPrefix("../") {
-            let configBase = await ApiConfig.shared.configUrl
-            if let baseURL = URL(string: configBase),
-               let resolved = URL(string: spiderApi, relativeTo: baseURL.deletingLastPathComponent())?.absoluteString {
-                spiderApi = resolved
-            }
+            spiderApi = Self.resolveRelativeURL(spiderApi, against: configBase)
         }
         // Ali 家族 token jar 的源把 ext 直接当 token 用(jar 里 Ali.init: f13.f225 = ext.trim())。
         // 通用识别:jar 是 Token.jar(覆盖 csp_Ali / csp_KungFu404 及该 jar 内所有源),
@@ -585,8 +571,24 @@ actor SourceService {
 
         let endpoint = "\(proxyUrl)/api/spider/\(method)"
         tvboxLog("Spider代理请求: \(method) -> \(endpoint)")
-        tvboxLog("  参数: sourceKey=\(source.key), api=\(source.api), jar=\(jarUrl.truncated(80))")
+        tvboxLog("  参数: sourceKey=\(source.key), api=\(spiderApi.truncated(80)), ext=\(spiderExt.truncated(80))")
         return try await net.postJSON(endpoint, body: body)
+    }
+
+    /// 将相对路径（如 `./dr/js/360影视.js`）基于配置地址展开为绝对 URL，自动处理中文/空格编码。
+    private static func resolveRelativeURL(_ raw: String, against configBase: String) -> String {
+        guard let baseURL = URL(string: configBase) else { return raw }
+        let baseDir = baseURL.deletingLastPathComponent()
+        if let direct = URL(string: raw, relativeTo: baseDir)?.absoluteString {
+            return direct
+        }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.insert(charactersIn: "/:?&=#+%.-_~")
+        if let encoded = raw.addingPercentEncoding(withAllowedCharacters: allowed),
+           let resolved = URL(string: encoded, relativeTo: baseDir)?.absoluteString {
+            return resolved
+        }
+        return raw
     }
 }
 
