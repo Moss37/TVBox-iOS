@@ -143,19 +143,12 @@ final class HomeViewController: UIViewController {
         return f
     }()
 
-    // MARK: - 折叠顶栏
+    // MARK: - 顶栏布局（主页三行固定 / 其他分类仅保留分类行悬浮顶边）
 
     private let headerH: CGFloat = 38
     private let categoryH: CGFloat = 34
     private let navH: CGFloat = 54
-    /// 可折叠高度 = 顶栏(源名+时钟) + 导航行(历史/直播/搜索…)。
-    /// 分类条(主页/电影/剧集…)不参与折叠:滑到安全区顶端后吸住,导航行缩到它背后。
-    private var collapsibleH: CGFloat { headerH + navH }
-    /// 列表让给顶栏三段的内容内边距。列表铺满全屏、靠 contentInset 起始于导航行下方,
-    /// 这样折叠时只改三段的 frame,不动列表 frame(改 frame 会触发整网格重排 → 掉帧)。
-    private var listInsetTop: CGFloat { headerH + categoryH + navH }
-    /// 当前折叠量,0…collapsibleH,由列表 contentOffset 驱动。
-    private var collapsed: CGFloat = 0
+    private var isHomeTab: Bool { currentSortId == "home" }
 
     // MARK: - Lifecycle
 
@@ -454,56 +447,53 @@ final class HomeViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let top = view.safeAreaInsets.top
         let W = view.bounds.width
 
         layoutHeaderStack()
 
-        // 列表铺满安全区顶端以下的全部空间,顶部三段的高度用 contentInset 让出来。
-        // 展开态观感与旧版一致(首行仍在导航行下方 14pt),但折叠时不需要改列表 frame。
-        collectionView.frame = CGRect(x: 0, y: top, width: W, height: view.bounds.height - top)
-        if collectionView.contentInset.top != listInsetTop {
-            // 首次/旋转后设内边距:同时把 offset 顶到内容起点,否则列表会停在被内边距顶出的空白处。
-            collectionView.contentInset.top = listInsetTop
-            collectionView.verticalScrollIndicatorInsets.top = listInsetTop
-            collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
-        }
-
         let lay = collectionView.collectionViewLayout as! UICollectionViewFlowLayout
         lay.itemSize = gridItemSize()
 
-        let listTop = top + listInsetTop
-        let listBottom = view.bounds.height - view.safeAreaInsets.bottom
-        categoryLoadingIndicator.center = CGPoint(x: W / 2, y: (listTop + listBottom) / 2)
-        emptyLabel.frame = CGRect(x: 40, y: view.bounds.midY - 30, width: W - 80, height: 60)
+        categoryLoadingIndicator.center = collectionView.center
+        emptyLabel.frame = CGRect(x: 40, y: collectionView.frame.midY - 30, width: W - 80, height: 60)
         switchOverlay?.frame = view.bounds
         failOverlay?.frame = view.bounds
     }
 
-    /// 顶栏三段的定位:整体按 `collapsed` 上移。分类条移到安全区顶端即停(吸顶),
-    /// 顶栏先滑出屏幕,导航行随后缩进分类条背后并同步渐隐。
-    /// 单独抽出来是因为滑动时每帧都要调,不能走 `setNeedsLayout` —— 那会连带重排整个网格。
+    /// 对齐影视仓顶栏布局：
+    /// - 主页：标题行、分类行、导航行三行固定不动，仅下方列表独立滚动；
+    /// - 其他分类：隐藏标题行与导航行，仅保留分类行悬浮最顶边，下方列表紧接其下独立滚动。
     private func layoutHeaderStack() {
         let top = view.safeAreaInsets.top
         let side = max(20, max(view.safeAreaInsets.left, view.safeAreaInsets.right))
         let W = view.bounds.width
-        let dy = collapsed
+        let H = view.bounds.height
 
-        headerBar.frame = CGRect(x: 0, y: top - dy, width: W, height: headerH)
+        headerBar.frame = CGRect(x: 0, y: top, width: W, height: headerH)
         let clockW: CGFloat = 220
         sourceBtn.frame = CGRect(x: side, y: 4, width: max(120, W - side * 2 - clockW - 12), height: headerH - 8)
         clockLabel.frame = CGRect(x: W - side - clockW, y: 4, width: clockW, height: headerH - 8)
 
-        // 分类条:跟着顶栏上移,顶到安全区顶端就吸住不再动。
-        categoryBar.frame = CGRect(x: 0, y: max(top, top + headerH - dy), width: W, height: categoryH)
+        let showFullHeader = isHomeTab
+        headerBar.isHidden = !showFullHeader
+        headerBar.alpha = showFullHeader ? 1 : 0
+        navScroll.isHidden = !showFullHeader
+        navScroll.alpha = showFullHeader ? 1 : 0
+
+        if showFullHeader {
+            categoryBar.frame = CGRect(x: 0, y: top + headerH, width: W, height: categoryH)
+            navScroll.frame = CGRect(x: 0, y: top + headerH + categoryH, width: W, height: navH)
+        } else {
+            categoryBar.frame = CGRect(x: 0, y: top + 6, width: W, height: categoryH)
+            navScroll.frame = CGRect(x: 0, y: top + 6 + categoryH, width: W, height: navH)
+        }
+
         if let catLay = categoryBar.collectionViewLayout as? UICollectionViewFlowLayout,
            catLay.sectionInset.left != side {
             catLay.sectionInset = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
             catLay.invalidateLayout()
         }
 
-        // 导航行:始终按完整 dy 平移
-        navScroll.frame = CGRect(x: 0, y: top + headerH + categoryH - dy, width: W, height: navH)
         let chipsW = navStack.arrangedSubviews.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width }
         let spacingW = CGFloat(max(0, navStack.arrangedSubviews.count - 1)) * navStack.spacing
         let stackW = chipsW + spacingW
@@ -511,21 +501,25 @@ final class HomeViewController: UIViewController {
         navStack.frame = CGRect(x: side, y: (navH - chipH) / 2, width: stackW, height: chipH)
         navScroll.contentSize = CGSize(width: side + stackW + side, height: navH)
 
+        let listTop = showFullHeader ? navScroll.frame.maxY : (categoryBar.frame.maxY + 4)
+        let newListFrame = CGRect(x: 0, y: listTop, width: W, height: max(0, H - listTop))
+        if collectionView.frame != newListFrame {
+            collectionView.frame = newListFrame
+        }
+        collectionView.clipsToBounds = true
+
         if let gridLay = collectionView.collectionViewLayout as? UICollectionViewFlowLayout,
            gridLay.sectionInset.left != side {
             gridLay.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
         }
 
-        headerBar.alpha = 1 - min(1, max(0, dy / headerH))
-        navScroll.alpha = 1 - min(1, max(0, (dy - headerH) / navH))
+        categoryLoadingIndicator.center = collectionView.center
     }
 
-    /// 顶栏复位展开 + 列表回到内容起点。换分类/换源后列表内容重建,
-    /// 若还停在折叠态而新内容又不够长,顶栏就再也滑不回来了。
+    /// 切换分类或换源后刷新顶栏显隐状态并将列表滚回顶部。
     private func expandHeader() {
-        collapsed = 0
         layoutHeaderStack()
-        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+        collectionView.setContentOffset(.zero, animated: false)
     }
 
     override var prefersStatusBarHidden: Bool { true }
@@ -1167,19 +1161,8 @@ extension HomeViewController: UICollectionViewDelegate, UICollectionViewDataSour
         Task { await loadCategory(page: currentPage + 1) }
     }
 
-    /// 列表上滑 → 顶栏跟手上移直至移出屏幕;分类条(主页那一行)到顶端后吸住,
-    /// 导航行(历史/直播那一行)继续上移、缩进分类条背后并渐隐,列表内容从吸顶行底下滑过。
-    /// 下拉回到顶部时原样降回来。折叠量完全跟随 contentOffset,不做惯性/吸附动画(跟手最直观)。
     func scrollViewDidScroll(_ sv: UIScrollView) {
-        // 分类条与导航行也是 UIScrollView,它们的横向滚动不能触发折叠。
-        guard sv === collectionView else { return }
-        // 用 adjustedContentInset 而不是 listInsetTop:automatic 模式下系统还会叠加安全区,
-        // 写死数值会让折叠起点偏移。
-        let y = sv.contentOffset.y + sv.adjustedContentInset.top
-        let c = min(max(0, y), collapsibleH)
-        guard abs(c - collapsed) > 0.5 else { return }   // 亚像素抖动不重排
-        collapsed = c
-        layoutHeaderStack()
+        // 对齐影视仓：主页三行固定、其他分类仅保留分类行悬浮顶边，列表滚动不再触发顶栏折叠。
     }
 
     func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout,
