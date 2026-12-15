@@ -570,16 +570,26 @@ final class LocalSpiderVMManager: NSObject {
 
     // MARK: - Storage Paths
 
+    /// 必须使用无空格路径：Kernarium UBD 内核参数校验 (usable_ubd_path) 禁止路径包含空格，
+    /// 因此不能放在 `Library/Application Support/`，改为 `Library/SpiderVM/`（并自动原子迁移旧目录）。
     var storageDirectory: URL {
-        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        let libDir = fm.urls(for: .libraryDirectory, in: .userDomainMask).first
             ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("SpiderVM", isDirectory: true)
+        let dir = libDir.appendingPathComponent("SpiderVM", isDirectory: true)
         if !fm.fileExists(atPath: dir.path) {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             var mutableDir = dir
             try? mutableDir.setResourceValues(values)
+        }
+        // 自动迁移旧版 `Library/Application Support/SpiderVM/android-release`（同盘原子重命名，零耗时）
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let legacyRelease = appSupport.appendingPathComponent("SpiderVM/android-release", isDirectory: true)
+            let newRelease = dir.appendingPathComponent("android-release", isDirectory: true)
+            if fm.fileExists(atPath: legacyRelease.path), !fm.fileExists(atPath: newRelease.path) {
+                try? fm.moveItem(at: legacyRelease, to: newRelease)
+            }
         }
         return dir
     }
