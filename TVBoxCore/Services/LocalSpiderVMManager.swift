@@ -514,6 +514,7 @@ final class LocalSpiderVMManager: NSObject {
     private var downloadContinuation: CheckedContinuation<Void, Error>?
     private var lastDownloadNotifyTime: CFAbsoluteTime = 0
     private var lastHealthError: String = ""
+    private var lastHealthyTime: CFAbsoluteTime = 0
     private var vsockTunnel: SpiderVMVsockTCPTunnel?
     private lazy var downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -834,35 +835,21 @@ final class LocalSpiderVMManager: NSObject {
         }
     }
 
-    /// 确保内置 Android 虚拟机处于运行就绪状态（支持按需懒启动、热拉活与并发等待合并）。
+    /// 确保内置 Android 虚拟机处于运行就绪状态（支持 15s 健康缓存、单飞合并与按需热拉活，防止全源并发搜索雪崩）。
     func ensureRunning(timeout: TimeInterval = 60) async throws {
-        if case .running = state {
-            if await probeHealth(timeout: 2.0) {
-                return
-            }
-            if backend.isRunLoopActive {
-                tvboxLog("SpiderVM: /health 未响应但 Android 仍在运行，尝试通过 ADB 热拉活 WorkerService")
-                if await reviveWorkerServiceIfPossible() {
-                    return
-                }
-            }
-            tvboxLog("SpiderVM: 健康检查失败，尝试重启虚拟机")
-            stop()
+        // 快速路径：运行中且 15 秒内刚确认健康，直接放行，避免全源搜索瞬间发出几十个 /health 探针
+        lock.lock()
+        let fastRunning = (_state == .running)
+        let recentHealthy = (CFAbsoluteTimeGetCurrent() - lastHealthyTime) < 15.0
+        let tunnelAlive = (vsockTunnel?.isListening == true)
+        let existingTask = activeBootTask
+        lock.unlock()
+
+        if fastRunning && recentHealthy && tunnelAlive && existingTask == nil {
+            return
         }
 
-        if case .suspended = state {
-            do {
-                try backend.resume()
-                updateState(.running)
-                if await probeHealth(timeout: 3.0) {
-                    return
-                }
-            } catch {
-                tvboxLog("SpiderVM: 恢复挂起失败(\(error.localizedDescription))，执行冷启动")
-                stop()
-            }
-        }
-
+        // 所有需要探测、热拉活、恢复或冷启动的路径统一走单飞任务合并，绝不允许多个并发请求同时重启 VM
         let task: Task<Void, Error>
         lock.lock()
         if let existing = activeBootTask {
@@ -870,7 +857,7 @@ final class LocalSpiderVMManager: NSObject {
         } else {
             let newTask = Task<Void, Error> { [weak self] in
                 guard let self else { throw SpiderVMError.cancelled }
-                try await self.performBoot(timeout: timeout)
+                try await self.performEnsureRunningLocked(timeout: timeout)
             }
             activeBootTask = newTask
             task = newTask
@@ -886,8 +873,55 @@ final class LocalSpiderVMManager: NSObject {
         clearBootTaskIfMatches(task)
     }
 
+    private func performEnsureRunningLocked(timeout: TimeInterval) async throws {
+        if case .running = state {
+            if await probeHealth(timeout: 3.0) {
+                return
+            }
+            if backend.isRunLoopActive {
+                tvboxLog("SpiderVM: /health 未响应但 Android 仍在运行，尝试通过 ADB 热拉活 WorkerService")
+                if await reviveWorkerServiceIfPossible() {
+                    return
+                }
+                // 虚拟机主循环仍在运行，再给一次宽松探针机会，避免高并发负载下误杀整个虚拟机
+                if await probeHealth(timeout: 5.0) {
+                    return
+                }
+            }
+            tvboxLog("SpiderVM: 健康检查失败，尝试重启虚拟机")
+            stopWithoutCancellingBootTask()
+        }
+
+        if case .suspended = state {
+            do {
+                try backend.resume()
+                updateState(.running)
+                if await probeHealth(timeout: 3.0) {
+                    return
+                }
+            } catch {
+                tvboxLog("SpiderVM: 恢复挂起失败(\(error.localizedDescription))，执行冷启动")
+                stopWithoutCancellingBootTask()
+            }
+        }
+
+        try await performBoot(timeout: timeout)
+    }
+
+    private func stopWithoutCancellingBootTask() {
+        lock.lock()
+        lastHealthyTime = 0
+        let tunnel = vsockTunnel
+        vsockTunnel = nil
+        lock.unlock()
+        tunnel?.stop()
+        backend.stop()
+        updateState(isImageInstalled ? .stopped : .notInstalled)
+    }
+
     func stop() {
         lock.lock()
+        lastHealthyTime = 0
         let bootTask = activeBootTask
         activeBootTask = nil
         let tunnel = vsockTunnel
@@ -901,6 +935,9 @@ final class LocalSpiderVMManager: NSObject {
 
     func suspendIfRunning() {
         guard case .running = state else { return }
+        lock.lock()
+        lastHealthyTime = 0
+        lock.unlock()
         backend.suspend()
         updateState(.suspended)
         tvboxLog("SpiderVM: 已挂起虚拟机以降低后台功耗")
@@ -1240,7 +1277,10 @@ final class LocalSpiderVMManager: NSObject {
             let (_, resp) = try await URLSession.shared.data(for: req)
             if let http = resp as? HTTPURLResponse {
                 if (200...299).contains(http.statusCode) {
+                    lock.lock()
                     lastHealthError = ""
+                    lastHealthyTime = CFAbsoluteTimeGetCurrent()
+                    lock.unlock()
                     return true
                 }
                 lastHealthError = "HTTP \(http.statusCode)"

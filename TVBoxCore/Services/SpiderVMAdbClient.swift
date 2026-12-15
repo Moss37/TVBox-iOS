@@ -593,6 +593,7 @@ final class SpiderVMVsockTCPTunnel {
     private let connectVsock: (UInt32, Int32) -> Int32
 
     private let lock = NSLock()
+    private let streamSemaphore = DispatchSemaphore(value: 6)
     private var listenFD: Int32 = -1
     private var running = false
 
@@ -718,7 +719,15 @@ final class SpiderVMVsockTCPTunnel {
     private func handleClient(clientFD: Int32) {
         #if os(iOS) || os(macOS) || os(tvOS)
         defer { Darwin.close(clientFD) }
-        let vsockFD = connectVsock(5555, 2000)
+        // 限制同时打向 Guest adbd/worker 的并发隧道数，防止全源搜索瞬间 50+ 连接打爆 vsock 队列
+        streamSemaphore.wait()
+        defer { streamSemaphore.signal() }
+        lock.lock()
+        let stillRunning = running
+        lock.unlock()
+        guard stillRunning else { return }
+
+        let vsockFD = connectVsock(5555, 3000)
         guard vsockFD >= 0 else { return }
         let adb = SpiderVMAdbClient(fd: vsockFD, keyPair: keyPair)
         defer { adb.closeConnection() }
