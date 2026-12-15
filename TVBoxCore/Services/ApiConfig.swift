@@ -1,4 +1,5 @@
 import Foundation
+import CommonCrypto
 
 @MainActor
 class ApiConfig: ObservableObject {
@@ -22,6 +23,7 @@ class ApiConfig: ObservableObject {
     @Published var multiRepoList: [MultiRepoEntry] = []   // 多仓线路列表(当前配置展开;线路弹窗用)
     @Published var activeRepoUrl: String = ""             // 实际生效的配置 URL(=loadedFrom;线路弹窗标当前)
     @Published var isSwitchingRepo = false                // 配置/线路切换中(首页全屏 loading)
+    var lastSwitchError: String?                          // 最近一次配置/线路切换失败原因(首页弹提示用)
     var configDidLoad = false                             // 启动配置加载是否已出结果(成功或失败;首页据此收启动 loading)
 
     private let net = NetworkManager.shared
@@ -247,17 +249,22 @@ class ApiConfig: ObservableObject {
     private func performRepoSwitch(vodApiUrl: String, liveApiUrl: String) async {
         let start = Date()
         isSwitchingRepo = true
+        lastSwitchError = nil
         resetConfigState()
+        var switchError: String?
         do {
             try await loadConfigs(vodApiUrl: vodApiUrl, liveApiUrl: liveApiUrl)
             LogManager.logDebug("配置切换成功 [\(vodApiUrl)] (\(LogManager.fmtDuration(Date().timeIntervalSince(start)))s)")
         } catch {
             tvboxLog("配置加载失败: \(error.localizedDescription)")
             LogManager.logDebug("配置切换失败 [\(vodApiUrl)] (\(LogManager.fmtDuration(Date().timeIntervalSince(start)))s): \(error)")
+            switchError = error.localizedDescription
+            lastSwitchError = switchError
             resetConfigState()   // 失败:保持未配置空态
         }
         isSwitchingRepo = false
-        NotificationCenter.default.post(name: .configDidReload, object: nil)
+        let info: [AnyHashable: Any]? = switchError.map { ["error": $0] }
+        NotificationCenter.default.post(name: .configDidReload, object: nil, userInfo: info)
     }
 
     /// 清空当前配置状态,使首页回到「未设置配置」空态(源列表空 → 源菜单/分类/内容都空)。
@@ -368,7 +375,7 @@ class ApiConfig: ObservableObject {
         var nextVisited = visited; nextVisited.insert(key)
 
         // 1. 获取原始文本
-        let rawText: String
+        var rawText: String
         do {
             rawText = try await fetchText(norm)
         } catch {
@@ -376,6 +383,12 @@ class ApiConfig: ObservableObject {
             throw error
         }
         tvboxLog("\(indent)  原始响应 (\(rawText.count) chars)", rawText)
+
+        // 1.5 解包 TVBox / 影视仓图种（图片 + "**" + Base64）与 AES-128-CBC 加密配置（2423...2324）
+        if let decoded = Self.decodeObfuscatedConfig(rawText) {
+            tvboxLog("\(indent)  🔓 已解包图种/加密配置 (\(decoded.count) chars)")
+            rawText = decoded
+        }
 
         // 2. 检测二进制/图片响应（常见于失效的免费域名）
         if rawText.hasPrefix("\u{FF}\u{D8}") || rawText.hasPrefix("GIF8") || rawText.hasPrefix("\u{89}PNG") {
@@ -695,6 +708,120 @@ class ApiConfig: ObservableObject {
         allowed.remove(charactersIn: "/?#")
         let encodedName = channelName.addingPercentEncoding(withAllowedCharacters: allowed) ?? channelName
         return value.replacingOccurrences(of: "{name}", with: encodedName)
+    }
+
+    // MARK: - TVBox 图种（** + Base64）与 AES-128-CBC 加密配置解包
+
+    /// 兼容 TVBox / 影视仓常见的两种混淆配置格式：
+    /// 1. 图片图种（如饭太硬）：二进制图片 + `**` + Base64 编码的 JSON（或嵌套 AES 密文）
+    /// 2. CatVod/TVBox 原生 AES-128-CBC 十六进制密文：`2423<keyHex>2324<cipherHex><ivHex(26)>`
+    static func decodeObfuscatedConfig(_ raw: String) -> String? {
+        var current = raw
+        var changed = false
+
+        // 1. 图种 "**" + Base64 解包
+        if let b64Decoded = decodeBase64AfterStars(current) {
+            current = b64Decoded
+            changed = true
+        }
+
+        // 2. TVBox AES-128-CBC (2423...2324) 解密
+        if let aesDecoded = decryptTVBoxAES(current) {
+            current = aesDecoded
+            changed = true
+        }
+
+        return changed ? current : nil
+    }
+
+    private static func decodeBase64AfterStars(_ raw: String) -> String? {
+        // 仅当整体不是明文 JSON/HTML，且包含 "**" 分隔符时尝试图种提取
+        let trimmedHead = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedHead.hasPrefix("{") || trimmedHead.hasPrefix("[") { return nil }
+        guard let marker = raw.range(of: "**") else { return nil }
+        let tail = String(raw[marker.upperBound...])
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        guard tail.count >= 16 else { return nil }
+        let pad = (4 - tail.count % 4) % 4
+        let padded = tail + String(repeating: "=", count: pad)
+        guard let data = Data(base64Encoded: padded, options: .ignoreUnknownCharacters),
+              let text = String(data: data, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return text
+    }
+
+    private static func decryptTVBoxAES(_ raw: String) -> String? {
+        let hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+            .lowercased()
+        guard let startRange = hex.range(of: "2423"),
+              let endRange = hex.range(of: "2324", range: startRange.upperBound..<hex.endIndex) else {
+            return nil
+        }
+        let keyHex = String(hex[startRange.upperBound..<endRange.lowerBound])
+        let rest = String(hex[endRange.upperBound...])
+        guard rest.count > 26 else { return nil }
+        let ivHex = String(rest.suffix(26))
+        let cipherHex = String(rest.dropLast(26))
+
+        guard let rawKeyData = hexToData(keyHex),
+              let rawIvData = hexToData(ivHex),
+              let cipherData = hexToData(cipherHex),
+              !cipherData.isEmpty else {
+            return nil
+        }
+        // TVBox 原生 padEnd(16, '0')
+        func pad16Zero(_ d: Data) -> Data {
+            var out = d
+            while out.count < 16 { out.append(0x30) }
+            return out.prefix(16)
+        }
+        let key = pad16Zero(rawKeyData)
+        let iv = pad16Zero(rawIvData)
+
+        let outCapacity = cipherData.count + kCCBlockSizeAES128
+        var outBuffer = Data(count: outCapacity)
+        var outLength: size_t = 0
+        let status = outBuffer.withUnsafeMutableBytes { outPtr in
+            cipherData.withUnsafeBytes { inPtr in
+                key.withUnsafeBytes { keyPtr in
+                    iv.withUnsafeBytes { ivPtr in
+                        CCCrypt(
+                            CCOperation(kCCDecrypt),
+                            CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(kCCOptionPKCS7Padding),
+                            keyPtr.baseAddress, kCCKeySizeAES128,
+                            ivPtr.baseAddress,
+                            inPtr.baseAddress, cipherData.count,
+                            outPtr.baseAddress, outCapacity,
+                            &outLength
+                        )
+                    }
+                }
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        outBuffer.count = outLength
+        guard let plain = String(data: outBuffer, encoding: .utf8),
+              !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return plain
+    }
+
+    private static func hexToData(_ hex: String) -> Data? {
+        guard hex.count % 2 == 0 else { return nil }
+        var data = Data(capacity: hex.count / 2)
+        var idx = hex.startIndex
+        while idx < hex.endIndex {
+            let next = hex.index(idx, offsetBy: 2)
+            guard let byte = UInt8(hex[idx..<next], radix: 16) else { return nil }
+            data.append(byte)
+            idx = next
+        }
+        return data
     }
 
     // MARK: - JSON Comment Stripping

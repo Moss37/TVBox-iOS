@@ -184,10 +184,15 @@ final class HomeViewController: UIViewController {
 
         startClock()
 
-        configObserver = NotificationCenter.default.addObserver(forName: .configDidReload, object: nil, queue: .main) { [weak self] _ in
+        configObserver = NotificationCenter.default.addObserver(forName: .configDidReload, object: nil, queue: .main) { [weak self] note in
+            let switchError = note.userInfo?["error"] as? String
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.refreshSourceName()
+                if let err = switchError, !err.isEmpty {
+                    let singleLine = err.replacingOccurrences(of: "\n", with: " · ")
+                    self.showHomeToast("线路加载失败：\(singleLine)")
+                }
                 // 用户刚在失败页点过「取消」:AppDelegate 那条后台配置加载不受首页控制,它结束时
                 // 照样广播这条通知 —— 不拦的话「取消」之后又自动重来一轮(取消应当直接回到首页)。
                 // 想再加载:换源、失败页重试,或离开首页再回来(`viewWillAppear` 会重来一轮)。
@@ -837,6 +842,47 @@ final class HomeViewController: UIViewController {
     private func hideFailOverlay() {
         failOverlay?.removeFromSuperview()
         failOverlay = nil
+    }
+
+    private func showHomeToast(_ text: String) {
+        let tag = 98765
+        view.viewWithTag(tag)?.removeFromSuperview()
+
+        let container = UIView()
+        container.tag = tag
+        container.backgroundColor = UIColor(white: 0.12, alpha: 0.94)
+        container.layer.cornerRadius = 10
+        container.layer.borderWidth = 1
+        container.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.alpha = 0
+
+        let label = UILabel()
+        label.text = text
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 13.5, weight: .medium)
+        label.numberOfLines = 3
+        label.textAlignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        view.addSubview(container)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            container.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            container.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -28),
+            container.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.8),
+        ])
+
+        UIView.animate(withDuration: 0.2) { container.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+            UIView.animate(withDuration: 0.25, animations: { container.alpha = 0 }) { _ in
+                container.removeFromSuperview()
+            }
+        }
     }
 
     /// 重新加载:失败页切到 loading 态再重试;成功 → 收起,失败 → 回到失败态(新错误)。
