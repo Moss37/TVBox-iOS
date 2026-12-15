@@ -31,12 +31,13 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: TVBox/Info.plist
         CODE_SIGN_ENTITLEMENTS: TVBox/TVBox.entitlements
-        PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios
-        CODE_SIGN_IDENTITY: "-"
-        CODE_SIGNING_REQUIRED: "NO"
-        CODE_SIGNING_ALLOWED: "NO"
+        PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios.debug
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        CODE_SIGNING_REQUIRED: "YES"
+        CODE_SIGNING_ALLOWED: "YES"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        DEVELOPMENT_TEAM: ""
+        DEVELOPMENT_TEAM: "963A4BB2GY"
         ENABLE_BITCODE: "NO"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
         OTHER_SWIFT_FLAGS: "-Xfrontend -warn-long-expression-type-checking=200"
@@ -68,11 +69,12 @@ targets:
         INFOPLIST_FILE: TVBoxPad/Info.plist
         CODE_SIGN_ENTITLEMENTS: TVBox/TVBox.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios.pad
-        CODE_SIGN_IDENTITY: "-"
-        CODE_SIGNING_REQUIRED: "NO"
-        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        CODE_SIGNING_REQUIRED: "YES"
+        CODE_SIGNING_ALLOWED: "YES"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        DEVELOPMENT_TEAM: ""
+        DEVELOPMENT_TEAM: "963A4BB2GY"
         ENABLE_BITCODE: "NO"
         # TVBOX_PAD:共享文件(TVBox/、TVBoxShared/)里 iPad 专属布局分支的编译开关。
         # 只在本 target 定义,手机 target 编译时那些分支不参与编译 → 手机行为零改动。
