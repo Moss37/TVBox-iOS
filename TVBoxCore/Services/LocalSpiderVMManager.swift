@@ -23,7 +23,7 @@ enum SpiderProxyMode: String, CaseIterable {
 
 enum SpiderVMState: Equatable {
     case notInstalled
-    case downloading(progress: Double)
+    case downloading(progress: Double, writtenBytes: Int64, totalBytes: Int64)
     case stopped
     case booting
     case running
@@ -34,8 +34,13 @@ enum SpiderVMState: Equatable {
         switch self {
         case .notInstalled:
             return "未就绪（缺少 Android 镜像）"
-        case .downloading(let progress):
-            return String(format: "正在下载镜像 %.0f%%", max(0, min(1, progress)) * 100)
+        case .downloading(let progress, let writtenBytes, let totalBytes):
+            let writtenStr = ByteCountFormatter.string(fromByteCount: max(0, writtenBytes), countStyle: .file)
+            if totalBytes > 0 {
+                let totalStr = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+                return String(format: "正在下载镜像 %.0f%% (%@ / %@)", max(0, min(1, progress)) * 100, writtenStr, totalStr)
+            }
+            return "正在下载镜像 (\(writtenStr))"
         case .stopped:
             return "已停止"
         case .booting:
@@ -403,6 +408,7 @@ final class LocalSpiderVMManager: NSObject {
     private var activeBootTask: Task<Void, Error>?
     private var activeDownloadTask: URLSessionDownloadTask?
     private var downloadContinuation: CheckedContinuation<Void, Error>?
+    private var lastDownloadNotifyTime: CFAbsoluteTime = 0
     private lazy var downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.waitsForConnectivity = true
@@ -649,7 +655,8 @@ final class LocalSpiderVMManager: NSObject {
         }
 
         stop()
-        updateState(.downloading(progress: 0))
+        lastDownloadNotifyTime = 0
+        updateState(.downloading(progress: 0, writtenBytes: 0, totalBytes: 0))
         tvboxLog("SpiderVM: 开始下载 Android Release 镜像 -> \(raw)")
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -881,9 +888,16 @@ final class LocalSpiderVMManager: NSObject {
 
 extension LocalSpiderVMManager: URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard totalBytesExpectedToWrite > 0 else { return }
-        let progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
-        updateState(.downloading(progress: progress))
+        let now = CFAbsoluteTimeGetCurrent()
+        let finished = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
+        if !finished && (now - lastDownloadNotifyTime) < 0.2 {
+            return
+        }
+        lastDownloadNotifyTime = now
+        let progress = totalBytesExpectedToWrite > 0
+            ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+            : 0
+        updateState(.downloading(progress: progress, writtenBytes: totalBytesWritten, totalBytes: totalBytesExpectedToWrite))
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {

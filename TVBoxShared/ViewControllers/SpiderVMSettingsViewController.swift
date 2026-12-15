@@ -125,10 +125,16 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
                 cell.detailTextLabel?.text = LocalSpiderVMManager.isUsingDefaultImageURL ? "默认 (andarium-1.3)" : String(url.prefix(26))
                 cell.accessoryType = .disclosureIndicator
             case 2:
-                if case .downloading(let p) = vm.state {
+                if case .downloading(let p, let written, let total) = vm.state {
                     cell.textLabel?.text = "取消下载"
                     cell.textLabel?.textColor = .systemOrange
-                    cell.detailTextLabel?.text = String(format: "%.0f%%", p * 100)
+                    let wStr = ByteCountFormatter.string(fromByteCount: max(0, written), countStyle: .file)
+                    if total > 0 {
+                        let tStr = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                        cell.detailTextLabel?.text = String(format: "%.0f%% (%@ / %@)", max(0, min(1, p)) * 100, wStr, tStr)
+                    } else {
+                        cell.detailTextLabel?.text = wStr
+                    }
                 } else {
                     cell.textLabel?.text = vm.isImageInstalled ? "重新下载镜像" : "下载无头 Android 镜像"
                     cell.detailTextLabel?.text = vm.isImageInstalled ? "已安装 (\(vm.formattedImageSize))" : "未安装"
