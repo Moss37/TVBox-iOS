@@ -162,6 +162,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 let vc = LiveViewController()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.applyPreviewLiveState(mode: "menu") }
                 rootVC = vc
+            case "live_epg", "live_scale", "live_decode", "live_timeout", "live_pref", "live_address":
+                let vc = LiveViewController()
+                let sub = String(page.dropFirst("live_".count))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.applyPreviewLiveState(mode: sub) }
+                rootVC = vc
             default:
                 rootVC = HomeViewController()
             }

@@ -44,12 +44,31 @@ final class LiveViewController: UIViewController {
     // MARK: 左侧面板(分类 + 频道 + 右侧竖排节目信息条，对齐 `geny_live_drawer.png`)
     private let leftPanel = UIView()
     private let leftDivider = UIView()
+    private let epgMidDivider = UIView()
     private let epgToggleStrip = UILabel()
     private let groupTitleLabel = UILabel()
     private let channelTitleLabel = UILabel()
     private let groupTable = UITableView(frame: .zero, style: .plain)
     private let channelTable = UITableView(frame: .zero, style: .plain)
+    private let epgDateTable = UITableView(frame: .zero, style: .plain)
+    private let epgProgramTable = UITableView(frame: .zero, style: .plain)
     private var leftVisible = false
+    private var epgMode = false
+    private var epgDates: [(display: String, apiDate: String, isToday: Bool)] = []
+    private var selectedEpgDateIndex = 0
+    fileprivate struct EpgProgram {
+        enum Status { case past, live, upcoming }
+        let id: String
+        let timeRange: String
+        let title: String
+        let status: Status
+    }
+    private var epgPrograms: [EpgProgram] = []
+    private var reservedProgramIds: Set<String> = []
+    private var epgLoadTask: Task<Void, Never>?
+    private let toastLabel = UILabel()
+    private var toastWorkItem: DispatchWorkItem?
+    private var sourceRetryCount = 0
 
     // MARK: 右侧面板(设置:设置组 + 取值 双列表,对齐安卓 tvRightSettingLayout)
     private let rightPanel = UIView()
@@ -58,11 +77,11 @@ final class LiveViewController: UIViewController {
     private let settingGroupTable = UITableView(frame: .zero, style: .plain)
     private let settingItemTable = UITableView(frame: .zero, style: .plain)
     private var rightVisible = false
-    /// 右侧一组设置:name 显示在左列表,items 显示在右列表(选中组)。selectedIndex = 当前值高亮,-1 不高亮。
+    /// 右侧一组设置:name 显示在右列,items 显示在左列(选中组)。activeIndices = 亮蓝高亮的项集合。
     private struct SettingGroup {
         let name: String
         let items: [String]
-        let selectedIndex: Int
+        let activeIndices: Set<Int>
     }
     private var settingGroups: [SettingGroup] = []
     private var selectedSettingGroupIndex = 0
@@ -152,19 +171,45 @@ final class LiveViewController: UIViewController {
         emptyLabel.frame = CGRect(x: 40, y: h / 2 - 34, width: w - 80, height: 40)
         emptyRefreshButton.frame = CGRect(x: (w - 100) / 2, y: h / 2 + 12, width: 100, height: 34)
 
-        // 左侧面板（对齐影视仓 `geny_live_drawer.png`：无顶部标题条，分组 | 频道 | 竖排节目信息）
+        // 左侧面板：普通模式（分组 | 频道 | 节目»信息） vs EPG 模式（更多«节目 | 频道 | 日期 | 节目单）
         let safeL = view.safeAreaInsets.left
-        let stripW: CGFloat = 24
-        let groupW: CGFloat = 112
-        let channelW: CGFloat = max(170, leftPanelWidth - groupW - stripW)
-        let lw = safeL + groupW + channelW + stripW
-        leftPanel.frame = CGRect(x: leftVisible ? 0 : -lw, y: 0, width: lw, height: h)
+        let stripW: CGFloat = 26
         groupTitleLabel.frame = .zero
         channelTitleLabel.frame = .zero
-        groupTable.frame = CGRect(x: safeL, y: 10, width: groupW, height: h - 20)
-        leftDivider.frame = CGRect(x: safeL + groupW, y: 0, width: 0.5, height: h)
-        channelTable.frame = CGRect(x: safeL + groupW + 1, y: 10, width: channelW - 1, height: h - 20)
-        epgToggleStrip.frame = CGRect(x: lw - stripW, y: 0, width: stripW, height: h)
+        if epgMode {
+            let channelW: CGFloat = 172
+            let dateW: CGFloat = 80
+            let progW: CGFloat = min(260, max(200, w - safeL - stripW - channelW - dateW - 50))
+            let lw = safeL + stripW + channelW + dateW + progW
+            leftPanel.frame = CGRect(x: leftVisible ? 0 : -lw, y: 0, width: lw, height: h)
+            groupTable.isHidden = true
+            epgDateTable.isHidden = false
+            epgProgramTable.isHidden = false
+            epgMidDivider.isHidden = false
+
+            epgToggleStrip.text = "更\n多\n«\n节\n目"
+            epgToggleStrip.frame = CGRect(x: safeL, y: 0, width: stripW, height: h)
+            leftDivider.frame = CGRect(x: safeL + stripW, y: 0, width: 0.5, height: h)
+            channelTable.frame = CGRect(x: safeL + stripW + 1, y: 10, width: channelW - 1, height: h - 20)
+            epgMidDivider.frame = CGRect(x: safeL + stripW + channelW, y: 0, width: 0.5, height: h)
+            epgDateTable.frame = CGRect(x: safeL + stripW + channelW + 1, y: 10, width: dateW - 1, height: h - 20)
+            epgProgramTable.frame = CGRect(x: safeL + stripW + channelW + dateW, y: 10, width: progW, height: h - 20)
+        } else {
+            let groupW: CGFloat = 112
+            let channelW: CGFloat = max(170, leftPanelWidth - groupW - stripW)
+            let lw = safeL + groupW + channelW + stripW
+            leftPanel.frame = CGRect(x: leftVisible ? 0 : -lw, y: 0, width: lw, height: h)
+            groupTable.isHidden = false
+            epgDateTable.isHidden = true
+            epgProgramTable.isHidden = true
+            epgMidDivider.isHidden = true
+
+            epgToggleStrip.text = "节\n目\n»\n信\n息"
+            groupTable.frame = CGRect(x: safeL, y: 10, width: groupW, height: h - 20)
+            leftDivider.frame = CGRect(x: safeL + groupW, y: 0, width: 0.5, height: h)
+            channelTable.frame = CGRect(x: safeL + groupW + 1, y: 10, width: channelW - 1, height: h - 20)
+            epgToggleStrip.frame = CGRect(x: lw - stripW, y: 0, width: stripW, height: h)
+        }
 
         // 右侧面板（对齐影视仓 `geny_live_menu.png`：左列二级取值 | 右列一级设置组）
         let safeR = view.safeAreaInsets.right
@@ -316,22 +361,48 @@ final class LiveViewController: UIViewController {
         leftPanel.clipsToBounds = true
 
         leftDivider.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        epgMidDivider.backgroundColor = UIColor.white.withAlphaComponent(0.14)
         epgToggleStrip.text = "节\n目\n»\n信\n息"
         epgToggleStrip.numberOfLines = 0
         epgToggleStrip.textAlignment = .center
-        epgToggleStrip.textColor = UIColor.white.withAlphaComponent(0.7)
-        epgToggleStrip.font = .systemFont(ofSize: 11, weight: .regular)
+        epgToggleStrip.textColor = UIColor.white.withAlphaComponent(0.75)
+        epgToggleStrip.font = .systemFont(ofSize: 11, weight: .medium)
         epgToggleStrip.backgroundColor = UIColor.white.withAlphaComponent(0.03)
+        epgToggleStrip.isUserInteractionEnabled = true
+        epgToggleStrip.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toggleEpgMode)))
 
         configureTable(groupTable)
         configureTable(channelTable)
+        configureTable(epgDateTable)
+        configureTable(epgProgramTable)
+        epgProgramTable.register(LiveEpgCell.self, forCellReuseIdentifier: "epgCell")
+        epgProgramTable.rowHeight = 46
         configureTable(settingGroupTable)
         configureTable(settingItemTable)
+
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleChannelLongPress(_:)))
+        longPress.minimumPressDuration = 0.5
+        channelTable.addGestureRecognizer(longPress)
+
         leftPanel.addSubview(groupTable)
         leftPanel.addSubview(leftDivider)
         leftPanel.addSubview(channelTable)
+        leftPanel.addSubview(epgMidDivider)
+        leftPanel.addSubview(epgDateTable)
+        leftPanel.addSubview(epgProgramTable)
         leftPanel.addSubview(epgToggleStrip)
         view.addSubview(leftPanel)
+
+        toastLabel.backgroundColor = UIColor.black.withAlphaComponent(0.82)
+        toastLabel.textColor = .white
+        toastLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        toastLabel.textAlignment = .center
+        toastLabel.layer.cornerRadius = 14
+        toastLabel.clipsToBounds = true
+        toastLabel.alpha = 0
+        view.addSubview(toastLabel)
+
+        buildEpgDates()
 
         rightPanel.backgroundColor = panelColor
         rightPanel.layer.cornerRadius = 12
@@ -478,14 +549,14 @@ final class LiveViewController: UIViewController {
 
     private func reloadData() {
         let oldName = currentChannel?.channelName
-        groups = ApiConfig.shared.liveChannelGroupList
+        groups = buildGroupsWithFavorites(from: ApiConfig.shared.liveChannelGroupList)
         groupTable.reloadData()
         channelTable.reloadData()
 
-        let hasData = !groups.isEmpty
+        let hasData = groups.contains { !$0.channels.isEmpty }
         emptyLabel.isHidden = hasData
         emptyRefreshButton.isHidden = hasData
-        emptyLabel.text = hasData ? "" : "暂无直播源\n(请在 设置 中配置 live_api_url)"
+        emptyLabel.text = hasData ? "" : "暂无直播源\n(请点击右侧「直播地址」添加)"
         if !hasData {
             stopPlayback()
             return
@@ -495,6 +566,192 @@ final class LiveViewController: UIViewController {
         } else {
             restoreOrPlayFirst()
         }
+    }
+
+    // MARK: - 收藏频道与 EPG 节目单
+
+    private static let favChannelDefaultsKey = "tvbox_live_fav_channel_names"
+
+    private var favoriteChannelNames: [String] {
+        get { UserDefaults.standard.stringArray(forKey: Self.favChannelDefaultsKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: Self.favChannelDefaultsKey) }
+    }
+
+    private func buildGroupsWithFavorites(from raw: [LiveChannelGroup]) -> [LiveChannelGroup] {
+        let favSet = Set(favoriteChannelNames)
+        var favChannels: [LiveChannelItem] = []
+        var seen: Set<String> = []
+        for g in raw where g.groupName != "收藏频道" {
+            for ch in g.channels where favSet.contains(ch.channelName) && !seen.contains(ch.channelName) {
+                favChannels.append(ch)
+                seen.insert(ch.channelName)
+            }
+        }
+        let filtered = raw.filter { $0.groupName != "收藏频道" }
+        guard !filtered.isEmpty else { return [] }
+        return [LiveChannelGroup(groupName: "收藏频道", channels: favChannels)] + filtered
+    }
+
+    @objc private func handleChannelLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let pt = gesture.location(in: channelTable)
+        guard let ip = channelTable.indexPathForRow(at: pt),
+              groups.indices.contains(currentGroupIndex),
+              groups[currentGroupIndex].channels.indices.contains(ip.row) else { return }
+        let ch = groups[currentGroupIndex].channels[ip.row]
+        var names = favoriteChannelNames
+        if let idx = names.firstIndex(of: ch.channelName) {
+            names.remove(at: idx)
+            favoriteChannelNames = names
+            showToast("已取消收藏 \(ch.channelName)")
+        } else {
+            names.append(ch.channelName)
+            favoriteChannelNames = names
+            showToast("已收藏 \(ch.channelName)")
+        }
+        // 同步刷新「收藏频道」分组（index 0）
+        if !groups.isEmpty && groups[0].groupName == "收藏频道" {
+            let favSet = Set(names)
+            var favChannels: [LiveChannelItem] = []
+            var seen: Set<String> = []
+            for g in groups.dropFirst() {
+                for item in g.channels where favSet.contains(item.channelName) && !seen.contains(item.channelName) {
+                    favChannels.append(item)
+                    seen.insert(item.channelName)
+                }
+            }
+            groups[0] = LiveChannelGroup(groupName: "收藏频道", channels: favChannels)
+            if currentGroupIndex == 0 {
+                channelTable.reloadData()
+            }
+        }
+        resetHideTimer()
+    }
+
+    @objc private func toggleEpgMode() {
+        epgMode.toggle()
+        if epgMode {
+            loadEpgForCurrentChannel()
+        }
+        animatePanels()
+        resetHideTimer()
+    }
+
+    private func buildEpgDates() {
+        let cal = Calendar.current
+        let today = Date()
+        let dispFmt = DateFormatter(); dispFmt.dateFormat = "MM-dd"
+        let apiFmt = DateFormatter(); apiFmt.dateFormat = "yyyy-MM-dd"
+        epgDates = (-3...4).compactMap { offset in
+            guard let d = cal.date(byAdding: .day, value: offset, to: today) else { return nil }
+            return (dispFmt.string(from: d), apiFmt.string(from: d), offset == 0)
+        }
+        selectedEpgDateIndex = epgDates.firstIndex(where: \.isToday) ?? 0
+    }
+
+    private func loadEpgForCurrentChannel() {
+        epgLoadTask?.cancel()
+        guard epgDates.indices.contains(selectedEpgDateIndex) else { return }
+        let dateEntry = epgDates[selectedEpgDateIndex]
+        let channelName = currentChannel?.channelName ?? ""
+
+        // 先展示影视仓标准逐小时占位，再尝试异步拉取真实 EPG 覆盖
+        epgPrograms = buildFallbackEpg(dateEntry: dateEntry)
+        epgDateTable.reloadData()
+        epgProgramTable.reloadData()
+        scrollEpgToLiveRow()
+
+        guard !channelName.isEmpty else { return }
+        let encodedCh = channelName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? channelName
+        let urlStr = "https://epg.112114.xyz/?ch=\(encodedCh)&date=\(dateEntry.apiDate)"
+        epgLoadTask = Task { [weak self] in
+            guard let url = URL(string: urlStr) else { return }
+            var req = URLRequest(url: url, timeoutInterval: 4)
+            req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let arr = obj["epg_data"] as? [[String: Any]], !arr.isEmpty else { return }
+            let nowMin = Self.currentMinutesOfDay()
+            let parsed: [EpgProgram] = arr.enumerated().compactMap { idx, item in
+                let start = (item["start"] as? String) ?? ""
+                let end = (item["end"] as? String) ?? ""
+                let title = (item["title"] as? String) ?? ""
+                guard !start.isEmpty && !title.isEmpty else { return nil }
+                let range = end.isEmpty ? start : "\(start)-\(end)"
+                let status: EpgProgram.Status
+                if dateEntry.isToday {
+                    let sMin = Self.parseMinutes(start)
+                    let eMin = Self.parseMinutes(end)
+                    if nowMin >= sMin && nowMin < max(eMin, sMin + 1) {
+                        status = .live
+                    } else if nowMin < sMin {
+                        status = .upcoming
+                    } else {
+                        status = .past
+                    }
+                } else {
+                    status = selectedEpgDateIndex < (epgDates.firstIndex(where: \.isToday) ?? 0) ? .past : .upcoming
+                }
+                return EpgProgram(id: "\(channelName)_\(dateEntry.apiDate)_\(idx)", timeRange: range, title: title, status: status)
+            }
+            guard !Task.isCancelled, !parsed.isEmpty else { return }
+            await MainActor.run {
+                self?.epgPrograms = parsed
+                self?.epgProgramTable.reloadData()
+                self?.scrollEpgToLiveRow()
+            }
+        }
+    }
+
+    private func buildFallbackEpg(dateEntry: (display: String, apiDate: String, isToday: Bool)) -> [EpgProgram] {
+        let nowHour = Calendar.current.component(.hour, from: Date())
+        let todayIdx = epgDates.firstIndex(where: \.isToday) ?? 0
+        return (0..<24).map { h in
+            let range = String(format: "%02d:00-%02d:59", h, h)
+            let status: EpgProgram.Status
+            if dateEntry.isToday {
+                status = (h == nowHour) ? .live : (h < nowHour ? .past : .upcoming)
+            } else {
+                status = selectedEpgDateIndex < todayIdx ? .past : .upcoming
+            }
+            return EpgProgram(id: "fb_\(dateEntry.apiDate)_\(h)", timeRange: range, title: "精彩节目-暂未提供节目预告信息", status: status)
+        }
+    }
+
+    private func scrollEpgToLiveRow() {
+        if let idx = epgPrograms.firstIndex(where: { $0.status == .live }) {
+            let ip = IndexPath(row: idx, section: 0)
+            DispatchQueue.main.async { [weak self] in
+                self?.epgProgramTable.scrollToRow(at: ip, at: .middle, animated: false)
+            }
+        }
+    }
+
+    private static func currentMinutesOfDay() -> Int {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+
+    private static func parseMinutes(_ hhmm: String) -> Int {
+        let parts = hhmm.split(separator: ":").compactMap { Int($0) }
+        guard parts.count >= 2 else { return 0 }
+        return parts[0] * 60 + parts[1]
+    }
+
+    private func showToast(_ text: String) {
+        toastLabel.text = "  \(text)  "
+        toastLabel.sizeToFit()
+        let w = min(view.bounds.width - 60, toastLabel.bounds.width + 24)
+        let h: CGFloat = 32
+        toastLabel.frame = CGRect(x: (view.bounds.width - w) / 2, y: view.bounds.height - 64, width: w, height: h)
+        toastWorkItem?.cancel()
+        UIView.animate(withDuration: 0.15) { self.toastLabel.alpha = 1 }
+        let work = DispatchWorkItem { [weak self] in
+            UIView.animate(withDuration: 0.25) { self?.toastLabel.alpha = 0 }
+        }
+        toastWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
     }
 
     private func restoreOrPlayFirst() {
@@ -537,6 +794,7 @@ final class LiveViewController: UIViewController {
         currentChannelIndex = channelIndex
         currentChannel = channel
         gaveUp = false
+        sourceRetryCount = 0
 
         UserDefaults.standard.set(channel.channelName, forKey: HawkConfig.LIVE_CHANNEL)
 
@@ -547,6 +805,7 @@ final class LiveViewController: UIViewController {
         channelTable.reloadData()
         channelTable.selectRow(at: IndexPath(row: channelIndex, section: 0), animated: false, scrollPosition: .none)
 
+        if epgMode { loadEpgForCurrentChannel() }
         rebuildSettingGroups()
         showChannelBanner(index: channelIndex + 1, channel: channel)
         loadURL(channel.currentUrl)
@@ -590,14 +849,35 @@ final class LiveViewController: UIViewController {
         channelTable.reloadData()
         rebuildSettingGroups()
         if mode == "drawer" {
+            epgMode = false
             leftVisible = true
             rightVisible = false
             channelBanner.alpha = 0
-        } else if mode == "menu" {
+        } else if mode == "epg" {
+            epgMode = true
+            leftVisible = true
+            rightVisible = false
+            channelBanner.alpha = 0
+            epgPrograms = buildFallbackEpg(dateEntry: epgDates[selectedEpgDateIndex])
+            epgDateTable.reloadData()
+            epgProgramTable.reloadData()
+            scrollEpgToLiveRow()
+        } else if mode == "menu" || mode == "scale" || mode == "decode" || mode == "timeout" || mode == "pref" || mode == "address" {
+            epgMode = false
             leftVisible = false
             rightVisible = true
             channelBanner.alpha = 0
+            if mode == "address" {
+                selectSettingGroup(0)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.presentLiveAddressDialog(previewMock: true)
+                }
+            } else {
+                let map: [String: Int] = ["menu": 0, "scale": 1, "decode": 2, "timeout": 3, "pref": 4]
+                selectSettingGroup(map[mode] ?? 0)
+            }
         } else {
+            epgMode = false
             leftVisible = false
             rightVisible = false
             showChannelBanner(index: 4, channel: channels[3], autoHide: false)
@@ -739,97 +1019,96 @@ final class LiveViewController: UIViewController {
         hideLoading()
     }
 
-    // MARK: 右侧设置(安卓式双列表:selectSettingGroup / clickSettingItem)
+    // MARK: 右侧设置(像素级对齐影视仓 7 组设置)
 
-    /// 重建 5 组设置。动态项(线路数/偏好开关)随频道与开关状态变化。
+    private static let timeoutOptions: [Int] = [5, 10, 15, 20, 25, 30, 60]
+    private static let decodeOptions: [(title: String, engine: PlayerEngine, hwDecode: Bool)] = [
+        ("系统", .system, true),
+        ("VLC硬解", .vlc, true),
+        ("VLC软解", .vlc, false),
+        ("IJK硬解", .ijk, true),
+        ("IJK软解", .ijk, false),
+    ]
+
     private func rebuildSettingGroups() {
         let defaults = UserDefaults.standard
         let scales = ["默认", "16:9", "4:3", "填充", "原始", "裁剪"]
-        let timeouts = ["5s", "10s", "15s", "20s", "25s", "30s"]
+        let timeouts = Self.timeoutOptions.map { "\($0)s" }
 
-        // 线路选择(随当前频道源数动态)
+        // 1. 线路选择
         var sourceItems: [String] = []
-        var sourceIndex = -1
+        var sourceActive: Set<Int> = []
         if let ch = currentChannel {
             sourceItems = (0..<max(1, ch.channelUrls.count)).map { "源\($0 + 1)" }
-            sourceIndex = ch.channelUrls.count > 1 ? ch.sourceIndex : 0
+            sourceActive = [ch.channelUrls.count > 1 ? ch.sourceIndex : 0]
         }
+
+        // 2. 画面比例
         let scaleIndex = min(max(0, defaults.integer(forKey: HawkConfig.LIVE_SCALE)), scales.count - 1)
-        let timeoutIndex = connectTimeoutIndex(defaults)
-        let engines = availableEngines
+
+        // 3. 播放解码（系统 / VLC硬解 / VLC软解 / IJK硬解 / IJK软解）
         let raw = defaults.integer(forKey: HawkConfig.PLAY_TYPE_LIVE)
         let currentEngine = PlayerEngine(rawValue: raw) ?? .system
-        let engineIndex = engines.firstIndex(of: currentEngine) ?? 0
-        let prefs: [(String, Bool)] = [
-            ("显示时间", defaults.bool(forKey: HawkConfig.LIVE_SHOW_TIME)),
-            ("显示网速", defaults.bool(forKey: HawkConfig.LIVE_SHOW_NET_SPEED)),
-            ("显示分辨率", defaults.bool(forKey: HawkConfig.LIVE_SHOW_RESOLUTION)),
-            ("换台反转", defaults.bool(forKey: HawkConfig.LIVE_CHANNEL_REVERSE)),
-            ("跨选分类", defaults.bool(forKey: HawkConfig.LIVE_CROSS_GROUP)),
+        let hwDecode = defaults.object(forKey: "tvbox_live_hw_decode") == nil ? true : defaults.bool(forKey: "tvbox_live_hw_decode")
+        let decodeIndex = Self.decodeOptions.firstIndex(where: { $0.engine == currentEngine && ($0.engine == .system || $0.hwDecode == hwDecode) }) ?? 0
+
+        // 4. 超时换源（含 60s）
+        let timeoutIndex = connectTimeoutIndex(defaults)
+
+        // 5. 偏好设置（对齐影视仓 4 项：亮蓝字开启 / 白字关闭）
+        let prefFlags: [Bool] = [
+            defaults.bool(forKey: HawkConfig.LIVE_SHOW_TIME),
+            defaults.bool(forKey: HawkConfig.LIVE_SHOW_NET_SPEED),
+            defaults.bool(forKey: HawkConfig.LIVE_CHANNEL_REVERSE),
+            defaults.bool(forKey: HawkConfig.LIVE_CROSS_GROUP),
         ]
-        let liveSources = ApiConfig.shared.liveSourceOptions
-        let liveSourceItems = liveSources.isEmpty ? ["默认直播源"] : liveSources.map(\.name)
+        let prefActive = Set(prefFlags.enumerated().compactMap { $0.element ? $0.offset : nil })
 
         settingGroups = [
-            SettingGroup(name: "线路选择", items: sourceItems, selectedIndex: sourceIndex),
-            SettingGroup(name: "画面比例", items: scales, selectedIndex: scaleIndex),
-            SettingGroup(name: "播放解码", items: engines.map(engineLabel), selectedIndex: engineIndex),
-            SettingGroup(name: "超时换源", items: timeouts, selectedIndex: timeoutIndex),
-            SettingGroup(name: "偏好设置",
-                         items: prefs.map { $0.0 + ($0.1 ? "  ✓" : "") },
-                         selectedIndex: -1),
-            SettingGroup(name: "直播地址", items: liveSourceItems, selectedIndex: 0),
-            SettingGroup(name: "退出直播", items: ["确认退出直播"], selectedIndex: -1),
+            SettingGroup(name: "线路选择", items: sourceItems, activeIndices: sourceActive),
+            SettingGroup(name: "画面比例", items: scales, activeIndices: [scaleIndex]),
+            SettingGroup(name: "播放解码", items: Self.decodeOptions.map(\.title), activeIndices: [decodeIndex]),
+            SettingGroup(name: "超时换源", items: timeouts, activeIndices: [timeoutIndex]),
+            SettingGroup(name: "偏好设置", items: ["显示时间", "显示网速", "换台反转", "跨选分类"], activeIndices: prefActive),
+            SettingGroup(name: "直播地址", items: [], activeIndices: []),
+            SettingGroup(name: "退出直播", items: [], activeIndices: []),
         ]
         settingGroupTable.reloadData()
         if !settingGroups.indices.contains(selectedSettingGroupIndex) {
             selectedSettingGroupIndex = 0
         }
-        selectSettingGroup(selectedSettingGroupIndex)
+        settingItemTable.reloadData()
     }
 
     private func connectTimeoutIndex(_ defaults: UserDefaults) -> Int {
         let seconds = defaults.object(forKey: HawkConfig.LIVE_CONNECT_TIMEOUT) == nil
             ? 10 : defaults.integer(forKey: HawkConfig.LIVE_CONNECT_TIMEOUT)
-        return max(0, min(seconds / 5 - 1, 5))
+        return Self.timeoutOptions.firstIndex(of: seconds) ?? 1
     }
 
-    private var availableEngines: [PlayerEngine] {
-        PlayerEngine.available   // iOS 三引擎全可用
-    }
-
-    private func engineLabel(_ engine: PlayerEngine) -> String {
-        switch engine {
-        case .system: return "系统"
-        case .vlc: return "VLC"
-        case .ijk: return "IJK"
-        }
-    }
-
-    /// 选中左列设置组:右列换成该组的取值列表并高亮当前值(对齐安卓 selectSettingGroup)。
+    /// 选中右列设置组:左列换成该组的取值列表并高亮当前值。
     private func selectSettingGroup(_ position: Int) {
         guard settingGroups.indices.contains(position) else { return }
+        if position == 5 {
+            presentLiveAddressDialog()
+            return
+        }
+        if position == 6 {
+            closeTapped()
+            return
+        }
         selectedSettingGroupIndex = position
-        // iOS 用文字颜色标当前值/当前组:reload 让 accent 高亮随选中组与当前值刷新
         settingGroupTable.reloadData()
         settingItemTable.reloadData()
-        settingGroupTable.selectRow(at: IndexPath(row: position, section: 0),
-                                    animated: false, scrollPosition: .none)
-        let si = settingGroups[position].selectedIndex
-        if si >= 0 {
-            settingItemTable.selectRow(at: IndexPath(row: si, section: 0),
-                                       animated: false, scrollPosition: .none)
-        }
         resetHideTimer()
     }
 
-    /// 点击右列取值:按所在组执行(对齐安卓 clickSettingItem)。
+    /// 点击左列取值:按所在组执行。
     private func clickSettingItem(_ position: Int) {
         guard settingGroups.indices.contains(selectedSettingGroupIndex) else { return }
         let group = settingGroups[selectedSettingGroupIndex]
         guard group.items.indices.contains(position) else { return }
-        // 已选中当前值再点同一项 = 无操作(偏好设置是开关,例外)
-        if selectedSettingGroupIndex < 4 && group.selectedIndex == position { return }
+        if selectedSettingGroupIndex < 4 && group.activeIndices.contains(position) { return }
         let defaults = UserDefaults.standard
         switch selectedSettingGroupIndex {
         case 0: // 线路选择
@@ -839,35 +1118,24 @@ final class LiveViewController: UIViewController {
             let scales = ["默认", "16:9", "4:3", "填充", "原始", "裁剪"]
             engine?.aspectRatio = scales.indices.contains(position) ? scales[position] : nil
             rebuildSettingGroups()
+            showToast("画面比例：\(scales[position])")
         case 2: // 播放解码
-            let engines = availableEngines
-            guard engines.indices.contains(position) else { return }
-            defaults.set(engines[position].rawValue, forKey: HawkConfig.PLAY_TYPE_LIVE)
+            guard Self.decodeOptions.indices.contains(position) else { return }
+            let opt = Self.decodeOptions[position]
+            defaults.set(opt.engine.rawValue, forKey: HawkConfig.PLAY_TYPE_LIVE)
+            defaults.set(opt.hwDecode, forKey: "tvbox_live_hw_decode")
             rebuildSettingGroups()
+            showToast("已切换至 \(opt.title)")
             if let ch = currentChannel { loadURL(ch.currentUrl) }
         case 3: // 超时换源
-            defaults.set((position + 1) * 5, forKey: HawkConfig.LIVE_CONNECT_TIMEOUT)
+            let sec = Self.timeoutOptions[position]
+            defaults.set(sec, forKey: HawkConfig.LIVE_CONNECT_TIMEOUT)
             rebuildSettingGroups()
-        case 4: // 偏好设置(布尔开关,✓ 即选中)
+            showToast("超时换源：\(sec)秒")
+        case 4: // 偏好设置
             togglePreference(position)
             rebuildSettingGroups()
             updateOverlay()
-            settingItemTable.selectRow(at: IndexPath(row: position, section: 0),
-                                       animated: false, scrollPosition: .none)
-        case 5: // 直播地址
-            let opts = ApiConfig.shared.liveSourceOptions
-            if opts.indices.contains(position) {
-                let liveURL = opts[position].url
-                UserDefaults.standard.set(liveURL, forKey: HawkConfig.LIVE_API_URL)
-                Task { @MainActor in
-                    let vod = UserDefaults.standard.string(forKey: HawkConfig.API_URL) ?? ""
-                    try? await ApiConfig.shared.loadConfigs(vodApiUrl: vod, liveApiUrl: liveURL)
-                    self.reloadData()
-                }
-            }
-        case 6: // 退出直播
-            closeTapped()
-            return
         default: break
         }
         resetHideTimer()
@@ -877,22 +1145,39 @@ final class LiveViewController: UIViewController {
         let defaults = UserDefaults.standard
         switch position {
         case 0:
-            defaults.set(!defaults.bool(forKey: HawkConfig.LIVE_SHOW_TIME),
-                         forKey: HawkConfig.LIVE_SHOW_TIME)
+            let next = !defaults.bool(forKey: HawkConfig.LIVE_SHOW_TIME)
+            defaults.set(next, forKey: HawkConfig.LIVE_SHOW_TIME)
+            showToast(next ? "已开启显示时间" : "已关闭显示时间")
         case 1:
-            defaults.set(!defaults.bool(forKey: HawkConfig.LIVE_SHOW_NET_SPEED),
-                         forKey: HawkConfig.LIVE_SHOW_NET_SPEED)
+            let next = !defaults.bool(forKey: HawkConfig.LIVE_SHOW_NET_SPEED)
+            defaults.set(next, forKey: HawkConfig.LIVE_SHOW_NET_SPEED)
+            showToast(next ? "已开启显示网速" : "已关闭显示网速")
         case 2:
-            defaults.set(!defaults.bool(forKey: HawkConfig.LIVE_SHOW_RESOLUTION),
-                         forKey: HawkConfig.LIVE_SHOW_RESOLUTION)
+            let next = !defaults.bool(forKey: HawkConfig.LIVE_CHANNEL_REVERSE)
+            defaults.set(next, forKey: HawkConfig.LIVE_CHANNEL_REVERSE)
+            showToast(next ? "已开启换台反转" : "已关闭换台反转")
         case 3:
-            defaults.set(!defaults.bool(forKey: HawkConfig.LIVE_CHANNEL_REVERSE),
-                         forKey: HawkConfig.LIVE_CHANNEL_REVERSE)
-        case 4:
-            defaults.set(!defaults.bool(forKey: HawkConfig.LIVE_CROSS_GROUP),
-                         forKey: HawkConfig.LIVE_CROSS_GROUP)
+            let next = !defaults.bool(forKey: HawkConfig.LIVE_CROSS_GROUP)
+            defaults.set(next, forKey: HawkConfig.LIVE_CROSS_GROUP)
+            showToast(next ? "已开启跨选分类" : "已关闭跨选分类")
         default: break
         }
+    }
+
+    private func presentLiveAddressDialog(previewMock: Bool = false) {
+        hideWorkItem?.cancel()
+        let dialog = LiveAddressDialog(previewMock: previewMock)
+        dialog.onSelectLiveSource = { [weak self] name, url in
+            guard let self else { return }
+            self.showToast("正在加载直播源：\(name)")
+            ApiConfig.shared.setLiveSource(url)
+            Task { @MainActor in
+                let vod = UserDefaults.standard.string(forKey: HawkConfig.API_URL) ?? ""
+                try? await ApiConfig.shared.loadConfigs(vodApiUrl: vod, liveApiUrl: url)
+                self.reloadData()
+            }
+        }
+        present(dialog, animated: false)
     }
 
     private var currentScale: String {
@@ -920,6 +1205,12 @@ final class LiveViewController: UIViewController {
 
     private func connectTimedOut() {
         connectWorkItem = nil
+        if let ch = currentChannel, ch.channelUrls.count > 1, sourceRetryCount + 1 < ch.channelUrls.count {
+            sourceRetryCount += 1
+            showToast("连接超时，自动切换至源 \(((ch.sourceIndex + 1) % ch.channelUrls.count) + 1)")
+            nextSource(by: 1)
+            return
+        }
         handlePlaybackFailure()
     }
 
@@ -981,6 +1272,8 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
             guard groups.indices.contains(currentGroupIndex) else { return 0 }
             return groups[currentGroupIndex].channels.count
         }
+        if tableView === epgDateTable { return epgDates.count }
+        if tableView === epgProgramTable { return epgPrograms.count }
         if tableView === settingGroupTable { return settingGroups.count }
         if tableView === settingItemTable {
             guard settingGroups.indices.contains(selectedSettingGroupIndex) else { return 0 }
@@ -990,6 +1283,27 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if tableView === epgProgramTable {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "epgCell", for: indexPath) as! LiveEpgCell
+            if epgPrograms.indices.contains(indexPath.row) {
+                let p = epgPrograms[indexPath.row]
+                let isReserved = reservedProgramIds.contains(p.id)
+                cell.configure(timeRange: p.timeRange, title: p.title, status: p.status, reserved: isReserved)
+                cell.onTapReserve = { [weak self] in
+                    guard let self else { return }
+                    if self.reservedProgramIds.contains(p.id) {
+                        self.reservedProgramIds.remove(p.id)
+                        self.showToast("已取消预约 \(p.timeRange)")
+                    } else {
+                        self.reservedProgramIds.insert(p.id)
+                        self.showToast("已预约 \(p.timeRange) 节目")
+                    }
+                    self.epgProgramTable.reloadRows(at: [indexPath], with: .none)
+                    self.resetHideTimer()
+                }
+            }
+            return cell
+        }
         let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath) as! LivePillCell
         if tableView === groupTable {
             let name = groups.indices.contains(indexPath.row) ? groups[indexPath.row].groupName : ""
@@ -1000,6 +1314,9 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
             let ch = groups[currentGroupIndex].channels[indexPath.row]
             let text = "\(indexPath.row + 1)   \(ch.channelName)"
             cell.configure(text: text, alignment: .left, style: indexPath.row == currentChannelIndex ? .bluePill : .normal)
+        } else if tableView === epgDateTable {
+            let disp = epgDates.indices.contains(indexPath.row) ? epgDates[indexPath.row].display : ""
+            cell.configure(text: disp, alignment: .center, style: indexPath.row == selectedEpgDateIndex ? .blueText : .normal)
         } else if tableView === settingGroupTable {
             let name = settingGroups.indices.contains(indexPath.row) ? settingGroups[indexPath.row].name : ""
             cell.configure(text: name, alignment: .center, style: indexPath.row == selectedSettingGroupIndex ? .bluePill : .normal)
@@ -1008,7 +1325,7 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
             let group = settingGroups[selectedSettingGroupIndex]
             let items = group.items
             let text = items.indices.contains(indexPath.row) ? items[indexPath.row] : ""
-            cell.configure(text: text, alignment: .center, style: group.selectedIndex == indexPath.row ? .blueText : .normal)
+            cell.configure(text: text, alignment: .center, style: group.activeIndices.contains(indexPath.row) ? .blueText : .normal)
         }
         return cell
     }
@@ -1029,12 +1346,27 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
                   indexPath.row < groups[currentGroupIndex].channels.count else { return }
             LogManager.action(String(describing: Self.self), "选台: \(groups[currentGroupIndex].channels[indexPath.row].channelName)")
             play(groupIndex: currentGroupIndex, channelIndex: indexPath.row)
+        } else if tableView === epgDateTable {
+            guard epgDates.indices.contains(indexPath.row) else { return }
+            selectedEpgDateIndex = indexPath.row
+            loadEpgForCurrentChannel()
+        } else if tableView === epgProgramTable {
+            guard epgPrograms.indices.contains(indexPath.row) else { return }
+            let p = epgPrograms[indexPath.row]
+            if p.status == .upcoming {
+                if reservedProgramIds.contains(p.id) {
+                    reservedProgramIds.remove(p.id)
+                    showToast("已取消预约 \(p.timeRange)")
+                } else {
+                    reservedProgramIds.insert(p.id)
+                    showToast("已预约 \(p.timeRange) 节目")
+                }
+                epgProgramTable.reloadRows(at: [indexPath], with: .none)
+            } else if p.status == .live {
+                showToast("正在直播：\(p.title)")
+            }
         } else if tableView === settingGroupTable {
             guard indexPath.row < settingGroups.count else { return }
-            if indexPath.row == 6 {
-                closeTapped()
-                return
-            }
             selectSettingGroup(indexPath.row)
         } else if tableView === settingItemTable {
             clickSettingItem(indexPath.row)
@@ -1087,8 +1419,8 @@ private final class LivePillCell: UITableViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        pill.frame = contentView.bounds.insetBy(dx: 8, dy: 3)
-        label.frame = pill.bounds.insetBy(dx: 10, dy: 0)
+        pill.frame = contentView.bounds.insetBy(dx: 6, dy: 3)
+        label.frame = pill.bounds.insetBy(dx: 6, dy: 0)
     }
 }
 
@@ -1202,4 +1534,366 @@ private final class LiveChannelBannerView: UIView {
     }
 
     @objc private func tapSource() { onSwitchSource?() }
+}
+
+// MARK: - EPG 节目单行 Cell（像素级对齐影视仓 `02_left_epg.png`）
+
+private final class LiveEpgCell: UITableViewCell {
+    var onTapReserve: (() -> Void)?
+
+    private let timeLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let actionButton = UIButton(type: .system)
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
+
+        timeLabel.textColor = UIColor.white.withAlphaComponent(0.68)
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        contentView.addSubview(timeLabel)
+
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(titleLabel)
+
+        actionButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
+        actionButton.layer.cornerRadius = 2
+        actionButton.clipsToBounds = true
+        actionButton.addTarget(self, action: #selector(tapAction), for: .touchUpInside)
+        contentView.addSubview(actionButton)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(timeRange: String, title: String, status: LiveViewController.EpgProgram.Status, reserved: Bool) {
+        timeLabel.text = timeRange
+        titleLabel.text = title
+        switch status {
+        case .live:
+            actionButton.isHidden = false
+            actionButton.setTitle("直播中", for: .normal)
+            actionButton.setTitleColor(UIColor(hex: "D32F2F"), for: .normal)
+            actionButton.backgroundColor = UIColor(hex: "FFE600")
+            actionButton.isUserInteractionEnabled = false
+        case .upcoming:
+            actionButton.isHidden = false
+            if reserved {
+                actionButton.setTitle("已预约", for: .normal)
+                actionButton.setTitleColor(.white, for: .normal)
+                actionButton.backgroundColor = UIColor(hex: "1890FF")
+            } else {
+                actionButton.setTitle("预约", for: .normal)
+                actionButton.setTitleColor(UIColor(hex: "1C1C1E"), for: .normal)
+                actionButton.backgroundColor = UIColor(hex: "9E9E9E")
+            }
+            actionButton.isUserInteractionEnabled = true
+        case .past:
+            actionButton.isHidden = true
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let padX: CGFloat = 10
+        let btnW: CGFloat = 46
+        let btnH: CGFloat = 20
+        actionButton.frame = CGRect(x: contentView.bounds.width - padX - btnW,
+                                    y: (contentView.bounds.height - btnH) / 2,
+                                    width: btnW, height: btnH)
+        let textW = max(60, (actionButton.isHidden ? contentView.bounds.width - padX * 2 : actionButton.frame.minX - padX - 8))
+        timeLabel.frame = CGRect(x: padX, y: 6, width: textW, height: 14)
+        titleLabel.frame = CGRect(x: padX, y: 22, width: textW, height: 17)
+    }
+
+    @objc private func tapAction() { onTapReserve?() }
+}
+
+// MARK: - 居中白色圆角「添加直播源」浮层弹窗（像素级对齐影视仓 `09_right_group_5.png`）
+
+private final class LiveAddressDialog: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    var onSelectLiveSource: ((String, String) -> Void)?
+
+    private struct Entry: Codable, Equatable {
+        let name: String
+        let url: String
+    }
+
+    private static let savedKey = "tvbox_custom_live_sources_v1"
+    private let previewMock: Bool
+    private var entries: [Entry] = []
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let qrTitleLabel = UILabel()
+    private let qrImageView = UIImageView()
+    private let listTitleLabel = UILabel()
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let nameField = UITextField()
+    private let urlField = UITextField()
+    private let confirmButton = UIButton(type: .system)
+
+    init(previewMock: Bool = false) {
+        self.previewMock = previewMock
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        loadEntries()
+        setupUI()
+        RemotePushServer.shared.start()
+        refreshQRCode()
+    }
+
+    private func loadEntries() {
+        if previewMock {
+            entries = [
+                Entry(name: "综合", url: "https://example.com/live/all.txt"),
+                Entry(name: "Kimentanm", url: "https://example.com/live/kimentanm.m3u"),
+                Entry(name: "虎牙一起看", url: "https://example.com/live/huya.m3u"),
+                Entry(name: "斗鱼一起看", url: "https://example.com/live/douyu.m3u"),
+                Entry(name: "YY轮播", url: "https://example.com/live/yy.m3u"),
+            ]
+            return
+        }
+        var result: [Entry] = []
+        var seen: Set<String> = []
+        for opt in ApiConfig.shared.liveSourceOptions {
+            if !seen.contains(opt.url) {
+                result.append(Entry(name: opt.name.isEmpty ? opt.url : opt.name, url: opt.url))
+                seen.insert(opt.url)
+            }
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.savedKey),
+           let saved = try? JSONDecoder().decode([Entry].self, from: data) {
+            for e in saved where !seen.contains(e.url) {
+                result.append(e)
+                seen.insert(e.url)
+            }
+        }
+        entries = result
+    }
+
+    private func saveCustomEntry(_ entry: Entry) {
+        var saved: [Entry] = []
+        if let data = UserDefaults.standard.data(forKey: Self.savedKey),
+           let decoded = try? JSONDecoder().decode([Entry].self, from: data) {
+            saved = decoded
+        }
+        saved.removeAll { $0.url == entry.url }
+        saved.insert(entry, at: 0)
+        if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: Self.savedKey)
+        }
+    }
+
+    private func deleteEntry(at index: Int) {
+        guard entries.indices.contains(index) else { return }
+        let removed = entries.remove(at: index)
+        if let data = UserDefaults.standard.data(forKey: Self.savedKey),
+           var saved = try? JSONDecoder().decode([Entry].self, from: data) {
+            saved.removeAll { $0.url == removed.url }
+            if let encoded = try? JSONEncoder().encode(saved) {
+                UserDefaults.standard.set(encoded, forKey: Self.savedKey)
+            }
+        }
+        tableView.reloadData()
+    }
+
+    private func setupUI() {
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 10
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        qrTitleLabel.text = "扫码远程推送"
+        qrTitleLabel.textColor = UIColor(hex: "222222")
+        qrTitleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        qrTitleLabel.textAlignment = .center
+        cardView.addSubview(qrTitleLabel)
+
+        qrImageView.contentMode = .scaleAspectFit
+        qrImageView.layer.magnificationFilter = .nearest
+        cardView.addSubview(qrImageView)
+
+        listTitleLabel.text = "添加直播源"
+        listTitleLabel.textColor = UIColor(hex: "222222")
+        listTitleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        listTitleLabel.textAlignment = .center
+        cardView.addSubview(listTitleLabel)
+
+        tableView.backgroundColor = .clear
+        tableView.separatorStyle = .none
+        tableView.showsVerticalScrollIndicator = false
+        tableView.insetsContentViewsToSafeArea = false
+        tableView.rowHeight = 42
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(LiveAddressRowCell.self, forCellReuseIdentifier: "addrRow")
+        cardView.addSubview(tableView)
+
+        for (tf, placeholder) in [(nameField, "输入直播源名字"), (urlField, "输入直播源地址明文")] {
+            tf.placeholder = placeholder
+            tf.textColor = UIColor(hex: "222222")
+            tf.font = .systemFont(ofSize: 13)
+            tf.textAlignment = .center
+            tf.clearButtonMode = .whileEditing
+            tf.attributedPlaceholder = NSAttributedString(
+                string: placeholder,
+                attributes: [.foregroundColor: UIColor(hex: "8E8E93")]
+            )
+            let line = UIView()
+            line.backgroundColor = UIColor(hex: "DCDCE0")
+            line.tag = 99
+            tf.addSubview(line)
+            cardView.addSubview(tf)
+        }
+
+        confirmButton.setTitle("确定", for: .normal)
+        confirmButton.setTitleColor(.white, for: .normal)
+        confirmButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        confirmButton.backgroundColor = UIColor(hex: "666A70")
+        confirmButton.layer.cornerRadius = 5
+        confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
+        cardView.addSubview(confirmButton)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let cardW = min(510, view.bounds.width - 140)
+        let cardH = min(310, view.bounds.height - 60)
+        cardView.frame = CGRect(x: (view.bounds.width - cardW) / 2,
+                                y: (view.bounds.height - cardH) / 2,
+                                width: cardW, height: cardH)
+
+        let pad: CGFloat = 14
+        let bottomH: CGFloat = 34
+        let bottomY = cardH - pad - bottomH
+
+        let qrSide = min(168, cardW * 0.36)
+        qrTitleLabel.frame = CGRect(x: pad, y: 26, width: qrSide, height: 20)
+        qrImageView.frame = CGRect(x: pad, y: qrTitleLabel.frame.maxY + 8, width: qrSide, height: qrSide)
+
+        let listX = pad + qrSide + 14
+        let listW = cardW - listX - pad
+        listTitleLabel.frame = CGRect(x: pad, y: 12, width: cardW - pad * 2, height: 24)
+        tableView.frame = CGRect(x: listX, y: 44, width: listW, height: max(80, bottomY - 52))
+
+        let btnW: CGFloat = 56
+        let fieldGap: CGFloat = 10
+        let totalFieldW = cardW - pad * 2 - btnW - fieldGap * 2
+        let nameW = totalFieldW * 0.42
+        let urlW = totalFieldW - nameW
+        nameField.frame = CGRect(x: pad, y: bottomY, width: nameW, height: bottomH)
+        urlField.frame = CGRect(x: nameField.frame.maxX + fieldGap, y: bottomY, width: urlW, height: bottomH)
+        confirmButton.frame = CGRect(x: cardW - pad - btnW, y: bottomY, width: btnW, height: bottomH)
+        for tf in [nameField, urlField] {
+            tf.viewWithTag(99)?.frame = CGRect(x: 0, y: bottomH - 1, width: tf.bounds.width, height: 1)
+        }
+    }
+
+    private func refreshQRCode() {
+        let url = RemotePushServer.shared.baseURLString
+        if let filter = CIFilter(name: "CIQRCodeGenerator") {
+            filter.setValue(url.data(using: .utf8), forKey: "inputMessage")
+            filter.setValue("M", forKey: "inputCorrectionLevel")
+            if let ciImage = filter.outputImage {
+                let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+                qrImageView.image = UIImage(ciImage: scaled)
+            }
+        }
+    }
+
+    @objc private func confirmTapped() {
+        let url = (urlField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        let rawName = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = rawName.isEmpty ? (URL(string: url)?.host ?? "自定义直播源") : rawName
+        let entry = Entry(name: name, url: url)
+        saveCustomEntry(entry)
+        dismiss(animated: false) { [weak self] in
+            self?.onSelectLiveSource?(name, url)
+        }
+    }
+
+    @objc private func dismissSelf() { dismiss(animated: false) }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { entries.count }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "addrRow", for: indexPath) as! LiveAddressRowCell
+        let entry = entries[indexPath.row]
+        let activeUrl = UserDefaults.standard.string(forKey: HawkConfig.LIVE_API_URL) ?? ""
+        cell.configure(name: entry.name, isActive: !previewMock && !activeUrl.isEmpty && activeUrl == entry.url)
+        cell.onDelete = { [weak self] in self?.deleteEntry(at: indexPath.row) }
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let entry = entries[indexPath.row]
+        dismiss(animated: false) { [weak self] in
+            self?.onSelectLiveSource?(entry.name, entry.url)
+        }
+    }
+}
+
+private final class LiveAddressRowCell: UITableViewCell {
+    var onDelete: (() -> Void)?
+
+    private let nameBox = UIView()
+    private let nameLabel = UILabel()
+    private let deleteButton = UIButton(type: .system)
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
+
+        nameBox.layer.cornerRadius = 4
+        nameBox.clipsToBounds = true
+        contentView.addSubview(nameBox)
+
+        nameLabel.textColor = .white
+        nameLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        nameLabel.textAlignment = .center
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameBox.addSubview(nameLabel)
+
+        deleteButton.setImage(UIImage(systemName: "trash"), for: .normal)
+        deleteButton.tintColor = .white
+        deleteButton.backgroundColor = UIColor(hex: "666A70")
+        deleteButton.layer.cornerRadius = 4
+        deleteButton.addTarget(self, action: #selector(tapDel), for: .touchUpInside)
+        contentView.addSubview(deleteButton)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(name: String, isActive: Bool) {
+        nameLabel.text = name
+        nameBox.backgroundColor = isActive ? UIColor(hex: "1890FF") : UIColor(hex: "666A70")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let h = contentView.bounds.height - 6
+        let delW: CGFloat = 38
+        deleteButton.frame = CGRect(x: contentView.bounds.width - delW, y: 3, width: delW, height: h)
+        nameBox.frame = CGRect(x: 0, y: 3, width: deleteButton.frame.minX - 6, height: h)
+        nameLabel.frame = nameBox.bounds.insetBy(dx: 8, dy: 0)
+    }
+
+    @objc private func tapDel() { onDelete?() }
 }
