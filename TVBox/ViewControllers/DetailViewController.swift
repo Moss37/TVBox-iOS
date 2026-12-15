@@ -67,7 +67,14 @@ final class DetailViewController: UIViewController {
         setupContent()
         setupNavBar()
         refreshCollectState()
-        Task { await loadDetail(); await restoreHistory(); autoPresentAuthIfNeeded() }
+        Task {
+            await loadDetail()
+            let restored = await restoreHistory()
+            autoPresentAuthIfNeeded()
+            if !restored {
+                await MainActor.run { self.autoStartPlaybackIfEligible() }
+            }
+        }
     }
     /// 转屏 / iPad 分屏 / Mac 缩放窗口时重算横竖版。
     override func viewDidLayoutSubviews() {
@@ -157,14 +164,16 @@ final class DetailViewController: UIViewController {
         vodPlayerViewController.didMove(toParent: self)
 
         // 封面占位盖在播放器上方,未播放时显示海报(如设置Token的二维码);
-        // 开始播放时隐藏,否则会挡住视频画面。
+        // 开始播放时隐藏,否则会挡住视频画面。点击封面区同样直接起播并进入全屏（对齐影视仓）。
         coverImageView.contentMode = .scaleAspectFit
         coverImageView.clipsToBounds = true
         coverImageView.backgroundColor = .black
+        coverImageView.isUserInteractionEnabled = true
+        coverImageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handlePlayerAreaTap)))
         coverImageView.frame = playerContainer.bounds
         coverImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         playerContainer.addSubview(coverImageView)
-        vodPlayerViewController.onToggleFullscreen = { [weak self] in self?.enterFullscreen() }
+        vodPlayerViewController.onToggleFullscreen = { [weak self] in self?.tapPrimary() }
         vodPlayerViewController.onPlayRequested = { [weak self] in self?.startPlay() }
         vodPlayerViewController.onProgress = { [weak self] seconds in self?.resumeSec = seconds }
         vodPlayerViewController.onNextEpisode = { [weak self] in
@@ -207,7 +216,15 @@ final class DetailViewController: UIViewController {
         episodeBox.setContentHuggingPriority(.defaultLow, for: .vertical)
         episodeBox.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         contentStack.addArrangedSubview(episodeBox)
-        episodeBox.onSelect = { [weak self] in self?.selectEpisode(index: $0) }
+        episodeBox.onSelect = { [weak self] idx in
+            guard let self else { return }
+            // 对齐影视仓：再次点击当前正在播放的同一集直接进入全屏
+            if self.hasStartedPlayback && idx == self.selectedEpisodeIdx {
+                self.enterFullscreen()
+            } else {
+                self.selectEpisode(index: idx)
+            }
+        }
 
         // ── Loading overlay (full screen, above everything) ──
         loadingOverlay.backgroundColor = .black
@@ -219,9 +236,9 @@ final class DetailViewController: UIViewController {
             loadingOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             loadingOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        loadingSpinner.tintColor = .orange; loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+        loadingSpinner.color = .white; loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
         loadingOverlay.addSubview(loadingSpinner)
-        loadingLabel.text = "加载详情..."; loadingLabel.textColor = .gray; loadingLabel.font = .systemFont(ofSize: 14)
+        loadingLabel.text = "正在获取详情信息…"; loadingLabel.textColor = UIColor.white.withAlphaComponent(0.85); loadingLabel.font = .systemFont(ofSize: 14)
         loadingLabel.textAlignment = .center; loadingLabel.translatesAutoresizingMaskIntoConstraints = false
         loadingOverlay.addSubview(loadingLabel)
         NSLayoutConstraint.activate([
@@ -245,20 +262,36 @@ final class DetailViewController: UIViewController {
     }
 
     #if DEBUG
-    func applyPreviewVodInfo(_ info: VodInfo, sourceDisplayName: String) {
+    /// 模拟器 Mock 演示模式：支持真实多来源/选集/播放区 loading + 网速 + 点击进全屏验证。
+    private var isMockMode = false
+
+    func applyPreviewVodInfo(_ info: VodInfo, sourceDisplayName: String, autoPlay: Bool = false) {
+        self.isMockMode = true
         self.vodInfo = info
         self.selectedFlag = info.playFlag
         self.selectedEpisodeIdx = 0
         self.hideLoading()
         self.infoPanel.configure(video: video, vodInfo: info, sourceName: sourceDisplayName, playUrl: info.currentEpisodes.first?.url ?? "")
         self.flagView.setFlags(info.playFlags, selected: info.playFlag)
+        self.flagView.isHidden = info.playFlags.count <= 1
         self.episodeBox.setEpisodes(info.currentEpisodes, selectedIndex: 0, reversed: false)
         self.updateActionBar()
+        self.coverImageView.loadImage(url: video.pic)
+        if autoPlay {
+            self.selectEpisode(index: 0)
+        }
     }
+
+    func previewSelectEpisode(_ index: Int) { selectEpisode(index: index) }
+    func previewSelectFlag(_ index: Int) { selectFlag(index) }
+    func previewTapPlayerArea() { tapPrimary() }
     #endif
 
     private func loadDetail() async {
-        showLoading()
+        #if DEBUG
+        if isMockMode { return }
+        #endif
+        showLoading("正在获取详情信息…")
         let src = SourceService.shared
         let mb: SourceBean? = ApiConfig.shared.getSource(key: video.sourceKey)
         let hb: SourceBean? = ApiConfig.shared.homeSourceBean
@@ -347,6 +380,23 @@ final class DetailViewController: UIViewController {
     }
 
     // MARK: - 四个按钮
+
+    @objc private func handlePlayerAreaTap() {
+        tapPrimary()
+    }
+
+    /// 进详情页后自动起播当前选集（对齐影视仓 DetailActivity 预览窗自动起播逻辑）。
+    /// 伪视频 / 下载型 / 未授权网盘跳过自动起播，保留封面与专用弹窗。
+    private func autoStartPlaybackIfEligible() {
+        guard !hasStartedPlayback, let info = vodInfo else { return }
+        let eps = info.playUrlMap[selectedFlag] ?? []
+        guard selectedEpisodeIdx >= 0, selectedEpisodeIdx < eps.count else { return }
+        let url = eps[selectedEpisodeIdx].url
+        if url.contains("play404") || (isDownloadPseudoSource && isDownloadTypeURL(url)) || isCloudDriveURL(url) {
+            return
+        }
+        selectEpisode(index: selectedEpisodeIdx)
+    }
 
     /// 「全屏」:没起播过先起播再进全屏(对齐安卓 tvPlay 的 toggleFullPreview + jumpToPlay);
     /// 伪视频 / 下载型 / 待授权的地址不进全屏,交给既有分支弹提示。
@@ -943,7 +993,7 @@ final class DetailViewController: UIViewController {
             self.playerContainer.addSubview(player.view)
             player.didMove(toParent: self)
             player.setPresentationMode(.embedded)
-            player.onToggleFullscreen = { [weak self] in self?.enterFullscreen() }
+            player.onToggleFullscreen = { [weak self] in self?.tapPrimary() }
         }
         vodPlayerViewController.willMove(toParent: nil)
         vodPlayerViewController.view.removeFromSuperview()
@@ -1007,7 +1057,7 @@ final class DetailViewController: UIViewController {
 
         playerLoadTask?.cancel()
         vodPlayerViewController.pause()
-        vodPlayerViewController.beginLoading()
+        vodPlayerViewController.beginLoading(tip: "正在获取播放信息")
         coverImageView.isHidden = true   // 开始播放,封面让位给视频画面
 
         let url = info.currentEpisodes[index].url
@@ -1017,6 +1067,25 @@ final class DetailViewController: UIViewController {
             play(urlStr: url)
             return
         }
+        #if DEBUG
+        if isMockMode {
+            let mockUrl = url
+            playerLoadTask = Task { [weak self] in
+                guard let self else { return }
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self.vodPlayerViewController.updateLoadingTip("正在解析播放地址")
+                }
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self.play(urlStr: mockUrl)
+                }
+            }
+            return
+        }
+        #endif
         let flag = selectedFlag
         playerLoadTask = Task { [weak self] in
             guard let self else { return }
@@ -1033,6 +1102,10 @@ final class DetailViewController: UIViewController {
             }
             do {
                 let result = try await SourceService.shared.getPlay(bean, flag: flag, url: url)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self.vodPlayerViewController.updateLoadingTip("正在解析播放地址")
+                }
                 // playerContent 返回空 url 时回退到剧集原始 url(网盘直链 quark+/driveUc+
                 // 等源在未授权时 url 为空、真实链接在 id/key 里)。通用兜底,不特判源。
                 let ustr: String
@@ -1046,6 +1119,7 @@ final class DetailViewController: UIViewController {
                 let header = (result["header"] as? [String: String]) ?? [:]
                 await MainActor.run { self.play(urlStr: ustr, header: header) }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     self.coverImageView.isHidden = false   // 播放加载失败恢复封面
                     self.vodPlayerViewController.showErrorMessage(error.localizedDescription) { [weak self] in
@@ -1058,33 +1132,62 @@ final class DetailViewController: UIViewController {
 
     private func selectFlag(_ idx: Int) {
         guard let info = vodInfo, idx < info.playFlags.count else { return }
-        LogManager.action(String(describing: Self.self), "切换片源: \(info.playFlags[idx])")
-        selectedFlag = info.playFlags[idx]; vodInfo?.playFlag = selectedFlag
-        selectedEpisodeIdx = 0; vodInfo?.playIndex = 0; resumeSec = 0
-        hasStartedPlayback = false
+        let newFlag = info.playFlags[idx]
+        guard newFlag != selectedFlag else { return }
+        LogManager.action(String(describing: Self.self), "切换片源: \(newFlag)")
+
+        // 对齐影视仓切源逻辑：优先按当前集数名称匹配，其次保持当前集索引（超出则 clamp 到末尾），并自动起播新来源
+        let oldEpisodes = info.playUrlMap[selectedFlag] ?? []
+        let oldEpisodeName = (selectedEpisodeIdx >= 0 && selectedEpisodeIdx < oldEpisodes.count)
+            ? oldEpisodes[selectedEpisodeIdx].name : nil
+        let newEpisodes = info.playUrlMap[newFlag] ?? []
+        let targetIdx: Int
+        if let name = oldEpisodeName, let matched = newEpisodes.firstIndex(where: { $0.name == name }) {
+            targetIdx = matched
+        } else if !newEpisodes.isEmpty {
+            targetIdx = min(max(0, selectedEpisodeIdx), newEpisodes.count - 1)
+        } else {
+            targetIdx = 0
+        }
+
+        selectedFlag = newFlag
+        vodInfo?.playFlag = selectedFlag
+        selectedEpisodeIdx = targetIdx
+        vodInfo?.playIndex = targetIdx
         flagView.setFlags(info.playFlags, selected: selectedFlag)
-        episodeBox.setEpisodes(info.playUrlMap[selectedFlag] ?? [],
-                               selectedIndex: 0, reversed: isReversed)
+        episodeBox.setEpisodes(newEpisodes, selectedIndex: targetIdx, reversed: isReversed)
         infoPanel.setPlayUrl(currentEpisodeURL())
-        vodPlayerViewController.reset()
-        coverImageView.isHidden = false   // 切线路复位播放器,封面重新展示
+
+        if !newEpisodes.isEmpty {
+            // 保留当前播放进度 resumeSec，无缝切源续播
+            selectEpisode(index: targetIdx, resumeAt: resumeSec)
+        } else {
+            hasStartedPlayback = false
+            vodPlayerViewController.reset()
+            coverImageView.isHidden = false
+        }
     }
 
     // MARK: - History
 
-    private func restoreHistory() async {
-        guard let st = await DataStore.shared.getPlaybackState(vodId: video.id, sourceKey: video.sourceKey) else { return }
-        await MainActor.run {
-            guard let info = vodInfo, info.playFlags.contains(st.flag) else { return }
+    @discardableResult
+    private func restoreHistory() async -> Bool {
+        #if DEBUG
+        if isMockMode { return false }
+        #endif
+        guard let st = await DataStore.shared.getPlaybackState(vodId: video.id, sourceKey: video.sourceKey) else { return false }
+        return await MainActor.run {
+            guard let info = vodInfo, info.playFlags.contains(st.flag) else { return false }
             // 伪视频/下载型不自动续播:详情已由 checkPseudoVideo/checkDownloadType 弹窗处理,
             // 恢复播放只会重复弹窗(如蜂蜜商店的 FongMi)。
-            if let ep = info.currentEpisodes.first, (isDownloadPseudoSource && isDownloadTypeURL(ep.url)) || ep.url.contains("play404") { return }
+            if let ep = info.currentEpisodes.first, (isDownloadPseudoSource && isDownloadTypeURL(ep.url)) || ep.url.contains("play404") { return false }
             selectedFlag = st.flag; vodInfo?.playFlag = st.flag
             selectedEpisodeIdx = st.episodeIndex; vodInfo?.playIndex = st.episodeIndex; resumeSec = st.progressSeconds
             flagView.setFlags(info.playFlags, selected: selectedFlag)
             episodeBox.setEpisodes(info.playUrlMap[selectedFlag] ?? [],
                                    selectedIndex: selectedEpisodeIdx, reversed: isReversed)
             selectEpisode(index: st.episodeIndex, resumeAt: st.progressSeconds)
+            return true
         }
     }
 

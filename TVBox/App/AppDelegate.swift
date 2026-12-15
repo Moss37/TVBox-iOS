@@ -87,17 +87,34 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 }
                 rootVC = vc
             case "detail":
-                var v = Movie.Video(id: "1", name: "三国演义", sourceKey: "s8")
-                v.note = "全84集"
+                var v = Movie.Video(id: "1", name: "醒来", sourceKey: "drpy_js_360影视")
+                v.note = "更新至24集"
                 let vc = DetailViewController(video: v)
-                let eps = (1...84).map { String(format: "第%02d集$https://vip1.lz-cdn6.com/20220821/23321_52c53b68/index.m3u8", $0) }.joined(separator: "#")
-                var info = VodInfo.from(video: v, playFrom: "lzm3u8$$$liangzi", playUrl: "\(eps)$$$\(eps)")
-                info.year = "1994"; info.area = "大陆"; info.typeName = "国产剧"
-                info.actor = "唐国强,鲍国安,孙彦军,陆树铭,李靖飞,洪宇宙,吴晓东,魏宗万"
-                info.director = "王扶林,蔡晓晴,张绍林,孙光明,张中一,沈好放"
-                info.des = "东汉末年，山河动荡，刘汉王朝气数将尽。内有十常侍颠倒黑白，祸乱朝纲。外有张氏兄弟高呼“苍天已死，黄巾当立”的口号，掀起浩大的农民起义。一时间狼烟四起，刘家朝廷宛如大厦将倾，岌岌可危。正所谓乱世出英雄，曹操、刘备、孙权等群雄并起。"
+                let hlsA = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
+                let hlsB = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8"
+                let eps1 = (1...24).map { "\($0)$\(hlsA)" }.joined(separator: "#")
+                let eps2 = (1...24).map { "\($0)$\(hlsB)" }.joined(separator: "#")
+                let eps3 = (1...18).map { "\($0)$\(hlsA)" }.joined(separator: "#")
+                var info = VodInfo.from(video: v, playFrom: "qiyi$$$qq$$$youku", playUrl: "\(eps1)$$$\(eps2)$$$\(eps3)")
+                info.year = "2026"; info.area = "大陆"; info.typeName = "警匪,剧情,谍战,复仇,侦探,推理"
+                info.actor = "欧豪,娜扎,冯绍峰,江疏影"
+                info.director = "赵宝刚,刘心刚"
+                info.des = "1941年冬，照相师陈开来在师父牺牲后，代其赴上海与地下党接头，路遇表面是舞厅头牌、实为军统特工的金宝，在其帮助下以照相馆为掩护开展潜伏。"
+                let action = ProcessInfo.processInfo.environment["TVBOX_DETAIL_ACTION"] ?? "loading"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    vc.applyPreviewVodInfo(info, sourceDisplayName: "❤️量子资源2")
+                    vc.applyPreviewVodInfo(info, sourceDisplayName: "😈心魔自用😈", autoPlay: true)
+                    if action == "switchFlag" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            vc.previewSelectEpisode(2)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            vc.previewSelectFlag(1)
+                        }
+                    } else if action == "fullscreen" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                            vc.previewTapPlayerArea()
+                        }
+                    }
                 }
                 rootVC = vc
             case "config":

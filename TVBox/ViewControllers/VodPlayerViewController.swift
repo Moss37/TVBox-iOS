@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Darwin
 import MediaPlayer
 import UIKit
 
@@ -28,7 +29,12 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     private let progressSlider = UISlider()
     private let elapsedLabel = UILabel()
     private let remainingLabel = UILabel()
+    private let loadingStack = UIStackView()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let loadingTipLabel = UILabel()
+    private let loadingSpeedLabel = UILabel()
+    private var speedTimer: Timer?
+    private var lastRxBytes: UInt64 = 0
     private let errorView = UIView()
     private let errorLabel = UILabel()
     private let retryButton = UIButton(type: .system)
@@ -80,7 +86,13 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         engine.view.frame = view.bounds
         controlsView.frame = view.bounds
         layoutControls()
-        loadingIndicator.center = view.center
+        let stackSize = loadingStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        loadingStack.frame = CGRect(
+            x: (view.bounds.width - max(180, stackSize.width)) / 2,
+            y: (view.bounds.height - stackSize.height) / 2,
+            width: max(180, stackSize.width),
+            height: stackSize.height
+        )
         errorView.frame = view.bounds
     }
 
@@ -94,14 +106,14 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         let reqHeaders = headers
         retryAction = { [weak self] in
             guard let self, let url = self.pendingURL else { return }
-            self.showLoading()
+            self.showLoading(tip: "正在缓冲…")
             self.engine.load(url: url, headers: reqHeaders)
             self.engine.play()
         }
         titleLabel.text = title
         subtitleLabel.text = subtitle
         nextButton.isHidden = !hasNextEpisode
-        showLoading()
+        showLoading(tip: "正在缓冲…")
         engine.load(url: url, headers: headers)
         engine.play()
     }
@@ -128,7 +140,16 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         )
         titleLabel.isHidden = mode == .embedded
         subtitleLabel.isHidden = mode == .embedded
-        if mode == .fullscreen { setControlsVisible(false, animated: false) }
+        // 对齐影视仓：详情页小窗预览态不显示播放控制条，点击小窗直接进入全屏；全屏态才展示完整控制条
+        controlsView.isHidden = mode == .embedded
+        if mode == .fullscreen {
+            setControlsVisible(false, animated: false)
+        } else {
+            hideControlsWorkItem?.cancel()
+            controlsVisible = false
+            controlsView.alpha = 0
+            controlsView.isUserInteractionEnabled = false
+        }
         view.setNeedsLayout()
     }
 
@@ -138,6 +159,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         hideControlsWorkItem?.cancel()
         progressTimer?.invalidate()
         progressTimer = nil
+        stopLoadingOverlay()
+        errorView.isHidden = true
         pendingURL = nil
         pendingResumeTime = 0
         retryAction = nil
@@ -146,12 +169,20 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         elapsedLabel.text = "00:00"
         remainingLabel.text = "--:--"
         updateControlState()
-        setControlsVisible(true, animated: true)
+        if presentationMode == .fullscreen {
+            setControlsVisible(true, animated: true)
+        }
     }
 
-    func beginLoading() {
+    func beginLoading(tip: String = "正在获取播放信息") {
         loadViewIfNeeded()
-        showLoading()
+        showLoading(tip: tip)
+    }
+
+    func updateLoadingTip(_ tip: String) {
+        loadViewIfNeeded()
+        loadingTipLabel.text = tip
+        view.setNeedsLayout()
     }
 
     func showErrorMessage(_ message: String, retry: (() -> Void)? = nil) {
@@ -164,6 +195,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         hideControlsWorkItem?.cancel()
         progressTimer?.invalidate()
         progressTimer = nil
+        stopSpeedMonitor()
         pictureInPictureController?.stopPictureInPicture()
         engine.stop()
     }
@@ -181,12 +213,14 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
                 self.engine.seek(to: self.pendingResumeTime)
                 self.pendingResumeTime = 0
             }
-            self.loadingIndicator.stopAnimating()
+            self.stopLoadingOverlay()
             self.errorView.isHidden = true
             self.engine.play()
             self.startProgressUpdates()
             self.updateControlState()
-            self.setControlsVisible(true, animated: true)
+            if self.presentationMode == .fullscreen {
+                self.setControlsVisible(true, animated: true)
+            }
         }
         engine.onFailure = { [weak self] in self?.handleEngineFailure() }
 
@@ -252,9 +286,29 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         }
         remainingLabel.textAlignment = .right
 
+        loadingStack.axis = .vertical
+        loadingStack.alignment = .center
+        loadingStack.spacing = 6
+        loadingStack.isHidden = true
+        loadingStack.isUserInteractionEnabled = false
+
         loadingIndicator.color = .white
-        loadingIndicator.hidesWhenStopped = true
-        view.addSubview(loadingIndicator)
+        loadingIndicator.hidesWhenStopped = false
+
+        loadingTipLabel.text = "正在获取播放信息"
+        loadingTipLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        loadingTipLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        loadingTipLabel.textAlignment = .center
+
+        loadingSpeedLabel.text = "0K/s"
+        loadingSpeedLabel.textColor = UIColor.white.withAlphaComponent(0.85)
+        loadingSpeedLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        loadingSpeedLabel.textAlignment = .center
+
+        loadingStack.addArrangedSubview(loadingIndicator)
+        loadingStack.addArrangedSubview(loadingTipLabel)
+        loadingStack.addArrangedSubview(loadingSpeedLabel)
+        view.addSubview(loadingStack)
 
         errorView.backgroundColor = UIColor.black.withAlphaComponent(0.78)
         errorView.isHidden = true
@@ -324,14 +378,74 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         retryButton.frame = CGRect(x: view.bounds.midX - 38, y: view.bounds.midY + 10, width: 76, height: 34)
     }
 
-    private func showLoading() {
+    private func showLoading(tip: String = "正在获取播放信息") {
         errorView.isHidden = true
+        loadingTipLabel.text = tip
+        loadingStack.isHidden = false
         loadingIndicator.startAnimating()
-        setControlsVisible(false, animated: false)
+        startSpeedMonitor()
+        view.bringSubviewToFront(loadingStack)
+        view.setNeedsLayout()
+        if presentationMode == .fullscreen {
+            setControlsVisible(false, animated: false)
+        }
+    }
+
+    private func stopLoadingOverlay() {
+        stopSpeedMonitor()
+        loadingIndicator.stopAnimating()
+        loadingStack.isHidden = true
+    }
+
+    private func startSpeedMonitor() {
+        lastRxBytes = Self.currentInterfaceRxBytes()
+        loadingSpeedLabel.text = "0K/s"
+        speedTimer?.invalidate()
+        speedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let now = Self.currentInterfaceRxBytes()
+            let delta = now >= self.lastRxBytes ? (now - self.lastRxBytes) : 0
+            self.lastRxBytes = now
+            self.loadingSpeedLabel.text = Self.formatSpeed(bytesPerSec: delta)
+        }
+    }
+
+    private func stopSpeedMonitor() {
+        speedTimer?.invalidate()
+        speedTimer = nil
+    }
+
+    /// 统计当前设备非回环网卡的累计接收字节数，用于计算实时加载网速（对齐影视仓 `39K/s` / `1.2M/s` 显示）。
+    private static func currentInterfaceRxBytes() -> UInt64 {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return 0 }
+        defer { freeifaddrs(ifaddr) }
+        var total: UInt64 = 0
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let cur = ptr {
+            let flags = Int32(cur.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp && !isLoopback, let addr = cur.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
+               let data = cur.pointee.ifa_data {
+                let netData = data.assumingMemoryBound(to: if_data.self).pointee
+                total &+= UInt64(netData.ifi_ibytes)
+            }
+            ptr = cur.pointee.ifa_next
+        }
+        return total
+    }
+
+    private static func formatSpeed(bytesPerSec: UInt64) -> String {
+        let kb = Double(bytesPerSec) / 1024.0
+        if kb >= 1024.0 {
+            return String(format: "%.1fM/s", kb / 1024.0)
+        }
+        return String(format: "%.0fK/s", kb)
     }
 
     private func showError(_ message: String) {
-        loadingIndicator.stopAnimating()
+        stopLoadingOverlay()
         errorLabel.text = message
         retryButton.isHidden = retryAction == nil
         errorView.isHidden = false
@@ -428,7 +542,13 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: workItem)
     }
 
-    @objc private func toggleControls() { setControlsVisible(!controlsVisible, animated: true) }
+    @objc private func toggleControls() {
+        if presentationMode == .embedded {
+            onToggleFullscreen?()
+            return
+        }
+        setControlsVisible(!controlsVisible, animated: true)
+    }
     @objc private func togglePlayback() {
         LogManager.action(String(describing: Self.self), "播放/暂停: \(engine.isPlaying ? "暂停" : "播放")")
         guard pendingURL != nil else {
