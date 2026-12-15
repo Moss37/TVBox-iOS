@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 /// 内置 Android 虚拟机（Kernarium）管理与 Spider 代理模式设置页（iPhone / iPad 共享）。
 final class SpiderVMSettingsViewController: UIViewController {
@@ -68,8 +69,8 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .mode: return SpiderProxyMode.allCases.count
-        case .status: return 3
-        case .image: return 3
+        case .status: return 4
+        case .image: return 4
         case .control: return 4
         }
     }
@@ -104,19 +105,26 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
                 } else if case .failed = vm.state {
                     cell.detailTextLabel?.textColor = .systemRed
                 }
-            default:
-                cell.textLabel?.text = "本地监听地址"
+            case 2:
+                cell.textLabel?.text = "本地代理监听"
                 cell.detailTextLabel?.text = LocalSpiderVMManager.localBaseURL
+            default:
+                cell.textLabel?.text = "ADB 调试转发"
+                cell.detailTextLabel?.text = "127.0.0.1:15555 -> :5555"
             }
 
         case .image:
             switch indexPath.row {
             case 0:
+                cell.textLabel?.text = "从「文件」App 导入目录"
+                cell.detailTextLabel?.text = vm.isImageInstalled ? "已就绪 (\(vm.formattedImageSize))" : "选择 android-release"
+                cell.accessoryType = .disclosureIndicator
+            case 1:
                 cell.textLabel?.text = "镜像下载地址"
                 let url = LocalSpiderVMManager.imageDownloadURLString
                 cell.detailTextLabel?.text = url.isEmpty ? "未配置" : String(url.prefix(26))
                 cell.accessoryType = .disclosureIndicator
-            case 1:
+            case 2:
                 if case .downloading(let p) = vm.state {
                     cell.textLabel?.text = "取消下载"
                     cell.textLabel?.textColor = .systemOrange
@@ -171,8 +179,10 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
         case .image:
             switch indexPath.row {
             case 0:
-                promptImageURLInput()
+                presentImageFolderPicker()
             case 1:
+                promptImageURLInput()
+            case 2:
                 if case .downloading = vm.state {
                     vm.cancelDownload()
                 } else {
@@ -180,7 +190,7 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
                 }
             default:
                 guard vm.isImageInstalled else { return }
-                let alert = UIAlertController(title: "删除本地镜像", message: "将移除 rootfs.erofs 与 userdata.img，释放 \(vm.formattedImageSize) 空间。", preferredStyle: .alert)
+                let alert = UIAlertController(title: "删除本地镜像", message: "将移除 android-release 与 userdata.img，释放 \(vm.formattedImageSize) 空间。", preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
                     self?.vm.deleteImage()
                 })
@@ -212,6 +222,13 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
     }
 
     // MARK: - Actions
+
+    private func presentImageFolderPicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: true)
+    }
 
     private func promptImageURLInput() {
         let alert = UIAlertController(
@@ -274,5 +291,26 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
             pop.sourceRect = sourceView?.bounds ?? CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
         }
         present(sheet, animated: true)
+    }
+}
+
+// MARK: - UIDocumentPickerDelegate
+
+extension SpiderVMSettingsViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let folderURL = urls.first else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                try LocalSpiderVMManager.shared.importAndroidRelease(from: folderURL)
+                DispatchQueue.main.async {
+                    self?.tableView.reloadData()
+                    self?.showToast("Android 镜像目录导入成功")
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.showToast(error.localizedDescription)
+                }
+            }
+        }
     }
 }

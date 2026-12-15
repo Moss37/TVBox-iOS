@@ -132,7 +132,7 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
     private var loadedFrameworkName: String?
     private var runThread: Thread?
     private var dummyMetalView: MTKView?
-    private var activePortForward: kernarium_runtime_port_forward?
+    private var activePortForwards: [kernarium_runtime_port_forward] = []
 
     var backendName: String {
         if let name = loadedFrameworkName ?? discoverRuntimeFrameworkURL()?.deletingPathExtension().lastPathComponent {
@@ -219,27 +219,43 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         }
         api.pointee.set_console_output_callback?(kernariumConsoleCallback, nil)
 
-        // 2. 配置 libslirp TCP 端口转发：host 127.0.0.1:<hostPort> -> guest :<guestPort>
+        // 2. 配置 libslirp TCP 端口转发：
+        //    - id=1: host 127.0.0.1:<hostPort> -> guest :<guestPort> (worker-android HTTP 9090)
+        //    - id=2: host 127.0.0.1:15555      -> guest :5555        (ADB 首次安装/调试)
         _ = api.pointee.enable_port_forwarding?(1)
-        var forward = kernarium_runtime_port_forward(
-            id: 1,
-            host_port: UInt16(config.hostPort),
-            guest_port: UInt16(config.guestPort),
-            protocols: UInt8(KERNARIUM_RUNTIME_PORT_FORWARD_TCP),
-            enabled: 1,
-            external: 0
-        )
-        var detail = kernarium_runtime_port_forward_state()
+        let desiredForwards: [kernarium_runtime_port_forward] = [
+            kernarium_runtime_port_forward(
+                id: 1,
+                host_port: UInt16(config.hostPort),
+                guest_port: UInt16(config.guestPort),
+                protocols: UInt8(KERNARIUM_RUNTIME_PORT_FORWARD_TCP),
+                enabled: 1,
+                external: 0
+            ),
+            kernarium_runtime_port_forward(
+                id: 2,
+                host_port: 15555,
+                guest_port: 5555,
+                protocols: UInt8(KERNARIUM_RUNTIME_PORT_FORWARD_TCP),
+                enabled: 1,
+                external: 0
+            ),
+        ]
         if let setPF = api.pointee.set_port_forwards {
-            let rc = setPF(nil, &forward, &detail)
-            if rc != 0 {
-                tvboxLog("SpiderVM: 端口转发设置返回非零 rc=\(rc), errno=\(detail.error)")
-            } else {
-                lock.lock()
-                activePortForward = forward
-                lock.unlock()
-                tvboxLog("SpiderVM: 端口转发已就绪 127.0.0.1:\(config.hostPort) -> guest:\(config.guestPort)")
+            var installed: [kernarium_runtime_port_forward] = []
+            for var fwd in desiredForwards {
+                var detail = kernarium_runtime_port_forward_state()
+                let rc = setPF(nil, &fwd, &detail)
+                if rc != 0 {
+                    tvboxLog("SpiderVM: 端口转发(\(fwd.host_port)->\(fwd.guest_port))失败 rc=\(rc), errno=\(detail.error)")
+                } else {
+                    installed.append(fwd)
+                    tvboxLog("SpiderVM: 端口转发已就绪 127.0.0.1:\(fwd.host_port) -> guest:\(fwd.guest_port)")
+                }
             }
+            lock.lock()
+            activePortForwards = installed
+            lock.unlock()
         }
 
         // 3. 准备最小隐藏 MTKView（在主线程创建以满足 UIKit 线程断言）
@@ -307,13 +323,15 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
     func stop() {
         lock.lock()
         let api = apiPtr
-        var oldForward = activePortForward
-        activePortForward = nil
+        let oldForwards = activePortForwards
+        activePortForwards.removeAll()
         lock.unlock()
 
-        if var before = oldForward, let setPF = api?.pointee.set_port_forwards {
-            var detail = kernarium_runtime_port_forward_state()
-            _ = setPF(&before, nil, &detail)
+        if let setPF = api?.pointee.set_port_forwards {
+            for var before in oldForwards {
+                var detail = kernarium_runtime_port_forward_state()
+                _ = setPF(&before, nil, &detail)
+            }
         }
         _ = api?.pointee.request_stop?()
     }
@@ -509,12 +527,32 @@ final class LocalSpiderVMManager: NSObject {
         return dir
     }
 
-    /// Kernarium Android Release 目录，需包含：
-    /// - `guest/system.img`
-    /// - `guest/partition-layout.json`
-    /// - `boot/kernel-command-line.txt`
+    /// Kernarium Android Release 目录（优先 Application Support/SpiderVM/android-release，
+    /// 若用户通过 Finder/文件 App 拖入 Documents/android-release 则自动就地识别）。
     var androidReleaseDirectory: URL {
-        storageDirectory.appendingPathComponent("android-release", isDirectory: true)
+        let managed = storageDirectory.appendingPathComponent("android-release", isDirectory: true)
+        if isValidAndroidReleaseDir(managed) {
+            return managed
+        }
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let sharedDocs = docs.appendingPathComponent("android-release", isDirectory: true)
+            if isValidAndroidReleaseDir(sharedDocs) {
+                return sharedDocs
+            }
+        }
+        return managed
+    }
+
+    private func isValidAndroidReleaseDir(_ dir: URL) -> Bool {
+        let sysImg = dir.appendingPathComponent("guest/system.img")
+        let cmdline = dir.appendingPathComponent("boot/kernel-command-line.txt")
+        guard fm.fileExists(atPath: sysImg.path),
+              fm.fileExists(atPath: cmdline.path),
+              let attrs = try? fm.attributesOfItem(atPath: sysImg.path),
+              let size = attrs[.size] as? NSNumber else {
+            return false
+        }
+        return size.int64Value > 0
     }
 
     var systemImageURL: URL {
@@ -534,13 +572,32 @@ final class LocalSpiderVMManager: NSObject {
     }
 
     var isImageInstalled: Bool {
-        guard fm.fileExists(atPath: systemImageURL.path),
-              fm.fileExists(atPath: kernelCmdlineURL.path),
-              let attrs = try? fm.attributesOfItem(atPath: systemImageURL.path),
-              let size = attrs[.size] as? NSNumber else {
-            return false
+        isValidAndroidReleaseDir(androidReleaseDirectory)
+    }
+
+    /// 从 iOS「文件」App 选中的本地 `android-release` 目录导入到受管存储目录。
+    func importAndroidRelease(from folderURL: URL) throws {
+        let accessed = folderURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { folderURL.stopAccessingSecurityScopedResource() }
         }
-        return size.int64Value > 0
+        guard isValidAndroidReleaseDir(folderURL) else {
+            throw SpiderVMError.imageNotInstalled
+        }
+        stop()
+        let dest = storageDirectory.appendingPathComponent("android-release", isDirectory: true)
+        if dest.standardizedFileURL != folderURL.standardizedFileURL {
+            if fm.fileExists(atPath: dest.path) {
+                try fm.removeItem(at: dest)
+            }
+            try fm.copyItem(at: folderURL, to: dest)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var mutableDest = dest
+            try? mutableDest.setResourceValues(values)
+        }
+        updateState(.stopped)
+        tvboxLog("SpiderVM: 已导入本地 Android Release 目录 (\(formattedImageSize))")
     }
 
     var installedImageSizeBytes: Int64 {
