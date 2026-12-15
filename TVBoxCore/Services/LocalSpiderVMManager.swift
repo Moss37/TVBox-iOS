@@ -825,6 +825,21 @@ final class LocalSpiderVMManager: NSObject {
 
     // MARK: - VM Lifecycle
 
+    /// App 启动时自动预热：若当前选择内置虚拟机模式且运行库与镜像均已就位，静默在后台拉起。
+    func autoStartIfReady() {
+        guard Self.currentMode == .embeddedVM, isRuntimeAvailable, isImageInstalled else { return }
+        if case .running = state { return }
+        if case .booting = state { return }
+        tvboxLog("SpiderVM: 已启用内置虚拟机且环境就绪，App 启动时自动拉起")
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                try await self?.ensureRunning()
+            } catch {
+                tvboxLog("SpiderVM: 自动启动失败: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// 确保内置 Android 虚拟机处于运行就绪状态（支持按需懒启动、热拉活与并发等待合并）。
     func ensureRunning(timeout: TimeInterval = 60) async throws {
         if case .running = state {

@@ -44,6 +44,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func showMain() {
+        LocalSpiderVMManager.shared.autoStartIfReady()
         let nav = RootNavigationController(rootViewController: HomeViewController())
         rootNav = nav
         window?.rootViewController = nav
