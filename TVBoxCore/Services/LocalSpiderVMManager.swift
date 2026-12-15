@@ -1246,6 +1246,28 @@ final class LocalSpiderVMManager: NSObject {
     }
 
     /// 通过 vsock:5555 ADB 实时查询 Guest 内 worker 进程、9090 端口监听与网卡 IP，区分 Guest 故障与 libslirp 转发故障。
+    /// 抓取 Guest 内 worker-android 最近日志与外网状态，写入 TVBox 宿主机日志便于真机排障。
+    func dumpGuestWorkerLogs(reason: String) async {
+        guard backend.isRunLoopActive,
+              let keyPair = try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory) else { return }
+        let fd = backend.connectVsock(port: 5555, timeoutMs: 800)
+        guard fd >= 0 else { return }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                let client = SpiderVMAdbClient(fd: fd, keyPair: keyPair)
+                defer { client.closeConnection(); cont.resume() }
+                do {
+                    try client.connect()
+                    let cmd = "logcat -d -t 25 -s SpiderDebug:V System.err:V AndroidRuntime:E JSEngine:V QuickJS:V 2>&1"
+                    let out = try client.shell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
+                    tvboxLog("SpiderVM[GuestLog:\(reason)]", out.isEmpty ? "(空)" : out)
+                } catch {
+                    tvboxLog("SpiderVM[GuestLog:\(reason)] 抓取失败: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     private func probeGuestWorkerViaADB() async -> String? {
         guard let keyPair = try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory) else { return nil }
         let fd = backend.connectVsock(port: 5555, timeoutMs: 500)

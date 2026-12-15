@@ -299,7 +299,7 @@ final class HomeViewController: UIViewController {
     /// 已有 30 秒的**请求级**上限,但一轮首页加载会串起「配置 + 分类 + 豆瓣热播」好几个请求,
     /// 叠起来能等一两分钟;而且启动时若配置迟迟不出结果,首页是在等 `configDidReload` 通知,
     /// 压根没有任务在跑 —— 这种「转着圈但没人负责收场」的情况只有看门狗能兜住。
-    private static let homeLoadBudget: TimeInterval = 30
+    private static let homeLoadBudget: TimeInterval = 60
 
     /// 一轮首页加载要跑的流程。集中成枚举、而不是各处 `Task { await … }`:
     /// 这样每条加载路径都必然经过 `launchHomeLoad`,不会漏挂上限。
@@ -376,6 +376,7 @@ final class HomeViewController: UIViewController {
     private func homeLoadDidTimeout() {
         let sec = Int(Self.homeLoadBudget)
         tvboxLog("首页加载超时", "\(sec) 秒未完成,已停止本次加载")
+        Task { await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "首页超时") }
         sourceEpoch += 1
         homeLoadTask?.cancel()
         homeLoadTask = nil
