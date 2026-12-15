@@ -17,7 +17,7 @@ final class SettingsViewController: UIViewController {
     private let closeButton = UIButton(type: .system)
     private let scrollView = UIScrollView()
     private let contentContainer = UIView()
-    private var tileViews: [SettingTileButton] = []
+    private var tileViews: [TVBoxSettingTileButton] = []
     private var items: [SettingTile] = []
     private var hudView: UIView?
     private var configObserver: NSObjectProtocol?
@@ -43,8 +43,6 @@ final class SettingsViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
-        navigationController?.interactivePopGestureRecognizer?.delegate = nil
-        navigationController?.interactivePopGestureRecognizer?.isEnabled = true
         rebuildItems()
     }
 
@@ -54,40 +52,37 @@ final class SettingsViewController: UIViewController {
     // MARK: - UI 搭建
 
     private func setupUI() {
-        titleLabel.text = "设置"
-        titleLabel.textColor = .white
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
-        view.addSubview(titleLabel)
-
-        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: cfg), for: .normal)
-        closeButton.tintColor = .white
-        closeButton.backgroundColor = UIColor(hex: "24262B")
-        closeButton.layer.cornerRadius = 15
-        closeButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
-        view.addSubview(closeButton)
-
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(scrollView)
         scrollView.addSubview(contentContainer)
+
+        titleLabel.text = "设置"
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        view.addSubview(titleLabel)
+
+        TVBoxCloseButtonHelper.style(closeButton)
+        closeButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
+        view.addSubview(closeButton)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let safe = view.safeAreaInsets
-        let padX = max(14, max(safe.left, safe.right) + 6)
-        let topPad = max(8, safe.top + 4)
+        let padX = max(16, max(safe.left, safe.right) + 8)
+        let topPad = max(12, safe.top + 8)
         let bottomPad = max(10, safe.bottom + 6)
-        let headerH: CGFloat = 34
+        let headerH: CGFloat = 44
         let contentW = max(320, view.bounds.width - padX * 2)
 
-        titleLabel.frame = CGRect(x: padX, y: topPad, width: 120, height: headerH)
-        closeButton.frame = CGRect(x: view.bounds.width - padX - 30, y: topPad + 2, width: 30, height: 30)
+        titleLabel.frame = CGRect(x: padX, y: topPad, width: 140, height: headerH)
+        closeButton.frame = CGRect(x: view.bounds.width - padX - 44, y: topPad, width: 44, height: 44)
+        view.bringSubviewToFront(closeButton)
 
-        let scrollY = topPad + headerH + 6
+        let scrollY = topPad + headerH + 4
         scrollView.frame = CGRect(x: 0, y: scrollY, width: view.bounds.width, height: max(100, view.bounds.height - scrollY))
 
         let gapX: CGFloat = 6
@@ -223,7 +218,7 @@ final class SettingsViewController: UIViewController {
 
         tileViews.forEach { $0.removeFromSuperview() }
         tileViews = items.enumerated().map { idx, tile in
-            let btn = SettingTileButton(isWide: tile.isWide)
+            let btn = TVBoxSettingTileButton(isWide: tile.isWide)
             btn.configure(title: tile.title, value: tile.value, valueColor: tile.valueColor)
             btn.tag = idx
             btn.addTarget(self, action: #selector(tileTapped(_:)), for: .touchUpInside)
@@ -252,7 +247,7 @@ final class SettingsViewController: UIViewController {
         case "route":
             present(RouteManageViewController(), animated: false)
         case "vm":
-            pushWithNavBar(SpiderVMSettingsViewController())
+            navigationController?.pushViewController(SpiderVMSettingsViewController(), animated: true)
         case "live_url":
             showLiveURLPicker()
         case "home_source":
@@ -583,455 +578,3 @@ final class SettingsViewController: UIViewController {
     }
 }
 
-// MARK: - 影视仓风格设置磁贴按钮（左标题 + 右取值 + > 箭头）
-
-private final class SettingTileButton: UIButton {
-    let isWide: Bool
-    private let titleLbl = UILabel()
-    private let valueLbl = UILabel()
-    private let arrowLbl = UILabel()
-
-    init(isWide: Bool) {
-        self.isWide = isWide
-        super.init(frame: .zero)
-        backgroundColor = UIColor(hex: "17181B")
-        layer.cornerRadius = 5
-        layer.borderWidth = 0.6
-        layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
-        clipsToBounds = true
-
-        titleLbl.textColor = .white
-        titleLbl.font = .systemFont(ofSize: 13, weight: .regular)
-        titleLbl.isUserInteractionEnabled = false
-        addSubview(titleLbl)
-
-        valueLbl.font = .systemFont(ofSize: 12.5, weight: .regular)
-        valueLbl.textAlignment = .right
-        valueLbl.lineBreakMode = .byTruncatingTail
-        valueLbl.isUserInteractionEnabled = false
-        addSubview(valueLbl)
-
-        arrowLbl.text = ">"
-        arrowLbl.textColor = UIColor.white.withAlphaComponent(0.55)
-        arrowLbl.font = .systemFont(ofSize: 13, weight: .medium)
-        arrowLbl.textAlignment = .right
-        arrowLbl.isUserInteractionEnabled = false
-        addSubview(arrowLbl)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func configure(title: String, value: String, valueColor: UIColor) {
-        titleLbl.text = title
-        valueLbl.text = value
-        valueLbl.textColor = valueColor
-        setNeedsLayout()
-    }
-
-    override var isHighlighted: Bool {
-        didSet {
-            backgroundColor = isHighlighted ? UIColor(hex: "262930") : UIColor(hex: "17181B")
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let padX: CGFloat = 10
-        let h = bounds.height
-        let arrowW: CGFloat = 12
-        arrowLbl.frame = CGRect(x: bounds.width - padX - arrowW, y: 0, width: arrowW, height: h)
-
-        let titleSize = titleLbl.sizeThatFits(CGSize(width: bounds.width * 0.55, height: h))
-        let titleW = min(bounds.width * 0.55, ceil(titleSize.width) + 2)
-        titleLbl.frame = CGRect(x: padX, y: 0, width: titleW, height: h)
-
-        let valX = titleLbl.frame.maxX + 6
-        let valW = max(0, arrowLbl.frame.minX - valX - 4)
-        valueLbl.frame = CGRect(x: valX, y: 0, width: valW, height: h)
-    }
-}
-
-// MARK: - 统一影视仓风格居中白色浮层弹窗组件（单选 / 输入 / 确认）
-
-private final class TVBoxOptionDialog: UIViewController, UITableViewDataSource, UITableViewDelegate {
-    private let dialogTitle: String
-    private let options: [String]
-    private let selectedIndex: Int
-    private let extraActionTitle: String?
-    private let onExtraAction: (() -> Void)?
-    private let onSelect: (Int) -> Void
-
-    private let dimView = UIView()
-    private let cardView = UIView()
-    private let titleLabel = UILabel()
-    private let tableView = UITableView(frame: .zero, style: .plain)
-    private let extraButton = UIButton(type: .system)
-
-    init(title: String,
-         options: [String],
-         selectedIndex: Int,
-         extraActionTitle: String? = nil,
-         onExtraAction: (() -> Void)? = nil,
-         onSelect: @escaping (Int) -> Void) {
-        self.dialogTitle = title
-        self.options = options
-        self.selectedIndex = selectedIndex
-        self.extraActionTitle = extraActionTitle
-        self.onExtraAction = onExtraAction
-        self.onSelect = onSelect
-        super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .overFullScreen
-        modalTransitionStyle = .crossDissolve
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.56)
-        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
-        view.addSubview(dimView)
-
-        cardView.backgroundColor = .white
-        cardView.layer.cornerRadius = 10
-        cardView.clipsToBounds = true
-        view.addSubview(cardView)
-
-        titleLabel.text = dialogTitle
-        titleLabel.textColor = UIColor(hex: "222222")
-        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
-        titleLabel.textAlignment = .center
-        cardView.addSubview(titleLabel)
-
-        tableView.backgroundColor = .clear
-        tableView.separatorStyle = .none
-        tableView.showsVerticalScrollIndicator = false
-        tableView.insetsContentViewsToSafeArea = false
-        tableView.rowHeight = 42
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.register(TVBoxOptionRowCell.self, forCellReuseIdentifier: "opt")
-        cardView.addSubview(tableView)
-
-        if let extra = extraActionTitle {
-            extraButton.setTitle(extra, for: .normal)
-            extraButton.setTitleColor(UIColor(hex: "1890FF"), for: .normal)
-            extraButton.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .medium)
-            extraButton.layer.cornerRadius = 5
-            extraButton.layer.borderWidth = 1
-            extraButton.layer.borderColor = UIColor(hex: "1890FF").cgColor
-            extraButton.addTarget(self, action: #selector(extraTapped), for: .touchUpInside)
-            cardView.addSubview(extraButton)
-        }
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        dimView.frame = view.bounds
-        let pad: CGFloat = 16
-        let titleH: CGFloat = 24
-        let extraH: CGFloat = extraActionTitle == nil ? 0 : 38
-        let extraGap: CGFloat = extraActionTitle == nil ? 0 : 10
-        let maxListH = max(120, view.bounds.height - 140 - extraH)
-        let listH = min(maxListH, CGFloat(options.count) * 42)
-        let cardW = min(380, view.bounds.width - 120)
-        let cardH = pad + titleH + 12 + listH + extraGap + extraH + pad
-        cardView.frame = CGRect(x: (view.bounds.width - cardW) / 2,
-                                y: (view.bounds.height - cardH) / 2,
-                                width: cardW, height: cardH)
-        titleLabel.frame = CGRect(x: pad, y: pad, width: cardW - pad * 2, height: titleH)
-        tableView.frame = CGRect(x: pad, y: titleLabel.frame.maxY + 12, width: cardW - pad * 2, height: listH)
-        if extraActionTitle != nil {
-            extraButton.frame = CGRect(x: pad, y: tableView.frame.maxY + extraGap, width: cardW - pad * 2, height: extraH)
-        }
-    }
-
-    @objc private func dismissSelf() { dismiss(animated: false) }
-
-    @objc private func extraTapped() {
-        dismiss(animated: false) { [weak self] in self?.onExtraAction?() }
-    }
-
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { options.count }
-
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "opt", for: indexPath) as! TVBoxOptionRowCell
-        cell.configure(title: options[indexPath.row], isSelected: indexPath.row == selectedIndex)
-        return cell
-    }
-
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        dismiss(animated: false) { [weak self] in self?.onSelect(indexPath.row) }
-    }
-}
-
-private final class TVBoxOptionRowCell: UITableViewCell {
-    private let bgBox = UIView()
-    private let titleLabel = UILabel()
-    private let checkIcon = UIImageView()
-
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-        selectionStyle = .none
-
-        bgBox.layer.cornerRadius = 5
-        bgBox.clipsToBounds = true
-        contentView.addSubview(bgBox)
-
-        titleLabel.textColor = .white
-        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
-        titleLabel.textAlignment = .center
-        titleLabel.lineBreakMode = .byTruncatingTail
-        bgBox.addSubview(titleLabel)
-
-        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        checkIcon.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg)
-        checkIcon.tintColor = UIColor(hex: "FF9500")
-        bgBox.addSubview(checkIcon)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func configure(title: String, isSelected: Bool) {
-        titleLabel.text = title
-        bgBox.backgroundColor = isSelected ? UIColor(hex: "1890FF") : UIColor(hex: "666A70")
-        checkIcon.isHidden = !isSelected
-    }
-
-    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
-        super.setHighlighted(highlighted, animated: animated)
-        bgBox.alpha = highlighted ? 0.72 : 1.0
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        bgBox.frame = contentView.bounds.insetBy(dx: 0, dy: 3)
-        let iconSide: CGFloat = 18
-        checkIcon.frame = CGRect(x: bgBox.bounds.width - iconSide - 10,
-                                 y: (bgBox.bounds.height - iconSide) / 2,
-                                 width: iconSide, height: iconSide)
-        titleLabel.frame = bgBox.bounds.insetBy(dx: 28, dy: 0)
-    }
-}
-
-private final class TVBoxInputDialog: UIViewController {
-    private let dialogTitle: String
-    private let placeholder: String
-    private let initialText: String
-    private let showClear: Bool
-    private let onConfirm: (String) -> Void
-
-    private let dimView = UIView()
-    private let cardView = UIView()
-    private let titleLabel = UILabel()
-    private let textField = UITextField()
-    private let pasteButton = UIButton(type: .system)
-    private let clearButton = UIButton(type: .system)
-    private let cancelButton = UIButton(type: .system)
-    private let confirmButton = UIButton(type: .system)
-
-    init(title: String, placeholder: String, initialText: String, showClear: Bool, onConfirm: @escaping (String) -> Void) {
-        self.dialogTitle = title
-        self.placeholder = placeholder
-        self.initialText = initialText
-        self.showClear = showClear
-        self.onConfirm = onConfirm
-        super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .overFullScreen
-        modalTransitionStyle = .crossDissolve
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.56)
-        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
-        view.addSubview(dimView)
-
-        cardView.backgroundColor = .white
-        cardView.layer.cornerRadius = 10
-        cardView.clipsToBounds = true
-        view.addSubview(cardView)
-
-        titleLabel.text = dialogTitle
-        titleLabel.textColor = UIColor(hex: "222222")
-        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
-        titleLabel.textAlignment = .center
-        cardView.addSubview(titleLabel)
-
-        textField.text = initialText
-        textField.attributedPlaceholder = NSAttributedString(
-            string: placeholder,
-            attributes: [.foregroundColor: UIColor(hex: "8E8E93")]
-        )
-        textField.textColor = UIColor(hex: "222222")
-        textField.font = .systemFont(ofSize: 13.5)
-        textField.backgroundColor = UIColor(hex: "F2F3F5")
-        textField.layer.cornerRadius = 6
-        textField.layer.borderWidth = 1
-        textField.layer.borderColor = UIColor(hex: "DCDCE0").cgColor
-        textField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
-        textField.leftViewMode = .always
-        textField.clearButtonMode = .whileEditing
-        textField.autocapitalizationType = .none
-        textField.autocorrectionType = .no
-        cardView.addSubview(textField)
-
-        styleBtn(pasteButton, title: "粘贴", bg: UIColor(hex: "666A70"))
-        pasteButton.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
-        cardView.addSubview(pasteButton)
-
-        if showClear {
-            styleBtn(clearButton, title: "清除", bg: UIColor(hex: "D9534F"))
-            clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
-            cardView.addSubview(clearButton)
-        }
-
-        styleBtn(cancelButton, title: "取消", bg: UIColor(hex: "8E8E93"))
-        cancelButton.addTarget(self, action: #selector(dismissSelf), for: .touchUpInside)
-        cardView.addSubview(cancelButton)
-
-        styleBtn(confirmButton, title: "确定", bg: UIColor(hex: "1890FF"))
-        confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
-        cardView.addSubview(confirmButton)
-    }
-
-    private func styleBtn(_ b: UIButton, title: String, bg: UIColor) {
-        b.setTitle(title, for: .normal)
-        b.setTitleColor(.white, for: .normal)
-        b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .medium)
-        b.backgroundColor = bg
-        b.layer.cornerRadius = 5
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        dimView.frame = view.bounds
-        let cardW = min(440, view.bounds.width - 100)
-        let cardH: CGFloat = 166
-        cardView.frame = CGRect(x: (view.bounds.width - cardW) / 2,
-                                y: (view.bounds.height - cardH) / 2,
-                                width: cardW, height: cardH)
-        let pad: CGFloat = 18
-        titleLabel.frame = CGRect(x: pad, y: 16, width: cardW - pad * 2, height: 24)
-        textField.frame = CGRect(x: pad, y: 54, width: cardW - pad * 2, height: 40)
-
-        let btns: [UIButton] = showClear ? [pasteButton, clearButton, cancelButton, confirmButton] : [pasteButton, cancelButton, confirmButton]
-        let gap: CGFloat = 10
-        let btnW = floor((cardW - pad * 2 - gap * CGFloat(btns.count - 1)) / CGFloat(btns.count))
-        for (i, b) in btns.enumerated() {
-            b.frame = CGRect(x: pad + CGFloat(i) * (btnW + gap), y: 112, width: btnW, height: 36)
-        }
-    }
-
-    @objc private func pasteTapped() {
-        if let s = UIPasteboard.general.string { textField.text = s }
-    }
-
-    @objc private func clearTapped() {
-        textField.text = ""
-        dismiss(animated: false) { [weak self] in self?.onConfirm("") }
-    }
-
-    @objc private func confirmTapped() {
-        let text = textField.text ?? ""
-        dismiss(animated: false) { [weak self] in self?.onConfirm(text) }
-    }
-
-    @objc private func dismissSelf() { dismiss(animated: false) }
-}
-
-private final class TVBoxConfirmDialog: UIViewController {
-    private let dialogTitle: String
-    private let message: String
-    private let confirmTitle: String
-    private let isDestructive: Bool
-    private let onConfirm: () -> Void
-
-    private let dimView = UIView()
-    private let cardView = UIView()
-    private let titleLabel = UILabel()
-    private let messageLabel = UILabel()
-    private let cancelButton = UIButton(type: .system)
-    private let confirmButton = UIButton(type: .system)
-
-    init(title: String, message: String, confirmTitle: String, isDestructive: Bool, onConfirm: @escaping () -> Void) {
-        self.dialogTitle = title
-        self.message = message
-        self.confirmTitle = confirmTitle
-        self.isDestructive = isDestructive
-        self.onConfirm = onConfirm
-        super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .overFullScreen
-        modalTransitionStyle = .crossDissolve
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.56)
-        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
-        view.addSubview(dimView)
-
-        cardView.backgroundColor = .white
-        cardView.layer.cornerRadius = 10
-        cardView.clipsToBounds = true
-        view.addSubview(cardView)
-
-        titleLabel.text = dialogTitle
-        titleLabel.textColor = UIColor(hex: "222222")
-        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
-        titleLabel.textAlignment = .center
-        cardView.addSubview(titleLabel)
-
-        messageLabel.text = message
-        messageLabel.textColor = UIColor(hex: "555555")
-        messageLabel.font = .systemFont(ofSize: 13.5)
-        messageLabel.textAlignment = .center
-        messageLabel.numberOfLines = 0
-        cardView.addSubview(messageLabel)
-
-        cancelButton.setTitle("取消", for: .normal)
-        cancelButton.setTitleColor(.white, for: .normal)
-        cancelButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
-        cancelButton.backgroundColor = UIColor(hex: "666A70")
-        cancelButton.layer.cornerRadius = 5
-        cancelButton.addTarget(self, action: #selector(dismissSelf), for: .touchUpInside)
-        cardView.addSubview(cancelButton)
-
-        confirmButton.setTitle(confirmTitle, for: .normal)
-        confirmButton.setTitleColor(.white, for: .normal)
-        confirmButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
-        confirmButton.backgroundColor = isDestructive ? UIColor(hex: "E53935") : UIColor(hex: "1890FF")
-        confirmButton.layer.cornerRadius = 5
-        confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
-        cardView.addSubview(confirmButton)
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        dimView.frame = view.bounds
-        let cardW = min(360, view.bounds.width - 120)
-        let cardH: CGFloat = 156
-        cardView.frame = CGRect(x: (view.bounds.width - cardW) / 2,
-                                y: (view.bounds.height - cardH) / 2,
-                                width: cardW, height: cardH)
-        let pad: CGFloat = 18
-        titleLabel.frame = CGRect(x: pad, y: 18, width: cardW - pad * 2, height: 24)
-        messageLabel.frame = CGRect(x: pad, y: 50, width: cardW - pad * 2, height: 42)
-        let btnW = (cardW - pad * 2 - 12) / 2
-        cancelButton.frame = CGRect(x: pad, y: 104, width: btnW, height: 36)
-        confirmButton.frame = CGRect(x: cancelButton.frame.maxX + 12, y: 104, width: btnW, height: 36)
-    }
-
-    @objc private func confirmTapped() {
-        dismiss(animated: false) { [weak self] in self?.onConfirm() }
-    }
-
-    @objc private func dismissSelf() { dismiss(animated: false) }
-}
