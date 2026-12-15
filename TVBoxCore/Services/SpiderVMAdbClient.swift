@@ -349,6 +349,133 @@ final class SpiderVMAdbClient {
         }
     }
 
+    /// 将宿主机已连接的 TCP socket 双向透传到 Guest Android 的 `127.0.0.1:<guestPort>`（经由 adbd `tcp:<port>`，完全绕开 libslirp/eth0/wlan0）。
+    func bridgeTCP(clientFD: Int32, guestPort: UInt16) throws {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        var nosig: Int32 = 1
+        setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 60, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        let localId = allocLocalId()
+        try writePacket(cmd: Self.cmdOPEN, arg0: localId, arg1: 0, payload: Data("tcp:\(guestPort)\0".utf8))
+
+        let remoteId: UInt32
+        while true {
+            let pkt = try readPacket()
+            if pkt.arg1 != localId { continue }
+            if pkt.cmd == Self.cmdOKAY {
+                remoteId = pkt.arg0
+                break
+            }
+            if pkt.cmd == Self.cmdCLSE {
+                throw SpiderVMError.backendFailure("ADB tcp:\(guestPort) 连接被拒绝")
+            }
+        }
+
+        let writeLock = NSLock()
+        let stateLock = NSLock()
+        var finished = false
+        let okaySem = DispatchSemaphore(value: 0)
+        let doneGroup = DispatchGroup()
+
+        func safeWritePacket(cmd: UInt32, arg0: UInt32, arg1: UInt32, payload: Data) throws {
+            writeLock.lock()
+            defer { writeLock.unlock() }
+            try self.writePacket(cmd: cmd, arg0: arg0, arg1: arg1, payload: payload)
+        }
+
+        func markFinishedAndShutdown() {
+            stateLock.lock()
+            let wasFinished = finished
+            finished = true
+            stateLock.unlock()
+            if !wasFinished {
+                okaySem.signal()
+                Darwin.shutdown(clientFD, SHUT_RDWR)
+            }
+        }
+
+        // 线程 A：clientFD -> ADB WRTE (流控等待 OKAY)
+        doneGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer {
+                markFinishedAndShutdown()
+                doneGroup.leave()
+            }
+            let chunkSize = min(32 * 1024, max(4096, self.maxPayload))
+            var buffer = [UInt8](repeating: 0, count: chunkSize)
+            while true {
+                let n = Darwin.read(clientFD, &buffer, chunkSize)
+                if n <= 0 {
+                    // 客户端关闭或出错，通知对端关闭流
+                    try? safeWritePacket(cmd: Self.cmdCLSE, arg0: localId, arg1: remoteId, payload: Data())
+                    break
+                }
+                let payload = Data(bytes: buffer, count: n)
+                do {
+                    try safeWritePacket(cmd: Self.cmdWRTE, arg0: localId, arg1: remoteId, payload: payload)
+                } catch {
+                    break
+                }
+                // 等待 adbd 回 OKAY（超时保护 30s）
+                if okaySem.wait(timeout: .now() + 30) == .timedOut {
+                    break
+                }
+                stateLock.lock()
+                let isDone = finished
+                stateLock.unlock()
+                if isDone { break }
+            }
+        }
+
+        // 当前线程：ADB WRTE/OKAY/CLSE -> clientFD
+        defer {
+            markFinishedAndShutdown()
+            try? safeWritePacket(cmd: Self.cmdCLSE, arg0: localId, arg1: remoteId, payload: Data())
+            doneGroup.wait()
+        }
+
+        while true {
+            let pkt: Packet
+            do {
+                pkt = try readPacket()
+            } catch {
+                break
+            }
+            if pkt.arg1 != localId { continue }
+            switch pkt.cmd {
+            case Self.cmdOKAY:
+                okaySem.signal()
+            case Self.cmdWRTE:
+                if !pkt.payload.isEmpty {
+                    let ok = pkt.payload.withUnsafeBytes { raw -> Bool in
+                        guard let base = raw.baseAddress else { return true }
+                        var sent = 0
+                        while sent < pkt.payload.count {
+                            let w = Darwin.write(clientFD, base.advanced(by: sent), pkt.payload.count - sent)
+                            if w <= 0 { return false }
+                            sent += w
+                        }
+                        return true
+                    }
+                    if !ok { return }
+                }
+                do {
+                    try safeWritePacket(cmd: Self.cmdOKAY, arg0: localId, arg1: remoteId, payload: Data())
+                } catch {
+                    return
+                }
+            case Self.cmdCLSE:
+                return
+            default:
+                break
+            }
+        }
+        #endif
+    }
+
     // MARK: - Low-level Framing
 
     private func allocLocalId() -> UInt32 {
@@ -452,5 +579,155 @@ final class SpiderVMAdbClient {
             | (UInt32(data[offset + 1]) << 8)
             | (UInt32(data[offset + 2]) << 16)
             | (UInt32(data[offset + 3]) << 24)
+    }
+}
+
+// MARK: - Local TCP -> Vsock ADB tcp:<port> Tunnel
+
+/// 监听宿主机 `127.0.0.1:<localPort>`，将每个 TCP 连接通过 Kernarium `vsock:5555` 的 ADB `tcp:<guestPort>`
+/// 直通转发到 Android Guest 内部回环 `127.0.0.1:<guestPort>`，彻底绕开 libslirp / eth0 / wlan0 路由抖动。
+final class SpiderVMVsockTCPTunnel {
+    private let localPort: UInt16
+    private let guestPort: UInt16
+    private let keyPair: SpiderVMAdbKeyPair
+    private let connectVsock: (UInt32, Int32) -> Int32
+
+    private let lock = NSLock()
+    private var listenFD: Int32 = -1
+    private var running = false
+
+    var isListening: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running && listenFD >= 0
+    }
+
+    init(
+        localPort: UInt16,
+        guestPort: UInt16,
+        keyPair: SpiderVMAdbKeyPair,
+        connectVsock: @escaping (UInt32, Int32) -> Int32
+    ) {
+        self.localPort = localPort
+        self.guestPort = guestPort
+        self.keyPair = keyPair
+        self.connectVsock = connectVsock
+    }
+
+    deinit {
+        stop()
+    }
+
+    func start() throws {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        lock.lock()
+        if running {
+            lock.unlock()
+            return
+        }
+
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            lock.unlock()
+            throw SpiderVMError.backendFailure("创建本地隧道 socket 失败 (errno=\(errno))")
+        }
+
+        var reuse: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var nosig: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = localPort.bigEndian
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+
+        let bindRC = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRC == 0 else {
+            let err = errno
+            Darwin.close(fd)
+            lock.unlock()
+            throw SpiderVMError.backendFailure("绑定 127.0.0.1:\(localPort) 失败 (errno=\(err))")
+        }
+
+        guard Darwin.listen(fd, 64) == 0 else {
+            let err = errno
+            Darwin.close(fd)
+            lock.unlock()
+            throw SpiderVMError.backendFailure("监听 127.0.0.1:\(localPort) 失败 (errno=\(err))")
+        }
+
+        self.listenFD = fd
+        self.running = true
+        lock.unlock()
+
+        tvboxLog("SpiderVM[Tunnel]: 已启动 vsock TCP 隧道 127.0.0.1:\(localPort) -> vsock:5555 -> guest:127.0.0.1:\(guestPort)")
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.acceptLoop(listenFD: fd)
+        }
+        #endif
+    }
+
+    func stop() {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        lock.lock()
+        let fd = listenFD
+        listenFD = -1
+        running = false
+        lock.unlock()
+        if fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
+        }
+        #endif
+    }
+
+    private func acceptLoop(listenFD: Int32) {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        while true {
+            var clientAddr = sockaddr_in()
+            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let clientFD = withUnsafeMutablePointer(to: &clientAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.accept(listenFD, $0, &clientLen)
+                }
+            }
+            if clientFD < 0 {
+                lock.lock()
+                let stillRunning = running
+                lock.unlock()
+                if !stillRunning { break }
+                if errno == EINTR { continue }
+                Thread.sleep(forTimeInterval: 0.05)
+                continue
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.handleClient(clientFD: clientFD)
+            }
+        }
+        #endif
+    }
+
+    private func handleClient(clientFD: Int32) {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        defer { Darwin.close(clientFD) }
+        let vsockFD = connectVsock(5555, 2000)
+        guard vsockFD >= 0 else { return }
+        let adb = SpiderVMAdbClient(fd: vsockFD, keyPair: keyPair)
+        defer { adb.closeConnection() }
+        do {
+            try adb.connect()
+            try adb.bridgeTCP(clientFD: clientFD, guestPort: guestPort)
+        } catch {
+            // 连接尚未就绪或客户端主动断开属于正常情况，静默关闭
+        }
+        #endif
     }
 }

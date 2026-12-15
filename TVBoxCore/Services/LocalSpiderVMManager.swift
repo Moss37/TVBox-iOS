@@ -262,19 +262,11 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         let selfCtx = Unmanaged.passUnretained(self).toOpaque()
         api.pointee.set_console_output_callback?(kernariumConsoleCallback, selfCtx)
 
-        // 2. 配置 libslirp TCP 端口转发：
-        //    - id=1: host 127.0.0.1:<hostPort> -> guest :<guestPort> (worker-android HTTP 9090)
-        //    - id=2: host 127.0.0.1:15555      -> guest :5555        (ADB 首次安装/调试)
+        // 2. 配置 libslirp TCP 端口转发：仅保留 15555 -> 5555 给外部 ADB 调试；
+        //    worker-android HTTP (127.0.0.1:<hostPort> -> guest:127.0.0.1:<guestPort>) 由 SpiderVMVsockTCPTunnel
+        //    直连 vsock:5555 转发，彻底绕开 libslirp / buried_eth0 / wlan0 路由超时问题。
         _ = api.pointee.enable_port_forwarding?(1)
         let desiredForwards: [kernarium_runtime_port_forward] = [
-            kernarium_runtime_port_forward(
-                id: 1,
-                host_port: UInt16(config.hostPort),
-                guest_port: UInt16(config.guestPort),
-                protocols: UInt8(KERNARIUM_RUNTIME_PORT_FORWARD_TCP),
-                enabled: 1,
-                external: 0
-            ),
             kernarium_runtime_port_forward(
                 id: 2,
                 host_port: 15555,
@@ -522,6 +514,7 @@ final class LocalSpiderVMManager: NSObject {
     private var downloadContinuation: CheckedContinuation<Void, Error>?
     private var lastDownloadNotifyTime: CFAbsoluteTime = 0
     private var lastHealthError: String = ""
+    private var vsockTunnel: SpiderVMVsockTCPTunnel?
     private lazy var downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.waitsForConnectivity = true
@@ -897,8 +890,11 @@ final class LocalSpiderVMManager: NSObject {
         lock.lock()
         let bootTask = activeBootTask
         activeBootTask = nil
+        let tunnel = vsockTunnel
+        vsockTunnel = nil
         lock.unlock()
         bootTask?.cancel()
+        tunnel?.stop()
         backend.stop()
         updateState(isImageInstalled ? .stopped : .notInstalled)
     }
@@ -938,6 +934,8 @@ final class LocalSpiderVMManager: NSObject {
             lines.append("• /health 探针: 未响应 (\(reason))")
         }
         if backend.isRunLoopActive {
+            let tunnelStatus = (vsockTunnel?.isListening == true) ? "运行中 (127.0.0.1:\(Self.localPort) -> vsock:5555 -> guest:9090)" : "未启动"
+            lines.append("• Vsock TCP 隧道: \(tunnelStatus)")
             lines.append("• 端口转发状态: \(backend.checkPortForwardsSummary())")
             if let guestInfo = await probeGuestWorkerViaADB() {
                 lines.append("• Guest 实时状态: \(guestInfo)")
@@ -999,6 +997,27 @@ final class LocalSpiderVMManager: NSObject {
             let vmErr = (error as? SpiderVMError) ?? .backendFailure(error.localizedDescription)
             updateState(.failed(vmErr.localizedDescription))
             throw vmErr
+        }
+
+        // 启动本地 127.0.0.1:<hostPort> -> vsock:5555 (ADB tcp:<guestPort>) 直通隧道
+        if let keyPair = adbKeyPair {
+            let tunnel = SpiderVMVsockTCPTunnel(
+                localPort: UInt16(config.hostPort),
+                guestPort: UInt16(config.guestPort),
+                keyPair: keyPair,
+                connectVsock: { [weak self] port, timeoutMs in
+                    self?.backend.connectVsock(port: port, timeoutMs: UInt32(max(100, timeoutMs))) ?? -1
+                }
+            )
+            do {
+                try tunnel.start()
+                lock.lock()
+                vsockTunnel?.stop()
+                vsockTunnel = tunnel
+                lock.unlock()
+            } catch {
+                tvboxLog("SpiderVM[Tunnel]: 启动本地 vsock TCP 隧道失败: \(error.localizedDescription)")
+            }
         }
 
         let startTime = Date()
