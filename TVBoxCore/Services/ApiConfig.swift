@@ -734,6 +734,8 @@ extension Notification.Name {
     static let remotePushApiReceived = Notification.Name("TVBoxRemotePushApiReceived")
     /// 收到局域网远程搜索关键词：`userInfo["word"]`
     static let remotePushSearchReceived = Notification.Name("TVBoxRemotePushSearchReceived")
+    /// 收到局域网远程推送视频链接：`userInfo["url"]`
+    static let remotePushVideoReceived = Notification.Name("TVBoxRemotePushVideoReceived")
 }
 
 /// 轻量级局域网 HTTP 推送服务（默认监听 `0.0.0.0:9978`，端口被占时自动顺延）：
@@ -952,7 +954,7 @@ final class RemotePushServer {
         if path == "/action" && (method == "POST" || method == "GET") {
             let action = (params["do"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             switch action {
-            case "api", "push":
+            case "api":
                 let url = (params["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let name = (params["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !url.isEmpty else {
@@ -966,6 +968,20 @@ final class RemotePushServer {
                     var info: [String: String] = ["url": url]
                     if !name.isEmpty { info["name"] = name }
                     NotificationCenter.default.post(name: .remotePushApiReceived, object: nil, userInfo: info)
+                }
+                sendHTTP(fd: fd, status: "200 OK", contentType: "text/plain; charset=utf-8", body: "ok")
+                return
+
+            case "push":
+                let url = (params["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !url.isEmpty else {
+                    sendHTTP(fd: fd, status: "400 Bad Request", contentType: "application/json; charset=utf-8",
+                             body: "{\"ok\":false,\"msg\":\"播放链接不能为空\"}")
+                    return
+                }
+                tvboxLog("RemotePush: 收到远程播放链接推送 url=\(url)")
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .remotePushVideoReceived, object: nil, userInfo: ["url": url])
                 }
                 sendHTTP(fd: fd, status: "200 OK", contentType: "text/plain; charset=utf-8", body: "ok")
                 return

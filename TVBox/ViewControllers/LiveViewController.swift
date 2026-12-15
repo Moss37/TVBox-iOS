@@ -37,8 +37,14 @@ final class LiveViewController: UIViewController {
         return f
     }()
 
-    // MARK: 左侧面板(分类 + 频道)
+    // MARK: 底部悬浮频道信息条（对齐影视仓 `geny_live.png`）
+    private let channelBanner = LiveChannelBannerView()
+    private var bannerHideWorkItem: DispatchWorkItem?
+
+    // MARK: 左侧面板(分类 + 频道 + 右侧竖排节目信息条，对齐 `geny_live_drawer.png`)
     private let leftPanel = UIView()
+    private let leftDivider = UIView()
+    private let epgToggleStrip = UILabel()
     private let groupTitleLabel = UILabel()
     private let channelTitleLabel = UILabel()
     private let groupTable = UITableView(frame: .zero, style: .plain)
@@ -89,12 +95,12 @@ final class LiveViewController: UIViewController {
     private var panelTitleFont: UIFont { .systemFont(ofSize: PadMetrics.livePanelTitleFontSize, weight: .bold) }
     private var panelCellFont: UIFont { .systemFont(ofSize: PadMetrics.livePanelCellFontSize) }
     #else
-    private var leftPanelWidth: CGFloat { min(400, view.bounds.width * 0.88) }
-    private var rightPanelWidth: CGFloat { min(320, view.bounds.width * 0.6) }
-    /// 右面板左列(二级取值)宽度;右列(一级设置组)取剩余。对齐安卓 mSettingItemView/mSettingGroupView。
-    private var settingItemWidth: CGFloat { 155 }
-    private var panelTitleFont: UIFont { .systemFont(ofSize: 12, weight: .bold) }
-    private var panelCellFont: UIFont { .systemFont(ofSize: 13) }
+    private var leftPanelWidth: CGFloat { min(340, view.bounds.width * 0.44) }
+    private var rightPanelWidth: CGFloat { min(260, view.bounds.width * 0.34) }
+    /// 右面板左列(二级取值)宽度;右列(一级设置组)取剩余。对齐影视仓 `geny_live_menu.png`。
+    private var settingItemWidth: CGFloat { floor(rightPanelWidth * 0.48) }
+    private var panelTitleFont: UIFont { .systemFont(ofSize: 13, weight: .bold) }
+    private var panelCellFont: UIFont { .systemFont(ofSize: 14, weight: .medium) }
     #endif
 
     // MARK: - 生命周期
@@ -146,29 +152,35 @@ final class LiveViewController: UIViewController {
         emptyLabel.frame = CGRect(x: 40, y: h / 2 - 34, width: w - 80, height: 40)
         emptyRefreshButton.frame = CGRect(x: (w - 100) / 2, y: h / 2 + 12, width: 100, height: 34)
 
-        // 左侧面板(隐藏时滑出屏幕外)
-        let lw = leftPanelWidth
-        #if TVBOX_PAD
-        let titleH = PadMetrics.livePanelTitleHeight
-        let groupW = PadMetrics.liveGroupWidth(leftPanelWidth: lw)
-        #else
-        let titleH: CGFloat = 34
-        let groupW: CGFloat = 130
-        #endif
+        // 左侧面板（对齐影视仓 `geny_live_drawer.png`：无顶部标题条，分组 | 频道 | 竖排节目信息）
+        let safeL = view.safeAreaInsets.left
+        let stripW: CGFloat = 24
+        let groupW: CGFloat = 112
+        let channelW: CGFloat = max(170, leftPanelWidth - groupW - stripW)
+        let lw = safeL + groupW + channelW + stripW
         leftPanel.frame = CGRect(x: leftVisible ? 0 : -lw, y: 0, width: lw, height: h)
-        groupTitleLabel.frame = CGRect(x: 0, y: 0, width: groupW, height: titleH)
-        channelTitleLabel.frame = CGRect(x: groupW, y: 0, width: lw - groupW, height: titleH)
-        groupTable.frame = CGRect(x: 0, y: titleH, width: groupW, height: h - titleH)
-        channelTable.frame = CGRect(x: groupW, y: titleH, width: lw - groupW, height: h - titleH)
+        groupTitleLabel.frame = .zero
+        channelTitleLabel.frame = .zero
+        groupTable.frame = CGRect(x: safeL, y: 10, width: groupW, height: h - 20)
+        leftDivider.frame = CGRect(x: safeL + groupW, y: 0, width: 0.5, height: h)
+        channelTable.frame = CGRect(x: safeL + groupW + 1, y: 10, width: channelW - 1, height: h - 20)
+        epgToggleStrip.frame = CGRect(x: lw - stripW, y: 0, width: stripW, height: h)
 
-        // 右侧面板(取值 + 设置组 双列表:二级取值在左、一级设置组在右,对齐安卓)
-        let rw = rightPanelWidth
-        let siw = settingItemWidth
+        // 右侧面板（对齐影视仓 `geny_live_menu.png`：左列二级取值 | 右列一级设置组）
+        let safeR = view.safeAreaInsets.right
+        let siw = max(116, settingItemWidth)
+        let sgw = max(116, rightPanelWidth - settingItemWidth)
+        let rw = siw + sgw + safeR
         rightPanel.frame = CGRect(x: rightVisible ? w - rw : w, y: 0, width: rw, height: h)
-        settingTitleLabel.frame = CGRect(x: 0, y: 0, width: rw, height: titleH)
-        settingDivider.frame = CGRect(x: siw, y: titleH, width: 1, height: h - titleH)
-        settingItemTable.frame = CGRect(x: 0, y: titleH, width: siw, height: h - titleH)
-        settingGroupTable.frame = CGRect(x: siw, y: titleH, width: rw - siw, height: h - titleH)
+        settingTitleLabel.frame = .zero
+        settingDivider.frame = CGRect(x: siw, y: 0, width: 0.5, height: h)
+        settingItemTable.frame = CGRect(x: 0, y: 10, width: siw, height: h - 20)
+        settingGroupTable.frame = CGRect(x: siw + 1, y: 10, width: sgw - 1, height: h - 20)
+
+        // 底部悬浮频道信息条（对齐 `geny_live.png`）
+        let bannerW = min(max(420, w * 0.68), w - 40)
+        let bannerH: CGFloat = 78
+        channelBanner.frame = CGRect(x: (w - bannerW) / 2, y: h - bannerH - max(14, view.safeAreaInsets.bottom + 8), width: bannerW, height: bannerH)
 
         // 悬浮信息(开关在「偏好设置」):分辨率左上 / 时间右上 / 网速右下
         resolutionLabel.frame = CGRect(x: 14, y: top + 8, width: 160, height: 20)
@@ -186,7 +198,7 @@ final class LiveViewController: UIViewController {
         if let o = liveObserver { NotificationCenter.default.removeObserver(o) }
     }
 
-    override var prefersStatusBarHidden: Bool { false }
+    override var prefersStatusBarHidden: Bool { true }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     override var shouldAutorotate: Bool { true }
@@ -291,40 +303,41 @@ final class LiveViewController: UIViewController {
     }
 
     private func setupPanels() {
-        let panelColor = UIColor(hex: "14141f").withAlphaComponent(0.94)
+        let panelColor = UIColor(hex: "141820").withAlphaComponent(0.95)
+
+        // 底部悬浮频道信息条
+        channelBanner.alpha = 0
+        channelBanner.onSwitchSource = { [weak self] in self?.switchSource(by: 1) }
+        view.addSubview(channelBanner)
 
         leftPanel.backgroundColor = panelColor
-        leftPanel.layer.borderWidth = 0.5
-        leftPanel.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        leftPanel.layer.cornerRadius = 12
+        leftPanel.layer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        leftPanel.clipsToBounds = true
 
-        groupTitleLabel.text = "分类"
-        groupTitleLabel.textColor = UIColor(hex: "BD0CADE2")
-        groupTitleLabel.font = panelTitleFont
-        groupTitleLabel.textAlignment = .center
-        channelTitleLabel.text = "频道"
-        channelTitleLabel.textColor = UIColor(hex: "BD0CADE2")
-        channelTitleLabel.font = panelTitleFont
-        channelTitleLabel.textAlignment = .center
+        leftDivider.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        epgToggleStrip.text = "节\n目\n»\n信\n息"
+        epgToggleStrip.numberOfLines = 0
+        epgToggleStrip.textAlignment = .center
+        epgToggleStrip.textColor = UIColor.white.withAlphaComponent(0.7)
+        epgToggleStrip.font = .systemFont(ofSize: 11, weight: .regular)
+        epgToggleStrip.backgroundColor = UIColor.white.withAlphaComponent(0.03)
 
         configureTable(groupTable)
         configureTable(channelTable)
         configureTable(settingGroupTable)
         configureTable(settingItemTable)
-        leftPanel.addSubview(groupTitleLabel)
-        leftPanel.addSubview(channelTitleLabel)
         leftPanel.addSubview(groupTable)
+        leftPanel.addSubview(leftDivider)
         leftPanel.addSubview(channelTable)
+        leftPanel.addSubview(epgToggleStrip)
         view.addSubview(leftPanel)
 
         rightPanel.backgroundColor = panelColor
-        rightPanel.layer.borderWidth = 0.5
-        rightPanel.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
-        settingTitleLabel.text = "设置"
-        settingTitleLabel.textColor = UIColor(hex: "BD0CADE2")
-        settingTitleLabel.font = panelTitleFont
-        settingTitleLabel.textAlignment = .center
+        rightPanel.layer.cornerRadius = 12
+        rightPanel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        rightPanel.clipsToBounds = true
         settingDivider.backgroundColor = UIColor.white.withAlphaComponent(0.14)
-        rightPanel.addSubview(settingTitleLabel)
         rightPanel.addSubview(settingDivider)
         rightPanel.addSubview(settingGroupTable)
         rightPanel.addSubview(settingItemTable)
@@ -333,16 +346,14 @@ final class LiveViewController: UIViewController {
 
     private func configureTable(_ table: UITableView) {
         table.backgroundColor = .clear
-        table.separatorColor = UIColor.white.withAlphaComponent(0.08)
-        table.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        table.separatorStyle = .none
+        table.showsVerticalScrollIndicator = false
+        table.insetsContentViewsToSafeArea = false
+        table.contentInsetAdjustmentBehavior = .never
+        table.register(LivePillCell.self, forCellReuseIdentifier: "cell")
         table.delegate = self
         table.dataSource = self
-        #if TVBOX_PAD
-        table.rowHeight = PadMetrics.livePanelRowHeight
-        #else
-        table.rowHeight = 38
-        #endif
-        table.separatorInset = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        table.rowHeight = 40
     }
 
     private func setupGestures() {
@@ -537,8 +548,64 @@ final class LiveViewController: UIViewController {
         channelTable.selectRow(at: IndexPath(row: channelIndex, section: 0), animated: false, scrollPosition: .none)
 
         rebuildSettingGroups()
+        showChannelBanner(index: channelIndex + 1, channel: channel)
         loadURL(channel.currentUrl)
     }
+
+    private func showChannelBanner(index: Int, channel: LiveChannelItem, autoHide: Bool = true) {
+        channelBanner.configure(index: index, channel: channel)
+        bannerHideWorkItem?.cancel()
+        UIView.animate(withDuration: 0.2) { self.channelBanner.alpha = 1 }
+        if autoHide {
+            let work = DispatchWorkItem { [weak self] in
+                UIView.animate(withDuration: 0.3) { self?.channelBanner.alpha = 0 }
+            }
+            bannerHideWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
+        }
+    }
+
+    #if DEBUG
+    func applyPreviewLiveState(mode: String) {
+        let cctvNames = ["CCTV1", "CCTV2", "CCTV3", "CCTV4", "CCTV4亚洲", "CCTV5", "CCTV5+", "CCTV6", "CCTV7", "CCTV8"]
+        let channels = cctvNames.enumerated().map { idx, n in
+            LiveChannelItem(channelName: n, channelUrls: ["https://example.com/\(idx)_1.m3u8", "https://example.com/\(idx)_2.m3u8"])
+        }
+        groups = [
+            LiveChannelGroup(groupName: "收藏频道", channels: []),
+            LiveChannelGroup(groupName: "央视频道", channels: channels),
+            LiveChannelGroup(groupName: "卫视频道", channels: channels),
+            LiveChannelGroup(groupName: "睛彩频道", channels: []),
+            LiveChannelGroup(groupName: "咪视界", channels: []),
+            LiveChannelGroup(groupName: "历年春晚", channels: []),
+            LiveChannelGroup(groupName: "轮播", channels: []),
+        ]
+        currentGroupIndex = 1
+        currentChannelIndex = 3
+        currentChannel = channels[3]
+        emptyLabel.isHidden = true
+        emptyRefreshButton.isHidden = true
+        showLoading()
+        groupTable.reloadData()
+        channelTable.reloadData()
+        rebuildSettingGroups()
+        if mode == "drawer" {
+            leftVisible = true
+            rightVisible = false
+            channelBanner.alpha = 0
+        } else if mode == "menu" {
+            leftVisible = false
+            rightVisible = true
+            channelBanner.alpha = 0
+        } else {
+            leftVisible = false
+            rightVisible = false
+            showChannelBanner(index: 4, channel: channels[3], autoHide: false)
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+    #endif
 
     private func loadURL(_ urlString: String?) {
         stopPlayback()
@@ -592,6 +659,7 @@ final class LiveViewController: UIViewController {
         currentChannel = channel
         gaveUp = false
         rebuildSettingGroups()
+        showChannelBanner(index: currentChannelIndex + 1, channel: channel)
         loadURL(channel.currentUrl)
     }
 
@@ -608,6 +676,7 @@ final class LiveViewController: UIViewController {
         currentChannel = channel
         gaveUp = false
         rebuildSettingGroups()
+        showChannelBanner(index: currentChannelIndex + 1, channel: channel)
         loadURL(channel.currentUrl)
     }
 
@@ -682,7 +751,7 @@ final class LiveViewController: UIViewController {
         var sourceItems: [String] = []
         var sourceIndex = -1
         if let ch = currentChannel {
-            sourceItems = (0..<max(1, ch.channelUrls.count)).map { "线路 \($0 + 1)" }
+            sourceItems = (0..<max(1, ch.channelUrls.count)).map { "源\($0 + 1)" }
             sourceIndex = ch.channelUrls.count > 1 ? ch.sourceIndex : 0
         }
         let scaleIndex = min(max(0, defaults.integer(forKey: HawkConfig.LIVE_SCALE)), scales.count - 1)
@@ -698,6 +767,8 @@ final class LiveViewController: UIViewController {
             ("换台反转", defaults.bool(forKey: HawkConfig.LIVE_CHANNEL_REVERSE)),
             ("跨选分类", defaults.bool(forKey: HawkConfig.LIVE_CROSS_GROUP)),
         ]
+        let liveSources = ApiConfig.shared.liveSourceOptions
+        let liveSourceItems = liveSources.isEmpty ? ["默认直播源"] : liveSources.map(\.name)
 
         settingGroups = [
             SettingGroup(name: "线路选择", items: sourceItems, selectedIndex: sourceIndex),
@@ -707,6 +778,8 @@ final class LiveViewController: UIViewController {
             SettingGroup(name: "偏好设置",
                          items: prefs.map { $0.0 + ($0.1 ? "  ✓" : "") },
                          selectedIndex: -1),
+            SettingGroup(name: "直播地址", items: liveSourceItems, selectedIndex: 0),
+            SettingGroup(name: "退出直播", items: ["确认退出直播"], selectedIndex: -1),
         ]
         settingGroupTable.reloadData()
         if !settingGroups.indices.contains(selectedSettingGroupIndex) {
@@ -781,6 +854,20 @@ final class LiveViewController: UIViewController {
             updateOverlay()
             settingItemTable.selectRow(at: IndexPath(row: position, section: 0),
                                        animated: false, scrollPosition: .none)
+        case 5: // 直播地址
+            let opts = ApiConfig.shared.liveSourceOptions
+            if opts.indices.contains(position) {
+                let liveURL = opts[position].url
+                UserDefaults.standard.set(liveURL, forKey: HawkConfig.LIVE_API_URL)
+                Task { @MainActor in
+                    let vod = UserDefaults.standard.string(forKey: HawkConfig.API_URL) ?? ""
+                    try? await ApiConfig.shared.loadConfigs(vodApiUrl: vod, liveApiUrl: liveURL)
+                    self.reloadData()
+                }
+            }
+        case 6: // 退出直播
+            closeTapped()
+            return
         default: break
         }
         resetHideTimer()
@@ -903,35 +990,25 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
-        cell.backgroundColor = .clear
-        cell.contentView.backgroundColor = .clear
-        cell.selectionStyle = .none
-        cell.textLabel?.font = panelCellFont
-        cell.textLabel?.textColor = .white
-        cell.textLabel?.lineBreakMode = .byTruncatingTail
-
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath) as! LivePillCell
         if tableView === groupTable {
-            cell.textLabel?.text = groups.indices.contains(indexPath.row) ? groups[indexPath.row].groupName : ""
+            let name = groups.indices.contains(indexPath.row) ? groups[indexPath.row].groupName : ""
+            cell.configure(text: name, alignment: .center, style: indexPath.row == currentGroupIndex ? .blueText : .normal)
         } else if tableView === channelTable {
             guard groups.indices.contains(currentGroupIndex),
                   groups[currentGroupIndex].channels.indices.contains(indexPath.row) else { return cell }
             let ch = groups[currentGroupIndex].channels[indexPath.row]
-            cell.textLabel?.text = ch.sourceNum > 1 ? "\(ch.channelName)   \(ch.sourceNum)线" : ch.channelName
-            if indexPath.row == currentChannelIndex { cell.textLabel?.textColor = UIColor(hex: "BD0CADE2") }
+            let text = "\(indexPath.row + 1)   \(ch.channelName)"
+            cell.configure(text: text, alignment: .left, style: indexPath.row == currentChannelIndex ? .bluePill : .normal)
         } else if tableView === settingGroupTable {
-            cell.textLabel?.text = settingGroups.indices.contains(indexPath.row) ? settingGroups[indexPath.row].name : ""
-            if indexPath.row == selectedSettingGroupIndex {
-                cell.textLabel?.textColor = UIColor(hex: "BD0CADE2")
-            }
+            let name = settingGroups.indices.contains(indexPath.row) ? settingGroups[indexPath.row].name : ""
+            cell.configure(text: name, alignment: .center, style: indexPath.row == selectedSettingGroupIndex ? .bluePill : .normal)
         } else if tableView === settingItemTable {
             guard settingGroups.indices.contains(selectedSettingGroupIndex) else { return cell }
             let group = settingGroups[selectedSettingGroupIndex]
             let items = group.items
-            cell.textLabel?.text = items.indices.contains(indexPath.row) ? items[indexPath.row] : ""
-            if group.selectedIndex == indexPath.row {
-                cell.textLabel?.textColor = UIColor(hex: "BD0CADE2")
-            }
+            let text = items.indices.contains(indexPath.row) ? items[indexPath.row] : ""
+            cell.configure(text: text, alignment: .center, style: group.selectedIndex == indexPath.row ? .blueText : .normal)
         }
         return cell
     }
@@ -942,12 +1019,11 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
             guard indexPath.row < groups.count else { return }
             currentGroupIndex = indexPath.row
             LogManager.action(String(describing: Self.self), "切换分类: \(groups[indexPath.row].groupName)")
+            groupTable.reloadData()
             channelTable.reloadData()
-            // 空分组滚动到 row 0 会崩溃:没频道就不滚
             if !groups[currentGroupIndex].channels.isEmpty {
                 channelTable.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
             }
-            // 选中分类只换频道列表,不自动换台(对齐安卓 selectChannelGroup)
         } else if tableView === channelTable {
             guard groups.indices.contains(currentGroupIndex),
                   indexPath.row < groups[currentGroupIndex].channels.count else { return }
@@ -955,6 +1031,10 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
             play(groupIndex: currentGroupIndex, channelIndex: indexPath.row)
         } else if tableView === settingGroupTable {
             guard indexPath.row < settingGroups.count else { return }
+            if indexPath.row == 6 {
+                closeTapped()
+                return
+            }
             selectSettingGroup(indexPath.row)
         } else if tableView === settingItemTable {
             clickSettingItem(indexPath.row)
@@ -964,4 +1044,162 @@ extension LiveViewController: UITableViewDataSource, UITableViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if leftVisible || rightVisible { resetHideTimer() }
     }
+}
+
+// MARK: - 直播面板胶囊 Cell（对齐 `geny_live_drawer.png` 与 `geny_live_menu.png`）
+
+private final class LivePillCell: UITableViewCell {
+    enum Style { case normal, blueText, bluePill }
+    private let pill = UIView()
+    private let label = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
+        pill.layer.cornerRadius = 10
+        pill.clipsToBounds = true
+        contentView.addSubview(pill)
+        label.lineBreakMode = .byTruncatingTail
+        pill.addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(text: String, alignment: NSTextAlignment, style: Style) {
+        label.text = text
+        label.textAlignment = alignment
+        switch style {
+        case .normal:
+            pill.backgroundColor = .clear
+            label.textColor = .white
+            label.font = .systemFont(ofSize: 14, weight: .regular)
+        case .blueText:
+            pill.backgroundColor = .clear
+            label.textColor = UIColor(hex: "1890FF")
+            label.font = .systemFont(ofSize: 14, weight: .semibold)
+        case .bluePill:
+            pill.backgroundColor = UIColor(hex: "1890FF")
+            label.textColor = .white
+            label.font = .systemFont(ofSize: 14, weight: .semibold)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        pill.frame = contentView.bounds.insetBy(dx: 8, dy: 3)
+        label.frame = pill.bounds.insetBy(dx: 10, dy: 0)
+    }
+}
+
+// MARK: - 直播底部悬浮频道信息卡片（像素级对齐 `geny_live.png`）
+
+private final class LiveChannelBannerView: UIView {
+    var onSwitchSource: (() -> Void)?
+
+    private let logoBox = UIView()
+    private let logoLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let epgNowLabel = UILabel()
+    private let epgNextLabel = UILabel()
+    private let sourceBadge = UIButton(type: .system)
+    private let hintBadge = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor.black.withAlphaComponent(0.84)
+        layer.cornerRadius = 8
+        layer.borderWidth = 1
+        layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+        clipsToBounds = true
+
+        logoBox.backgroundColor = UIColor(hex: "1A1C20")
+        logoBox.layer.cornerRadius = 6
+        addSubview(logoBox)
+
+        logoLabel.textColor = .white
+        logoLabel.font = .systemFont(ofSize: 12, weight: .bold)
+        logoLabel.textAlignment = .center
+        logoLabel.numberOfLines = 2
+        logoBox.addSubview(logoLabel)
+
+        addSubview(titleLabel)
+
+        epgNowLabel.textColor = .white
+        epgNowLabel.font = .systemFont(ofSize: 12)
+        epgNowLabel.lineBreakMode = .byTruncatingTail
+        addSubview(epgNowLabel)
+
+        epgNextLabel.textColor = UIColor.white.withAlphaComponent(0.55)
+        epgNextLabel.font = .systemFont(ofSize: 11.5)
+        epgNextLabel.lineBreakMode = .byTruncatingTail
+        addSubview(epgNextLabel)
+
+        sourceBadge.setTitleColor(.white, for: .normal)
+        sourceBadge.titleLabel?.font = .systemFont(ofSize: 11)
+        sourceBadge.layer.cornerRadius = 4
+        sourceBadge.layer.borderWidth = 0.8
+        sourceBadge.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        sourceBadge.addTarget(self, action: #selector(tapSource), for: .touchUpInside)
+        addSubview(sourceBadge)
+
+        hintBadge.text = "上下换台 · 左右换源"
+        hintBadge.textColor = UIColor.white.withAlphaComponent(0.85)
+        hintBadge.font = .systemFont(ofSize: 11)
+        hintBadge.textAlignment = .center
+        hintBadge.layer.cornerRadius = 4
+        hintBadge.layer.borderWidth = 0.8
+        hintBadge.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        addSubview(hintBadge)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(index: Int, channel: LiveChannelItem) {
+        logoLabel.text = String(channel.channelName.prefix(6))
+        let att = NSMutableAttributedString(string: "\(index)", attributes: [
+            .foregroundColor: UIColor(hex: "F5A623"),
+            .font: UIFont.systemFont(ofSize: 18, weight: .bold),
+        ])
+        att.append(NSAttributedString(string: " | ", attributes: [
+            .foregroundColor: UIColor.white.withAlphaComponent(0.45),
+            .font: UIFont.systemFont(ofSize: 16, weight: .regular),
+        ]))
+        att.append(NSAttributedString(string: channel.channelName, attributes: [
+            .foregroundColor: UIColor.white,
+            .font: UIFont.systemFont(ofSize: 18, weight: .bold),
+        ]))
+        titleLabel.attributedText = att
+
+        let cal = Calendar.current
+        let hour = cal.component(.hour, from: Date())
+        let nextHour = (hour + 1) % 24
+        epgNowLabel.text = String(format: "%02d:00 - %02d:59  精彩节目-暂未提供节目预告信息", hour, hour)
+        epgNextLabel.text = String(format: "%02d:00 - %02d:59  精彩节目-暂未提供节目预告信息", nextHour, nextHour)
+
+        let total = max(1, channel.channelUrls.count)
+        let cur = min(total, channel.sourceIndex + 1)
+        sourceBadge.setTitle("线路 \(cur)/\(total)", for: .normal)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let pad: CGFloat = 12
+        let logoSide = bounds.height - pad * 2
+        logoBox.frame = CGRect(x: pad, y: pad, width: logoSide, height: logoSide)
+        logoLabel.frame = logoBox.bounds.insetBy(dx: 4, dy: 4)
+
+        let hintW: CGFloat = 112
+        let srcW: CGFloat = 58
+        let rightGap: CGFloat = 6
+        hintBadge.frame = CGRect(x: bounds.width - pad - hintW, y: pad + 2, width: hintW, height: 20)
+        sourceBadge.frame = CGRect(x: hintBadge.frame.minX - rightGap - srcW, y: pad + 2, width: srcW, height: 20)
+
+        let tx = logoBox.frame.maxX + 12
+        titleLabel.frame = CGRect(x: tx, y: pad, width: max(80, sourceBadge.frame.minX - tx - 8), height: 22)
+        let epgW = max(100, bounds.width - tx - pad)
+        epgNowLabel.frame = CGRect(x: tx, y: titleLabel.frame.maxY + 4, width: epgW, height: 16)
+        epgNextLabel.frame = CGRect(x: tx, y: epgNowLabel.frame.maxY + 2, width: epgW, height: 16)
+    }
+
+    @objc private func tapSource() { onSwitchSource?() }
 }

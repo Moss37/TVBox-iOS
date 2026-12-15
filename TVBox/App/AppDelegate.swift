@@ -125,6 +125,43 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                     home.present(RouteManageViewController(), animated: false)
                 }
                 rootVC = home
+            case "history":
+                let vc = HistoryViewController()
+                let recs: [VodRecord] = [
+                    VodRecord(vodId: "1", vodName: "沙丘2", vodPic: "", sourceKey: "👽玩偶哥哥|4K弹幕", playNote: "正片"),
+                    VodRecord(vodId: "2", vodName: "沙丘2", vodPic: "", sourceKey: "🌞光影|不卡", playNote: "HD"),
+                    VodRecord(vodId: "3", vodName: "新三国演义", vodPic: "", sourceKey: "😈心魔自用😈", playNote: "第1集"),
+                    VodRecord(vodId: "4", vodName: "三国演义", vodPic: "", sourceKey: "❤️量子资源2", playNote: "第01集"),
+                ]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { vc.applyPreviewRecords(recs) }
+                rootVC = vc
+            case "collect":
+                let vc = FavoritesViewController()
+                let cols: [VodCollect] = [
+                    VodCollect(vodId: "1", vodName: "沙丘2", vodPic: "", sourceKey: "👽玩偶哥哥|4K弹幕"),
+                ]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { vc.applyPreviewCollects(cols) }
+                rootVC = vc
+            case "local":
+                rootVC = DriveViewController()
+            case "local_add":
+                let vc = DriveViewController()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.showAddDriveDialog() }
+                rootVC = vc
+            case "push":
+                rootVC = PushViewController()
+            case "live":
+                let vc = LiveViewController()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.applyPreviewLiveState(mode: "banner") }
+                rootVC = vc
+            case "live_drawer":
+                let vc = LiveViewController()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.applyPreviewLiveState(mode: "drawer") }
+                rootVC = vc
+            case "live_menu":
+                let vc = LiveViewController()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.applyPreviewLiveState(mode: "menu") }
+                rootVC = vc
             default:
                 rootVC = HomeViewController()
             }

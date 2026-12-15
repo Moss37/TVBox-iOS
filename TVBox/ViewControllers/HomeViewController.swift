@@ -543,19 +543,15 @@ final class HomeViewController: UIViewController {
 
     @objc private func navTapped(_ sender: UIButton) {
         switch sender.tag {
-        case 0: pushWithBar(HistoryViewController())          // 历史
-        case 1: navigationController?.pushViewController(LiveViewController(), animated: true)   // 直播
-        case 2: navigationController?.pushViewController(SearchViewController(), animated: true) // 搜索
-        case 3: showConfigManage()                            // 配置
-        case 4: showRoutePicker()                             // 线路
-        case 5:                                               // 本地
-            let localBean = SourceBean(key: "csp_Local", name: "本地文件", api: "csp_Local", type: 3)
-            navigationController?.pushViewController(
-                CategoryListViewController(source: localBean, tid: "", title: "本地文件"),
-                animated: true)
-        case 6: pushWithBar(FavoritesViewController())        // 收藏
-        case 7: showConfigManage()                            // 推送（同扫码远程推送弹窗）
-        case 8: pushWithBar(SettingsViewController())         // 设置
+        case 0: navigationController?.pushViewController(HistoryViewController(), animated: true)     // 历史
+        case 1: navigationController?.pushViewController(LiveViewController(), animated: true)        // 直播
+        case 2: navigationController?.pushViewController(SearchViewController(), animated: true)      // 搜索
+        case 3: showConfigManage()                                                                    // 配置
+        case 4: showRoutePicker()                                                                     // 线路
+        case 5: navigationController?.pushViewController(DriveViewController(), animated: true)       // 本地（存储空间）
+        case 6: navigationController?.pushViewController(FavoritesViewController(), animated: true)   // 收藏
+        case 7: navigationController?.pushViewController(PushViewController(), animated: true)        // 推送
+        case 8: pushWithBar(SettingsViewController())                                                 // 设置
         default: break
         }
     }
