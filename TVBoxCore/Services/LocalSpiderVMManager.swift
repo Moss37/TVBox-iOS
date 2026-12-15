@@ -217,7 +217,7 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         }
         let fwName = fwURL.deletingPathExtension().lastPathComponent
         let binaryURL = fwURL.appendingPathComponent(fwName)
-        guard let handle = dlopen(binaryURL.path, RTLD_NOW | RTLD_LOCAL) else {
+        guard let handle = dlopen(binaryURL.path, RTLD_NOW | RTLD_GLOBAL) else {
             let msg = dlerror().map { String(cString: $0) } ?? "dlopen 未知错误"
             throw SpiderVMError.runtimeUnavailable("加载 \(fwName) 失败: \(msg)")
         }
@@ -251,9 +251,8 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         let api = try loadAPIIfNeeded()
         stop()
 
-        // 1. 内存规划与页缓存回收（注意：不可在 run() 前调用 set_gpu_hold(1)，否则会拦截 Guest 启动）
-        let planningLimitBytes = UInt64(config.ramMB + 512) * 1024 * 1024
-        api.pointee.set_memory_planning_limit?(planningLimitBytes)
+        // 1. 内存规划与页缓存回收（传 0 使用系统真实 4096 MiB 上限，避免人为压缩 GPU 预算；不可在 run() 前调用 set_gpu_hold(1)）
+        api.pointee.set_memory_planning_limit?(0)
         _ = api.pointee.set_page_cache_trimming?(1)
         _ = api.pointee.set_gpu_hold?(0)
         let selfCtx = Unmanaged.passUnretained(self).toOpaque()
