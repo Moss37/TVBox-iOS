@@ -745,6 +745,28 @@ final class LocalSpiderVMManager: NSObject {
         SourceService.clearSpiderCache()
     }
 
+    /// 运行一键自检，输出可直接用于真机排障的诊断报告。
+    func runDiagnostics() async -> String {
+        var lines: [String] = []
+        let totalRAMGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
+        lines.append("• 当前模式: \(Self.currentMode.displayName)")
+        lines.append("• 运行时后端: \(backendName)")
+        lines.append("• 运行时就绪: \(isRuntimeAvailable ? "是" : "否（缺少 KRuntime_Android_*.framework）")")
+        lines.append("• 镜像目录: \(androidReleaseDirectory.path)")
+        lines.append("• 镜像状态: \(isImageInstalled ? "已就绪 (\(formattedImageSize))" : "缺失 guest/system.img 或 kernel-command-line.txt")")
+        lines.append(String(format: "• 设备内存 / VM 预算: %.1f GB / %d MB (推荐 %d MB)", totalRAMGB, Self.configuredRAMMB, Self.recommendedRAMMB))
+        lines.append("• 端口映射: 127.0.0.1:\(Self.localPort) -> :9090, 127.0.0.1:15555 -> :5555")
+        lines.append("• 当前状态: \(state.displayText)")
+        let healthy = await probeHealth(timeout: 1.5)
+        lines.append("• /health 探针: \(healthy ? "200 OK (worker-android 在线)" : "未响应")")
+        if fm.fileExists(atPath: sessionRecordURL.path),
+           let record = try? String(contentsOf: sessionRecordURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+           !record.isEmpty {
+            lines.append("• 上次会话记录: \(record.prefix(120))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: - Private Helpers
 
     private func performBoot(timeout: TimeInterval) async throws {

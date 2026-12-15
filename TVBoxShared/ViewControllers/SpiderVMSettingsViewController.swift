@@ -71,7 +71,7 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
         case .mode: return SpiderProxyMode.allCases.count
         case .status: return 4
         case .image: return 4
-        case .control: return 4
+        case .control: return 5
         }
     }
 
@@ -152,9 +152,13 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
             case 2:
                 cell.textLabel?.text = "停止内置虚拟机"
                 cell.textLabel?.textColor = vm.state.isRunning ? .systemOrange : .darkGray
-            default:
+            case 3:
                 cell.textLabel?.text = "清理 Guest Spider 缓存"
                 cell.detailTextLabel?.text = "/api/spider/clear"
+            default:
+                cell.textLabel?.text = "运行环境自检诊断"
+                cell.textLabel?.textColor = .systemCyan
+                cell.detailTextLabel?.text = "框架 / 镜像 / 端口"
             }
         }
         return cell
@@ -214,9 +218,14 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
             case 2:
                 vm.stop()
                 showToast("已停止内置虚拟机")
-            default:
+            case 3:
                 SourceService.clearSpiderCache()
                 showToast("已发送 Spider 缓存清理请求")
+            default:
+                Task { [weak self] in
+                    let report = await LocalSpiderVMManager.shared.runDiagnostics()
+                    await MainActor.run { self?.showToast(report) }
+                }
             }
         }
     }
