@@ -109,7 +109,7 @@ Kernarium 采用 **User-Mode Linux (UML) 混合架构**：
 ## 5. 分阶段实施路线
 
 - [x] **Phase 0**：工程 Git 化（忽略 `tvbox-worker/`、`tvbox-proxy/` 及构建缓存）与方案落盘。
-- [ ] **Phase 1**：完成 `TVBoxCore` 中 `LocalSpiderVMManager`、`SpiderVMRuntimeBackend` 及 `SourceService` 模式路由与懒启动机制。
-- [ ] **Phase 2**：完成 iOS / iPad 设置页管理 UI 与 `AppDelegate` 内存告警/前后台生命周期联动。
-- [ ] **Phase 3**：验证 Xcode 全 Target 编译通过，准备 `KernariumHeadless.xcframework` 与无头 Android 镜像构建脚本。
+- [x] **Phase 1**：完成 `TVBoxCore` 中 `LocalSpiderVMManager`、`SpiderVMRuntimeBackend` 及 `SourceService` 模式路由与懒启动机制。
+- [x] **Phase 2**：完成 iOS / iPad 设置页管理 UI 与 `AppDelegate` 内存告警/前后台生命周期联动（`TVBox`、`TVBoxPad` 编译通过）。
+- [ ] **Phase 3**：拉取 `imxieyi/Kernarium` 编译 `KernariumHeadless.xcframework`，并制作无头裁剪版 Android 镜像（预装 `worker-android`）。
 - [ ] **Phase 4**：真机联调（冷启动、JAR 源解析、`/proxy` 流播放、内存压测）与 JS 源原生执行补齐。
