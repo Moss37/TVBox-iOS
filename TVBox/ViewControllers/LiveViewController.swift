@@ -227,10 +227,11 @@ final class LiveViewController: UIViewController {
         let bannerH: CGFloat = 78
         channelBanner.frame = CGRect(x: (w - bannerW) / 2, y: h - bannerH - max(14, view.safeAreaInsets.bottom + 8), width: bannerW, height: bannerH)
 
-        // 悬浮信息(开关在「偏好设置」):分辨率左上 / 时间右上 / 网速右下
-        resolutionLabel.frame = CGRect(x: 14, y: top + 8, width: 160, height: 20)
-        timeLabel.frame = CGRect(x: w - 174, y: top + 8, width: 160, height: 20)
-        netSpeedLabel.frame = CGRect(x: w - 174, y: h - 32, width: 160, height: 20)
+        // 悬浮信息(开关在「偏好设置」):分辨率左上 / 时间右上 / 网速右下（避开横屏安全区）
+        let safeB = view.safeAreaInsets.bottom
+        resolutionLabel.frame = CGRect(x: max(14, safeL + 8), y: top + 10, width: 130, height: 24)
+        timeLabel.frame = CGRect(x: w - max(14, safeR + 8) - 110, y: top + 10, width: 110, height: 24)
+        netSpeedLabel.frame = CGRect(x: w - max(14, safeR + 8) - 110, y: h - max(14, safeB + 8) - 24, width: 110, height: 24)
     }
 
     deinit {
@@ -299,14 +300,14 @@ final class LiveViewController: UIViewController {
     private func setupOverlayLabels() {
         for label in [resolutionLabel, timeLabel, netSpeedLabel] {
             label.isHidden = true
-            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            label.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
             label.textColor = .white
-            label.shadowColor = .black
-            label.shadowOffset = CGSize(width: 0, height: -1)
+            label.textAlignment = .center
+            label.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+            label.layer.cornerRadius = 6
+            label.clipsToBounds = true
             view.addSubview(label)
         }
-        timeLabel.textAlignment = .right
-        netSpeedLabel.textAlignment = .right
     }
 
     // MARK: 悬浮信息更新(每秒:分辨率 / 时间 / 网速)
@@ -898,11 +899,14 @@ final class LiveViewController: UIViewController {
 
         let engine: PlaybackEngine
         let selected = PlayerEngine(rawValue: UserDefaults.standard.integer(forKey: HawkConfig.PLAY_TYPE_LIVE)) ?? .system
+        let hwDecode = UserDefaults.standard.object(forKey: "tvbox_live_hw_decode") == nil
+            ? true : UserDefaults.standard.bool(forKey: "tvbox_live_hw_decode")
         switch selected {
         case .system: engine = SystemPlaybackEngine()
         case .vlc: engine = VLCPlaybackEngine()
         case .ijk: engine = IJKPlaybackEngine()
         }
+        engine.hardwareDecode = hwDecode
         engine.aspectRatio = currentScale
         engine.onReady = { [weak self] in
             DispatchQueue.main.async {
@@ -1124,12 +1128,16 @@ final class LiveViewController: UIViewController {
             let opt = Self.decodeOptions[position]
             defaults.set(opt.engine.rawValue, forKey: HawkConfig.PLAY_TYPE_LIVE)
             defaults.set(opt.hwDecode, forKey: "tvbox_live_hw_decode")
+            defaults.set((opt.hwDecode ? VideoDecodeMode.hardware : VideoDecodeMode.software).rawValue, forKey: HawkConfig.PLAY_DECODE_MODE)
             rebuildSettingGroups()
             showToast("已切换至 \(opt.title)")
             if let ch = currentChannel { loadURL(ch.currentUrl) }
         case 3: // 超时换源
             let sec = Self.timeoutOptions[position]
             defaults.set(sec, forKey: HawkConfig.LIVE_CONNECT_TIMEOUT)
+            if connectWorkItem != nil {
+                startConnectTimer()
+            }
             rebuildSettingGroups()
             showToast("超时换源：\(sec)秒")
         case 4: // 偏好设置
@@ -1169,12 +1177,18 @@ final class LiveViewController: UIViewController {
         let dialog = LiveAddressDialog(previewMock: previewMock)
         dialog.onSelectLiveSource = { [weak self] name, url in
             guard let self else { return }
+            self.hidePanels()
+            self.showLoading()
             self.showToast("正在加载直播源：\(name)")
-            ApiConfig.shared.setLiveSource(url)
             Task { @MainActor in
-                let vod = UserDefaults.standard.string(forKey: HawkConfig.API_URL) ?? ""
-                try? await ApiConfig.shared.loadConfigs(vodApiUrl: vod, liveApiUrl: url)
-                self.reloadData()
+                let ok = await ApiConfig.shared.loadSingleLiveSource(url: url)
+                if ok {
+                    self.reloadData()
+                    self.showToast("已切换直播源：\(name)")
+                } else {
+                    self.hideLoading()
+                    self.showToast("直播源加载失败：\(name)")
+                }
             }
         }
         present(dialog, animated: false)
@@ -1211,6 +1225,7 @@ final class LiveViewController: UIViewController {
             nextSource(by: 1)
             return
         }
+        showToast("当前频道连接超时")
         handlePlaybackFailure()
     }
 
@@ -1417,6 +1432,11 @@ private final class LivePillCell: UITableViewCell {
         }
     }
 
+    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        super.setHighlighted(highlighted, animated: animated)
+        contentView.alpha = highlighted ? 0.65 : 1.0
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         pill.frame = contentView.bounds.insetBy(dx: 6, dy: 3)
@@ -1595,6 +1615,11 @@ private final class LiveEpgCell: UITableViewCell {
         }
     }
 
+    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        super.setHighlighted(highlighted, animated: animated)
+        contentView.alpha = highlighted ? 0.65 : 1.0
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let padX: CGFloat = 10
@@ -1624,6 +1649,7 @@ private final class LiveAddressDialog: UIViewController, UITableViewDataSource, 
     private static let savedKey = "tvbox_custom_live_sources_v1"
     private let previewMock: Bool
     private var entries: [Entry] = []
+    private var pushObservers: [NSObjectProtocol] = []
 
     private let dimView = UIView()
     private let cardView = UIView()
@@ -1650,6 +1676,24 @@ private final class LiveAddressDialog: UIViewController, UITableViewDataSource, 
         setupUI()
         RemotePushServer.shared.start()
         refreshQRCode()
+        observeRemotePush()
+    }
+
+    deinit {
+        pushObservers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    private func observeRemotePush() {
+        let handler: (Notification) -> Void = { [weak self] note in
+            guard let self, let url = note.userInfo?["url"] as? String, !url.isEmpty else { return }
+            let name = (note.userInfo?["name"] as? String) ?? ""
+            DispatchQueue.main.async {
+                if !name.isEmpty { self.nameField.text = name }
+                self.urlField.text = url
+                self.confirmTapped()
+            }
+        }
+        pushObservers.append(NotificationCenter.default.addObserver(forName: .remotePushVideoReceived, object: nil, queue: .main, using: handler))
     }
 
     private func loadEntries() {
@@ -1884,6 +1928,11 @@ private final class LiveAddressRowCell: UITableViewCell {
     func configure(name: String, isActive: Bool) {
         nameLabel.text = name
         nameBox.backgroundColor = isActive ? UIColor(hex: "1890FF") : UIColor(hex: "666A70")
+    }
+
+    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        super.setHighlighted(highlighted, animated: animated)
+        contentView.alpha = highlighted ? 0.65 : 1.0
     }
 
     override func layoutSubviews() {

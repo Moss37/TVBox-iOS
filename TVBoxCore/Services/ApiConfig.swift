@@ -131,6 +131,28 @@ class ApiConfig: ObservableObject {
         defaults.set(ApiConfig.normalizeUrl(configUrl), forKey: HawkConfig.LIVE_API_URL_FOR)
     }
 
+    /// 独立拉取并切换至单条直播源（供直播页「添加直播源」弹窗选源/新增源时即时生效，不与旧配置合并）。
+    @MainActor
+    func loadSingleLiveSource(url: String) async -> Bool {
+        let target = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return false }
+        setLiveSource(target)
+        liveConfigUrl = target
+        do {
+            let raw = try await net.getString(target)
+            let parsed = parseLiveContent(raw)
+            guard !parsed.isEmpty else { return false }
+            var merged: [String: LiveChannelGroup] = [:]
+            mergeLiveGroups(parsed, into: &merged)
+            liveChannelGroupList = sortedGroups(merged)
+            NotificationCenter.default.post(name: .liveChannelsDidLoad, object: nil)
+            return true
+        } catch {
+            LogManager.logDebug("loadSingleLiveSource 失败: \(target) err=\(error.localizedDescription)")
+            return false
+        }
+    }
+
     // MARK: - 多仓线路(配置/线路弹窗)
 
     private func loadPersistedMultiRepos() {

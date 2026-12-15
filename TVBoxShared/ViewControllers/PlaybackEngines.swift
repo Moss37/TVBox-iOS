@@ -14,8 +14,10 @@ protocol PlaybackEngine: AnyObject {
     var duration: Double { get }
     var pictureInPictureLayer: AVPlayerLayer? { get }
     /// 直播画面比例(安卓 LivePlayerManager sc 取值:默认/16:9/4:3/填充/原始/裁剪)。
-    /// 系统引擎映射 AVPlayerLayer.videoGravity,VLC 映射 videoAspectRatio,IJK 映射 scalingMode;nil = 引擎默认。
+    /// 系统引擎映射 AVPlayerLayer.videoGravity+比例容器,VLC 映射 videoAspectRatio/videoCropGeometry,IJK 映射 scalingMode+比例容器;nil = 引擎默认。
     var aspectRatio: String? { get set }
+    /// 是否启用硬件解码（VLC avcodec-hw / IJK videotoolbox）；默认 true。
+    var hardwareDecode: Bool { get set }
     /// 当前视频画面尺寸(点);未知为 .zero。用于直播左上角分辨率显示。
     var videoSize: CGSize { get }
     /// 当前下载速度(字节/秒);未知为 0。用于直播右下角网速显示。
@@ -37,12 +39,21 @@ extension PlaybackEngine {
 }
 
 final class SystemPlaybackEngine: PlaybackEngine {
+    private let containerView = AspectContainerView()
     private let surfaceView = PlayerSurfaceView()
-    var view: UIView { surfaceView }
+    var view: UIView { containerView }
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
+    var hardwareDecode: Bool = true
     private var player: AVPlayer?
     private var statusObservation: NSKeyValueObservation?
+
+    init() {
+        containerView.backgroundColor = .black
+        containerView.clipsToBounds = true
+        containerView.addSubview(surfaceView)
+        containerView.onLayout = { [weak self] in self?.applyAspectRatio() }
+    }
 
     var isPlaying: Bool { player?.timeControlStatus == .playing }
     var isMuted: Bool {
@@ -71,12 +82,25 @@ final class SystemPlaybackEngine: PlaybackEngine {
     }
     private var aspectRatioValue: String?
 
-    /// 画面比例 → AVPlayerLayer.videoGravity(裁剪≈填充,原始=不拉伸,其余等比)。
+    /// 画面比例 6 档完整生效（默认 / 16:9 / 4:3 / 填充 / 原始 / 裁剪）。
     private func applyAspectRatio() {
+        let bounds = containerView.bounds
         switch aspectRatioValue {
-        case "填充", "裁剪": surfaceView.playerLayer.videoGravity = .resizeAspectFill
-        case "原始": surfaceView.playerLayer.videoGravity = .resize
-        default: surfaceView.playerLayer.videoGravity = .resizeAspect
+        case "16:9":
+            surfaceView.frame = AspectContainerView.fittedRect(in: bounds, ratio: 16.0 / 9.0)
+            surfaceView.playerLayer.videoGravity = .resize
+        case "4:3":
+            surfaceView.frame = AspectContainerView.fittedRect(in: bounds, ratio: 4.0 / 3.0)
+            surfaceView.playerLayer.videoGravity = .resize
+        case "填充":
+            surfaceView.frame = bounds
+            surfaceView.playerLayer.videoGravity = .resize
+        case "裁剪":
+            surfaceView.frame = bounds
+            surfaceView.playerLayer.videoGravity = .resizeAspectFill
+        default: // 默认 / 原始
+            surfaceView.frame = bounds
+            surfaceView.playerLayer.videoGravity = .resizeAspect
         }
     }
 
@@ -123,6 +147,7 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     }()
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
+    var hardwareDecode: Bool = true
     private let mediaPlayer = VLCMediaPlayer()
     private var didBecomeReady = false
     /// 用户播放意图:play() 置真 / pause() stop() 置假。VLC 对直播流常在 .buffering 状态下持续渲染,
@@ -169,18 +194,36 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
         get { aspectRatioValue }
         set {
             aspectRatioValue = newValue
-            // videoAspectRatio 是 char*(nullable),libVLC 内部会拷贝,strdup 缓冲保留到下次替换时释放。
-            switch newValue {
-            case "16:9"?, "4:3"?:
-                if let newValue { applyVLCAspect(newValue) }
-            default:
-                mediaPlayer.videoAspectRatio = nil
-                freeVLCAspect()
-            }
+            applyVLCAspectMode()
         }
     }
     private var aspectRatioValue: String?
     private var vlcAspectCString: UnsafeMutablePointer<CChar>?
+    private var vlcCropCString: UnsafeMutablePointer<CChar>?
+
+    private func applyVLCAspectMode() {
+        freeVLCAspect()
+        freeVLCCrop()
+        let w = max(1, Int(view.bounds.width.rounded()))
+        let h = max(1, Int(view.bounds.height.rounded()))
+        switch aspectRatioValue {
+        case "16:9":
+            mediaPlayer.videoCropGeometry = nil
+            applyVLCAspect("16:9")
+        case "4:3":
+            mediaPlayer.videoCropGeometry = nil
+            applyVLCAspect("4:3")
+        case "填充":
+            mediaPlayer.videoCropGeometry = nil
+            applyVLCAspect("\(w):\(h)")
+        case "裁剪":
+            mediaPlayer.videoAspectRatio = nil
+            applyVLCCrop("\(w):\(h)")
+        default: // 默认 / 原始
+            mediaPlayer.videoAspectRatio = nil
+            mediaPlayer.videoCropGeometry = nil
+        }
+    }
 
     private func applyVLCAspect(_ aspect: String) {
         freeVLCAspect()
@@ -189,13 +232,26 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
         mediaPlayer.videoAspectRatio = c
     }
 
+    private func applyVLCCrop(_ crop: String) {
+        freeVLCCrop()
+        let c = strdup(crop)
+        vlcCropCString = c
+        mediaPlayer.videoCropGeometry = c
+    }
+
     private func freeVLCAspect() {
         vlcAspectCString?.deallocate()
         vlcAspectCString = nil
     }
 
+    private func freeVLCCrop() {
+        vlcCropCString?.deallocate()
+        vlcCropCString = nil
+    }
+
     deinit {
         freeVLCAspect()
+        freeVLCCrop()
     }
 
     func load(url: URL, headers: [String: String] = [:]) {
@@ -204,6 +260,7 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
         mediaPlayer.stop()
         let media = VLCMedia(url: url)
         media.addOption(":network-caching=1000")
+        media.addOption(hardwareDecode ? ":avcodec-hw=any" : ":avcodec-hw=none")
         media.addOption(":http-user-agent=\(playbackBrowserUserAgent)")
         // 网盘 CDN(UC/Quark 等)要求带认证 cookie + Referer 才返回 206,缺一即 403/412。
         // VLC option 值遇空格会截断,把 "; " 压缩成 ";"(HTTP cookie 允许无空格分隔)。
@@ -259,16 +316,20 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
 }
 
 final class IJKPlaybackEngine: PlaybackEngine {
-    let view: UIView = {
-        let view = UIView()
-        view.backgroundColor = .black
-        return view
-    }()
+    private let containerView = AspectContainerView()
+    var view: UIView { containerView }
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
+    var hardwareDecode: Bool = true
     private var mediaPlayer: IJKFFMoviePlayerController?
     private var notificationTokens: [NSObjectProtocol] = []
     private var muted = false
+
+    init() {
+        containerView.backgroundColor = .black
+        containerView.clipsToBounds = true
+        containerView.onLayout = { [weak self] in self?.applyAspectRatio() }
+    }
 
     var isPlaying: Bool { mediaPlayer?.isPlaying() ?? false }
     var isMuted: Bool {
@@ -304,22 +365,35 @@ final class IJKPlaybackEngine: PlaybackEngine {
     }
     private var aspectRatioValue: String?
 
-    /// 画面比例 → IJKScalingMode(填充/裁剪≈aspectFill,原始=fill 拉伸,其余等比)。
+    /// 画面比例 6 档完整生效（默认 / 16:9 / 4:3 / 填充 / 原始 / 裁剪）。
     private func applyAspectRatio() {
+        guard let player = mediaPlayer else { return }
+        let bounds = containerView.bounds
         switch aspectRatioValue {
-        case "填充", "裁剪": mediaPlayer?.scalingMode = .aspectFill
-        case "原始": mediaPlayer?.scalingMode = .fill
-        default: mediaPlayer?.scalingMode = .aspectFit
+        case "16:9":
+            player.view.frame = AspectContainerView.fittedRect(in: bounds, ratio: 16.0 / 9.0)
+            player.scalingMode = .fill
+        case "4:3":
+            player.view.frame = AspectContainerView.fittedRect(in: bounds, ratio: 4.0 / 3.0)
+            player.scalingMode = .fill
+        case "填充":
+            player.view.frame = bounds
+            player.scalingMode = .fill
+        case "裁剪":
+            player.view.frame = bounds
+            player.scalingMode = .aspectFill
+        default: // 默认 / 原始
+            player.view.frame = bounds
+            player.scalingMode = .aspectFit
         }
     }
 
     func load(url: URL, headers: [String: String] = [:]) {
         releasePlayer()
         // 原子日志:播放器实际收到的 URL 与认证 header(诊断拉流失败的关键)
-        LogManager.logDebug("[IJK] load url=\(url.absoluteString) headers=\(headers)")
+        LogManager.logDebug("[IJK] load url=\(url.absoluteString) hw=\(hardwareDecode) headers=\(headers)")
         let options = IJKFFOptions.byDefault()
-        let decodeMode = VideoDecodeMode(rawValue: UserDefaults.standard.integer(forKey: HawkConfig.PLAY_DECODE_MODE)) ?? .auto
-        options?.setPlayerOptionIntValue(decodeMode == .software ? 0 : 1, forKey: "videotoolbox")
+        options?.setPlayerOptionIntValue(hardwareDecode ? 1 : 0, forKey: "videotoolbox")
         options?.setPlayerOptionIntValue(1, forKey: "packet-buffering")
         options?.setFormatOptionIntValue(10_000_000, forKey: "timeout")
         // IJK 底层是 ffmpeg,默认发 Lavf/<version> UA,虎牙 CDN 会直接 403 或发几秒后踢流
@@ -336,12 +410,11 @@ final class IJKPlaybackEngine: PlaybackEngine {
         }
         mediaPlayer = player
         player.shouldAutoplay = false
-        applyAspectRatio()   // 画面比例:load 前设置的 aspectRatio 在这里落到真实 player 上
         player.allowsMediaAirPlay = true
         player.setPauseInBackground(false)
-        player.view.frame = view.bounds
-        player.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(player.view)
+        player.view.autoresizingMask = []
+        containerView.addSubview(player.view)
+        applyAspectRatio()   // 画面比例:load 前设置的 aspectRatio 在这里落到真实 player 上
         observe(player)
         player.prepareToPlay()
     }
@@ -378,6 +451,27 @@ final class IJKPlaybackEngine: PlaybackEngine {
     }
 
     deinit { releasePlayer() }
+}
+
+private final class AspectContainerView: UIView {
+    var onLayout: (() -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+    static func fittedRect(in bounds: CGRect, ratio: CGFloat) -> CGRect {
+        guard bounds.width > 0, bounds.height > 0, ratio > 0 else { return bounds }
+        let containerRatio = bounds.width / bounds.height
+        if containerRatio > ratio {
+            let h = bounds.height
+            let w = h * ratio
+            return CGRect(x: (bounds.width - w) / 2, y: 0, width: w, height: h)
+        } else {
+            let w = bounds.width
+            let h = w / ratio
+            return CGRect(x: 0, y: (bounds.height - h) / 2, width: w, height: h)
+        }
+    }
 }
 
 private final class PlayerSurfaceView: UIView {
