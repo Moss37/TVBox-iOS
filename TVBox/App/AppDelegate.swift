@@ -24,14 +24,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         let win = UIWindow(windowScene: windowScene)
         win.overrideUserInterfaceStyle = .dark
         self.window = win
-
-        let defaults = UserDefaults.standard
-        if let vod = defaults.string(forKey: "api_url"), !vod.isEmpty {
-            showMain()
-        } else {
-            showInitialConfig()
-        }
-
+        showMain()
         win.makeKeyAndVisible()
         return win
     }
