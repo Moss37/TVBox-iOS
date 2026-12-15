@@ -122,7 +122,7 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
             case 1:
                 cell.textLabel?.text = "镜像下载地址"
                 let url = LocalSpiderVMManager.imageDownloadURLString
-                cell.detailTextLabel?.text = url.isEmpty ? "未配置" : String(url.prefix(26))
+                cell.detailTextLabel?.text = LocalSpiderVMManager.isUsingDefaultImageURL ? "默认 (andarium-1.3)" : String(url.prefix(26))
                 cell.accessoryType = .disclosureIndicator
             case 2:
                 if case .downloading(let p) = vm.state {
@@ -241,19 +241,23 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
 
     private func promptImageURLInput() {
         let alert = UIAlertController(
-            title: "配置无头 Android 镜像地址",
-            message: "填入裁剪版 rootfs.erofs 的 HTTP/HTTPS 下载链接。",
+            title: "配置 Android 镜像下载地址",
+            message: "默认使用官方 Kernarium andarium-1.3 镜像，可替换为自建镜像加速地址。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
             field.text = LocalSpiderVMManager.imageDownloadURLString
-            field.placeholder = "https://.../tvbox-android-headless.erofs"
+            field.placeholder = HawkConfig.SPIDER_VM_IMAGE_DEFAULT
             field.keyboardType = .URL
             field.autocapitalizationType = .none
             field.clearButtonMode = .whileEditing
         }
         alert.addAction(UIAlertAction(title: "粘贴", style: .default) { _ in
             alert.textFields?.first?.text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        })
+        alert.addAction(UIAlertAction(title: "恢复默认", style: .default) { [weak self] _ in
+            LocalSpiderVMManager.imageDownloadURLString = ""
+            self?.tableView.reloadData()
         })
         alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
             let url = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

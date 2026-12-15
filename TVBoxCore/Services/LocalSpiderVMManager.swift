@@ -504,11 +504,22 @@ final class LocalSpiderVMManager: NSObject {
 
     static var imageDownloadURLString: String {
         get {
-            UserDefaults.standard.string(forKey: HawkConfig.SPIDER_VM_IMAGE_URL) ?? ""
+            let saved = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_VM_IMAGE_URL)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return saved.isEmpty ? HawkConfig.SPIDER_VM_IMAGE_DEFAULT : saved
         }
         set {
-            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: HawkConfig.SPIDER_VM_IMAGE_URL)
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == HawkConfig.SPIDER_VM_IMAGE_DEFAULT {
+                UserDefaults.standard.removeObject(forKey: HawkConfig.SPIDER_VM_IMAGE_URL)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: HawkConfig.SPIDER_VM_IMAGE_URL)
+            }
         }
+    }
+
+    static var isUsingDefaultImageURL: Bool {
+        imageDownloadURLString == HawkConfig.SPIDER_VM_IMAGE_DEFAULT
     }
 
     // MARK: - Storage Paths

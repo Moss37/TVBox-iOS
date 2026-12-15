@@ -37,8 +37,9 @@ struct HawkConfig {
     static let SPIDER_PROXY_DEFAULT = "http://192.168.1.19:8090"
     /// Spider 代理模式: "remote" (外部代理) / "embedded_vm" (内置 Android 虚拟机)
     static let SPIDER_PROXY_MODE = "spider_proxy_mode"
-    /// 内置 Android 虚拟机无头镜像下载地址（rootfs.erofs）
+    /// 内置 Android 虚拟机无头镜像下载地址（官方 lineage24 Release 或自定义 system.img）
     static let SPIDER_VM_IMAGE_URL = "spider_vm_image_url"
+    static let SPIDER_VM_IMAGE_DEFAULT = "https://github.com/imxieyi/Kernarium/releases/download/andarium-1.3/lineage24-mainline6.18-4k-20261214-los24-r39.tar.gz"
     /// 内置 Android 虚拟机内存预算（MB，0 表示按设备物理内存自动决策）
     static let SPIDER_VM_RAM_MB = "spider_vm_ram_mb"
     /// 内置 Android 虚拟机宿主机映射端口（默认 9090，与 worker-android 同号避免 URL 改写）
