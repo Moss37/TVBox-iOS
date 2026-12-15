@@ -254,10 +254,12 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         let api = try loadAPIIfNeeded()
         stop()
 
-        // 1. 内存规划与页缓存回收（传 0 使用系统真实 4096 MiB 上限，避免人为压缩 GPU 预算；不可在 run() 前调用 set_gpu_hold(1)）
+        // 1. 内存规划与页缓存回收（传 0 使用系统真实 4096 MiB 上限；禁用空闲挂起/节流防止无头 Guest 休眠导致 /health 超时）
         api.pointee.set_memory_planning_limit?(0)
         _ = api.pointee.set_page_cache_trimming?(1)
         _ = api.pointee.set_gpu_hold?(0)
+        _ = api.pointee.hold_gpu_when_idle?(0)
+        _ = api.pointee.set_background_throttle?(0)
         let selfCtx = Unmanaged.passUnretained(self).toOpaque()
         api.pointee.set_console_output_callback?(kernariumConsoleCallback, selfCtx)
 
@@ -1111,8 +1113,8 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM[ADB]: 检测到已安装 com.tvbox.worker，跳过安装")
             }
 
-            // 3. 加入电池优化白名单防止被系统/kernarium_reclaim_boot_apps 回收，再拉起 WorkerService
-            _ = try? client.shell("dumpsys deviceidle whitelist +com.tvbox.worker 2>&1; cmd appops set com.tvbox.worker RUN_IN_BACKGROUND allow 2>&1; cmd appops set com.tvbox.worker RUN_ANY_IN_BACKGROUND allow 2>&1")
+            // 3. 禁止 Android Guest 自动息屏/Doze 休眠并将 com.tvbox.worker 加入白名单，防止无触摸操作后冻结导致 /health 超时
+            _ = try? client.shell("svc power stayon true 2>&1; settings put system screen_off_timeout 2147483647 2>&1; dumpsys deviceidle disable 2>&1; dumpsys deviceidle whitelist +com.tvbox.worker 2>&1; cmd appops set com.tvbox.worker RUN_IN_BACKGROUND allow 2>&1; cmd appops set com.tvbox.worker RUN_ANY_IN_BACKGROUND allow 2>&1")
             let actRes = (try? client.shell("am start -n com.tvbox.worker/.LauncherActivity 2>&1")) ?? ""
             tvboxLog("SpiderVM[ADB]: 启动 LauncherActivity: \(actRes.trimmingCharacters(in: .whitespacesAndNewlines))")
             let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService 2>&1 || am startservice -n com.tvbox.worker/.WorkerService 2>&1")
