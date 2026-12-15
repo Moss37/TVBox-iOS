@@ -113,25 +113,16 @@ final class DetailViewController: UIViewController {
     // MARK: - Content
 
     private func setupContent() {
-        scrollView.alwaysBounceVertical = true
-        scrollView.contentInsetAdjustmentBehavior = .never
-        view.addSubview(scrollView)
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            scrollView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-
+        // 对齐影视仓 DetailActivity 结构：
+        // 上半区（播放器 + 影片信息 + 4 胶囊按钮）与线路行固定在顶部，
+        // 仅底部的选集列表（EpisodeBoxView 内 UICollectionView）独立上下滚动。
         contentStack.axis = .vertical; contentStack.spacing = 8; contentStack.alignment = .fill
-        scrollView.addSubview(contentStack); contentStack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(contentStack); contentStack.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
-            contentStack.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
+            contentStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            contentStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            contentStack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         // ── 横版头部:左播放器 + 右信息栏 ──
@@ -191,8 +182,7 @@ final class DetailViewController: UIViewController {
         headerStack.addArrangedSubview(rightColumn)
         infoPanel.onPlayUrlTap = { [weak self] in self?.copyPlayUrl() }
         infoPanel.onDescriptionToggle = { [weak self] in
-            guard let self else { return }
-            UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+            self?.showFullDescription()
         }
         applyLayoutMode(wide: DetailSpec.isWide(view.bounds.width), force: true)
 
@@ -207,11 +197,15 @@ final class DetailViewController: UIViewController {
         }
         updateActionBar()
 
-        // Flag selector
+        // Flag selector（固定不滚）
+        flagView.setContentHuggingPriority(.required, for: .vertical)
+        flagView.setContentCompressionResistancePriority(.required, for: .vertical)
         contentStack.addArrangedSubview(flagView)
         flagView.onSelect = { [weak self] in self?.selectFlag($0) }
 
-        // Episode grid
+        // Episode grid（独立占满底部剩余高度，仅剧集网格独立上下滚动）
+        episodeBox.setContentHuggingPriority(.defaultLow, for: .vertical)
+        episodeBox.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         contentStack.addArrangedSubview(episodeBox)
         episodeBox.onSelect = { [weak self] in self?.selectEpisode(index: $0) }
 
@@ -1241,8 +1235,6 @@ final class DetailInfoPanelView: UIView {
     @objc private func handlePlayUrlTap() { onPlayUrlTap?() }
 
     @objc private func handleDesTap() {
-        expanded.toggle()
-        desLabel.numberOfLines = expanded ? 0 : collapsedLines
         onDescriptionToggle?()
     }
 }
@@ -1411,13 +1403,12 @@ final class EpisodeBoxView: UIView {
     private let groupStack = UIStackView()
     private let cv: UICollectionView
     private var groupHeight: NSLayoutConstraint!
-    private var gridHeight: NSLayoutConstraint!
 
     private var episodes: [VodInfo.Episode] = []
     private var reversed = false
     private var currentGroup = 0
-    private var columns = 4
-    private var groupSize = 30
+    private var columns = 6
+    private var groupSize = 40
     private var lastLaidOutWidth: CGFloat = 0
 
     override init(frame: CGRect) {
@@ -1426,7 +1417,7 @@ final class EpisodeBoxView: UIView {
         lay.minimumInteritemSpacing = EpisodeBoxView.gap
         lay.minimumLineSpacing = EpisodeBoxView.gap
         lay.sectionInset = UIEdgeInsets(top: 0, left: EpisodeBoxView.side,
-                                        bottom: 0, right: EpisodeBoxView.side)
+                                        bottom: 16, right: EpisodeBoxView.side)
         lay.itemSize = CGSize(width: 80, height: EpisodeBoxView.itemHeight)
         cv = UICollectionView(frame: .zero, collectionViewLayout: lay)
         super.init(frame: frame)
@@ -1442,7 +1433,10 @@ final class EpisodeBoxView: UIView {
         groupStack.translatesAutoresizingMaskIntoConstraints = false
 
         cv.backgroundColor = .clear
-        cv.isScrollEnabled = false          // 整页由外层 scrollView 滚,网格自己撑高
+        cv.isScrollEnabled = true           // 剧集列表独立上下滚动，顶部播放器/详情/线路/分组条固定不动
+        cv.alwaysBounceVertical = true
+        cv.showsVerticalScrollIndicator = false
+        cv.contentInsetAdjustmentBehavior = .never
         cv.register(EpCell.self, forCellWithReuseIdentifier: "e")
         cv.delegate = self
         cv.dataSource = self
@@ -1450,7 +1444,6 @@ final class EpisodeBoxView: UIView {
         cv.translatesAutoresizingMaskIntoConstraints = false
 
         groupHeight = groupScroll.heightAnchor.constraint(equalToConstant: 0)
-        gridHeight = cv.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             groupScroll.topAnchor.constraint(equalTo: topAnchor),
             groupScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -1466,7 +1459,6 @@ final class EpisodeBoxView: UIView {
             cv.leadingAnchor.constraint(equalTo: leadingAnchor),
             cv.trailingAnchor.constraint(equalTo: trailingAnchor),
             cv.bottomAnchor.constraint(equalTo: bottomAnchor),
-            gridHeight,
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -1533,12 +1525,7 @@ final class EpisodeBoxView: UIView {
     }
 
     private func updateGridHeight() {
-        let count = currentEpisodes().count
-        let rows = count == 0 ? 0 : Int(ceil(Double(count) / Double(max(1, columns))))
-        let h = rows == 0 ? 0
-            : CGFloat(rows) * Self.itemHeight + CGFloat(rows - 1) * Self.gap
-        guard abs(gridHeight.constant - h) > 0.5 else { return }
-        gridHeight.constant = h
+        // 剧集网格已改为独立上下滚动并铺满底部剩余高度，无需动态撑高外层容器
     }
 
     // MARK: 分组
@@ -1574,7 +1561,7 @@ final class EpisodeBoxView: UIView {
                 self.currentGroup = i
                 self.buildGroups()
                 self.cv.reloadData()
-                self.updateGridHeight()
+                self.cv.setContentOffset(.zero, animated: false)
             }
             groupStack.addArrangedSubview(item)
         }
