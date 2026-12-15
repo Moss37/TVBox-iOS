@@ -520,6 +520,7 @@ final class LocalSpiderVMManager: NSObject {
     private var activeDownloadTask: URLSessionDownloadTask?
     private var downloadContinuation: CheckedContinuation<Void, Error>?
     private var lastDownloadNotifyTime: CFAbsoluteTime = 0
+    private var lastHealthError: String = ""
     private lazy var downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.waitsForConnectivity = true
@@ -913,8 +914,16 @@ final class LocalSpiderVMManager: NSObject {
         lines.append(String(format: "• 设备内存 / VM 预算: %.1f GB / %d MB (推荐 %d MB)", totalRAMGB, Self.configuredRAMMB, Self.recommendedRAMMB))
         lines.append("• 端口映射: 127.0.0.1:\(Self.localPort) -> :9090, 127.0.0.1:15555 -> :5555")
         lines.append("• 当前状态: \(state.displayText)")
-        let healthy = await probeHealth(timeout: 1.5)
-        lines.append("• /health 探针: \(healthy ? "200 OK (worker-android 在线)" : "未响应")")
+        let healthy = await probeHealth(timeout: 2.0)
+        if healthy {
+            lines.append("• /health 探针: 200 OK (worker-android 在线)")
+        } else {
+            let reason = lastHealthError.isEmpty ? "未响应" : lastHealthError
+            lines.append("• /health 探针: 未响应 (\(reason))")
+        }
+        if backend.isRunLoopActive {
+            lines.append("• 端口转发状态: \(backend.checkPortForwardsSummary())")
+        }
         if fm.fileExists(atPath: sessionRecordURL.path),
            let record = try? String(contentsOf: sessionRecordURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            !record.isEmpty {
@@ -976,8 +985,10 @@ final class LocalSpiderVMManager: NSObject {
         let startTime = Date()
         let deadline = startTime.addingTimeInterval(max(timeout, 90))
         var workerProvisioningStarted = false
+        var tickCount = 0
 
         while Date() < deadline {
+            tickCount += 1
             if Task.isCancelled {
                 backend.stop()
                 updateState(isImageInstalled ? .stopped : .notInstalled)
@@ -992,6 +1003,9 @@ final class LocalSpiderVMManager: NSObject {
                 let err = SpiderVMError.backendFailure(detail)
                 updateState(.failed(detail))
                 throw err
+            }
+            if tickCount % 10 == 0 {
+                _ = backend.checkPortForwardsSummary()
             }
             if await probeHealth(timeout: 1.5) {
                 updateState(.running)
@@ -1156,13 +1170,21 @@ final class LocalSpiderVMManager: NSObject {
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("close", forHTTPHeaderField: "Connection")
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)
             if let http = resp as? HTTPURLResponse {
-                return (200...299).contains(http.statusCode)
+                if (200...299).contains(http.statusCode) {
+                    lastHealthError = ""
+                    return true
+                }
+                lastHealthError = "HTTP \(http.statusCode)"
+                return false
             }
+            lastHealthError = "非 HTTP 响应"
             return false
         } catch {
+            lastHealthError = error.localizedDescription
             return false
         }
     }
