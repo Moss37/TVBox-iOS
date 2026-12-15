@@ -165,21 +165,59 @@ class ApiConfig: ObservableObject {
         return url
     }
 
-    /// 配置/线路弹窗共用:写入 api_url + api_history,重载配置并广播刷新。
-    /// 切换期间挂全屏 loading(isSwitchingRepo)、立即清空旧配置回「未配置」态;
-    /// 加载失败同样保持该空态(首页空数据)。线路列表的「重置 or 保留」由 loadConfigs
-    /// 按请求地址是否已是线路之一自动决定(失败保留原列表,可切回原线路)。
-    func applyRepo(url: String) {
+    /// 当前在「配置（仓库）」弹窗中选中的仓库地址（与当前激活的子线路 `activeRepoUrl` 分离）。
+    var activeConfigUrl: String {
+        get {
+            let saved = UserDefaults.standard.string(forKey: "active_config_url") ?? ""
+            if !saved.isEmpty { return saved }
+            return UserDefaults.standard.string(forKey: HawkConfig.API_URL) ?? ""
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "active_config_url")
+        }
+    }
+
+    /// 首页「配置（仓库）」切换：写入仓库历史 + 可选自定义名称 + 设为当前激活仓库，并展开该仓库下的线路列表。
+    func applyConfig(url: String, name: String? = nil) {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard !isSwitchingRepo else { return }   // 切换中忽略重复触发
-        LogManager.action("ApiConfig", "切换配置/线路: \(trimmed)")
+        guard !isSwitchingRepo else { return }
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Self.setHistoryName(name, for: trimmed)
+        }
+        LogManager.action("ApiConfig", "切换配置仓库: \(trimmed)")
+        activeConfigUrl = trimmed
         UserDefaults.standard.set(trimmed, forKey: HawkConfig.API_URL)
         recordApiHistory(trimmed)
         let live = UserDefaults.standard.string(forKey: HawkConfig.LIVE_API_URL) ?? trimmed
         Task { @MainActor in
             await performRepoSwitch(vodApiUrl: trimmed, liveApiUrl: live)
         }
+    }
+
+    /// 首页「线路」切换：仅在当前仓库展开的多条线路之间切换，不污染「配置（仓库）」历史列表，保留兄弟线路列表。
+    func applyRoute(url: String) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard !isSwitchingRepo else { return }
+        LogManager.action("ApiConfig", "切换子线路: \(trimmed)")
+        UserDefaults.standard.set(trimmed, forKey: HawkConfig.API_URL)
+        let live = UserDefaults.standard.string(forKey: HawkConfig.LIVE_API_URL) ?? trimmed
+        Task { @MainActor in
+            await performRepoSwitch(vodApiUrl: trimmed, liveApiUrl: live)
+        }
+    }
+
+    /// 兼容既有调用方（如设置页）：等同于切换配置仓库。
+    func applyRepo(url: String) {
+        applyConfig(url: url, name: nil)
+    }
+
+    /// 判断仓库地址是否为「配置」弹窗当前选中项。
+    func isActiveConfig(_ url: String) -> Bool {
+        let norm = Self.normalizeUrl(url).lowercased()
+        if norm == Self.normalizeUrl(activeConfigUrl).lowercased() { return true }
+        return norm == Self.normalizeUrl(activeRepoUrl).lowercased()
     }
 
     /// 实际切换:开全屏 loading → 清空当前配置 → 加载 → 无论成败都收掉 loading 并广播刷新。

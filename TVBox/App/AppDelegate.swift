@@ -100,6 +100,31 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                     vc.applyPreviewVodInfo(info, sourceDisplayName: "❤️量子资源2")
                 }
                 rootVC = vc
+            case "config":
+                let home = HomeViewController()
+                let repoUrl = "http://10.0.2.15:9978/repo.json"
+                ApiConfig.setHistoryName("自用仓库0", for: repoUrl)
+                UserDefaults.standard.set([repoUrl], forKey: "api_history")
+                ApiConfig.shared.activeConfigUrl = repoUrl
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    home.present(ConfigManageViewController(), animated: false)
+                }
+                rootVC = home
+            case "route":
+                let home = HomeViewController()
+                ApiConfig.shared.multiRepoList = [
+                    MultiRepoEntry(name: "🚀1-心魔在线", url: "https://example.com/1.json"),
+                    MultiRepoEntry(name: "🚀2-饭太硬推荐", url: "https://example.com/2.json"),
+                    MultiRepoEntry(name: "🚀3-小饭太硬备用", url: "https://example.com/3.json"),
+                    MultiRepoEntry(name: "🚀4-星光影库", url: "https://example.com/4.json"),
+                    MultiRepoEntry(name: "🚀5-Clun在线", url: "https://example.com/5.json"),
+                    MultiRepoEntry(name: "🚀6-FongMI线路", url: "https://example.com/6.json"),
+                ]
+                ApiConfig.shared.activeRepoUrl = "https://example.com/1.json"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    home.present(RouteManageViewController(), animated: false)
+                }
+                rootVC = home
             default:
                 rootVC = HomeViewController()
             }

@@ -574,28 +574,24 @@ final class HomeViewController: UIViewController {
 
     // MARK: - 配置 / 线路 弹窗
 
-    /// 配置:api_history 地址列表管理(formSheet 弹窗,列表 + 底部输入添加 + 滑动删除)。
+    /// 配置：影视仓居中白色圆角浮层弹窗（左侧二维码 + 右侧仓库列表与删除按钮 + 底部名字/链接输入）。
     private func showConfigManage() {
-        let nav = UINavigationController(rootViewController: ConfigManageViewController())
-        nav.modalPresentationStyle = .formSheet
-        present(nav, animated: true)
+        present(ConfigManageViewController(), animated: true)
     }
 
-    /// 线路:当前多仓展开的 名称+链接 列表,点行即切到哪条(保留线路列表,可来回切)。
+    /// 线路：影视仓居中白色圆角浮层弹窗（当前仓库展开的线路列表，选中项亮蓝+橙色对勾）。
     private func showRoutePicker() {
         let hasAny = !ApiConfig.shared.multiRepoList.isEmpty
             || (UserDefaults.standard.string(forKey: HawkConfig.API_URL)?.isEmpty == false)
         guard hasAny else {
             let a = UIAlertController(title: "线路",
-                                      message: "暂无线路\n请先在 设置 里配置点播接口(支持多仓地址)",
+                                      message: "暂无线路\n请先点击「配置」添加点播仓库地址",
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "知道了", style: .default))
             present(a, animated: true)
             return
         }
-        let nav = UINavigationController(rootViewController: RouteManageViewController())
-        nav.modalPresentationStyle = .formSheet
-        present(nav, animated: true)
+        present(RouteManageViewController(), animated: true)
     }
 
     // MARK: - Data
