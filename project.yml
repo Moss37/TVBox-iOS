@@ -30,6 +30,7 @@ targets:
       base:
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: TVBox/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TVBox/TVBox.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGNING_REQUIRED: "NO"
@@ -65,6 +66,7 @@ targets:
       base:
         TARGETED_DEVICE_FAMILY: "2"
         INFOPLIST_FILE: TVBoxPad/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TVBox/TVBox.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios.pad
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGNING_REQUIRED: "NO"

@@ -877,6 +877,7 @@
 				F04414610ECD7DD1D338C022 /* Resources */,
 				97DC578BD8D61AFE2FDFCCC3 /* Frameworks */,
 				926CC04FCEA723C63E25566A /* [CP] Embed Pods Frameworks */,
+				A1B2C3D4E5F6012345678921 /* Embed Kernarium Frameworks */,
 			);
 			buildRules = (
 			);
@@ -896,6 +897,7 @@
 				17A828A61FDCEF8316C1BE0C /* Resources */,
 				74C24B7D2912BB38FC2DE867 /* Frameworks */,
 				A4960AEF245491320A77A48F /* [CP] Embed Pods Frameworks */,
+				A1B2C3D4E5F6012345678922 /* Embed Kernarium Frameworks */,
 			);
 			buildRules = (
 			);
@@ -1106,6 +1108,36 @@
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
+		};
+		A1B2C3D4E5F6012345678921 /* Embed Kernarium Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Kernarium Frameworks";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/scripts/embed-kernarium-frameworks.sh\"\n";
+		};
+		A1B2C3D4E5F6012345678922 /* Embed Kernarium Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Kernarium Frameworks";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/scripts/embed-kernarium-frameworks.sh\"\n";
 		};
 		BD38497B672A509E87DA2FD4 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1506,6 +1538,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBox/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = TVBox/TVBox.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1531,6 +1564,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBoxPad/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = TVBox/TVBox.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1556,6 +1590,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBox/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = TVBox/TVBox.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1693,6 +1728,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBoxPad/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = TVBox/TVBox.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
