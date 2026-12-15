@@ -1140,8 +1140,8 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM[ADB]: 等待 sys.boot_completed 超时，尝试继续安装")
             }
 
-            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=5，IPv4优先DNS+防QuickJS线程死锁）；未安装或旧版本则推送并覆盖安装
-            let expectedVersionCode = "versionCode=5"
+            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=6，内置 UDP 公共 DNS 兜底解决 Android 17 VM 无系统 DNS 问题）；未安装或旧版本则推送并覆盖安装
+            let expectedVersionCode = "versionCode=6"
             let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
             let verOutput = pkgOutput.contains("package:")
                 ? ((try? client.shell("dumpsys package com.tvbox.worker 2>&1 | grep -m1 versionCode")) ?? "")
@@ -1258,9 +1258,15 @@ final class LocalSpiderVMManager: NSObject {
                 defer { client.closeConnection(); cont.resume() }
                 do {
                     try client.connect()
-                    let cmd = "logcat -d -t 25 -s SpiderDebug:V System.err:V AndroidRuntime:E JSEngine:V QuickJS:V 2>&1"
+                    let cmd = "logcat -d -s System.err:V AndroidRuntime:E SpiderDebug:V 2>&1 | grep -E 'Exception|Error|Caused|SpiderJS|JSEngine|OkGo|JARHTTP|JARDNS|http' | tail -n 20"
                     let out = try client.shell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
-                    tvboxLog("SpiderVM[GuestLog:\(reason)]", out.isEmpty ? "(空)" : out)
+                    if out.isEmpty {
+                        tvboxLog("SpiderVM[GuestLog:\(reason)]: (无匹配异常行)")
+                    } else {
+                        for line in out.split(separator: "\n") {
+                            tvboxLog("SpiderVM[GuestErr]: \(line)")
+                        }
+                    }
                 } catch {
                     tvboxLog("SpiderVM[GuestLog:\(reason)] 抓取失败: \(error.localizedDescription)")
                 }

@@ -572,7 +572,11 @@ actor SourceService {
         let endpoint = "\(proxyUrl)/api/spider/\(method)"
         tvboxLog("Spider代理请求: \(method) -> \(endpoint)")
         tvboxLog("  参数: sourceKey=\(source.key), api=\(spiderApi.truncated(80)), ext=\(spiderExt.truncated(80))")
-        return try await net.postJSON(endpoint, body: body)
+        let resp = try await net.postJSON(endpoint, body: body)
+        if resp.isEmpty && method == "homeContent" && LocalSpiderVMManager.currentMode == .embeddedVM {
+            await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "homeContent=0B")
+        }
+        return resp
     }
 
     /// 将相对路径（如 `./dr/js/360影视.js`）基于配置地址展开为绝对 URL，自动处理中文/空格编码。
