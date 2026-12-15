@@ -167,6 +167,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 let sub = String(page.dropFirst("live_".count))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.applyPreviewLiveState(mode: sub) }
                 rootVC = vc
+            case "settings":
+                rootVC = SettingsViewController()
             default:
                 rootVC = HomeViewController()
             }

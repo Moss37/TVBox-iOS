@@ -551,7 +551,7 @@ final class HomeViewController: UIViewController {
         case 5: navigationController?.pushViewController(DriveViewController(), animated: true)       // 本地（存储空间）
         case 6: navigationController?.pushViewController(FavoritesViewController(), animated: true)   // 收藏
         case 7: navigationController?.pushViewController(PushViewController(), animated: true)        // 推送
-        case 8: pushWithBar(SettingsViewController())                                                 // 设置
+        case 8: navigationController?.pushViewController(SettingsViewController(), animated: true)    // 设置
         default: break
         }
     }
