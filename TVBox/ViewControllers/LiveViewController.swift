@@ -553,6 +553,7 @@ final class LiveViewController: UIViewController {
         groups = buildGroupsWithFavorites(from: ApiConfig.shared.liveChannelGroupList)
         groupTable.reloadData()
         channelTable.reloadData()
+        rebuildSettingGroups()
 
         let hasData = groups.contains { !$0.channels.isEmpty }
         emptyLabel.isHidden = hasData
@@ -756,7 +757,7 @@ final class LiveViewController: UIViewController {
     }
 
     private func restoreOrPlayFirst() {
-        guard let first = groups.first, !first.channels.isEmpty else {
+        guard groups.contains(where: { !$0.channels.isEmpty }) else {
             stopPlayback()
             return
         }
@@ -765,14 +766,14 @@ final class LiveViewController: UIViewController {
             play(groupIndex: found.g, channelIndex: found.c)
             return
         }
-        // 对齐安卓 initLiveState:跳过密码分组,取第一组第一个无密码频道
-        for (gi, g) in groups.enumerated() where !g.isPassword {
-            if let ci = g.channels.indices.first {
-                play(groupIndex: gi, channelIndex: ci)
-                return
-            }
+        // 对齐安卓 initLiveState:跳过空分组（如未收藏时的「收藏频道」）与密码分组，取第一组第一个可用频道
+        for (gi, g) in groups.enumerated() where !g.isPassword && !g.channels.isEmpty {
+            play(groupIndex: gi, channelIndex: 0)
+            return
         }
-        play(groupIndex: 0, channelIndex: 0)
+        if let firstNonEmpty = groups.firstIndex(where: { !$0.channels.isEmpty }) {
+            play(groupIndex: firstNonEmpty, channelIndex: 0)
+        }
     }
 
     private func findChannel(named name: String) -> (g: Int, c: Int)? {
@@ -885,6 +886,39 @@ final class LiveViewController: UIViewController {
         }
         view.setNeedsLayout()
         view.layoutIfNeeded()
+    }
+
+    func triggerRealLiveTest(action: String) {
+        reloadData()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self else { return }
+            switch action {
+            case "drawer":
+                self.epgMode = false
+                self.leftVisible = true
+                self.rightVisible = false
+                self.view.setNeedsLayout()
+            case "menu":
+                self.epgMode = false
+                self.leftVisible = false
+                self.rightVisible = true
+                self.selectSettingGroup(0)
+                self.view.setNeedsLayout()
+            case "scale":
+                self.epgMode = false
+                self.leftVisible = false
+                self.rightVisible = true
+                self.selectSettingGroup(1)
+                self.view.setNeedsLayout()
+            case "switchChannel":
+                // 真实切台到下一频道并显示频道信息条
+                if self.currentGroupIndex < self.groups.count, self.groups[self.currentGroupIndex].channels.count > 1 {
+                    self.play(groupIndex: self.currentGroupIndex, channelIndex: 1)
+                }
+            default:
+                break
+            }
+        }
     }
     #endif
 

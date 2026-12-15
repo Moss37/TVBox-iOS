@@ -171,6 +171,22 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 rootVC = vc
             case "push":
                 rootVC = PushViewController()
+            case "live_real":
+                let vc = LiveViewController()
+                let action = ProcessInfo.processInfo.environment["TVBOX_LIVE_ACTION"] ?? "play"
+                Task { @MainActor in
+                    let liveOpts = [
+                        LiveSourceOption(name: "综合", url: "http://193.123.86.190:14888/TV/iptv.php"),
+                        LiveSourceOption(name: "Kimentanm", url: "https://gh-proxy.com/raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u"),
+                        LiveSourceOption(name: "虎牙一起看", url: "https://sub.ottiptv.cc/huyayqk.m3u"),
+                        LiveSourceOption(name: "斗鱼一起看", url: "https://sub.ottiptv.cc/douyuyqk.m3u"),
+                        LiveSourceOption(name: "YY轮播", url: "https://sub.ottiptv.cc/yylunbo.m3u"),
+                    ]
+                    ApiConfig.shared.liveSourceOptions = liveOpts
+                    await ApiConfig.shared.loadSingleLiveSource(url: liveOpts[0].url)
+                    vc.triggerRealLiveTest(action: action)
+                }
+                rootVC = vc
             case "live":
                 let vc = LiveViewController()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { vc.applyPreviewLiveState(mode: "banner") }
