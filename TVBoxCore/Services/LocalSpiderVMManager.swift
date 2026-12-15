@@ -939,6 +939,9 @@ final class LocalSpiderVMManager: NSObject {
         }
         if backend.isRunLoopActive {
             lines.append("• 端口转发状态: \(backend.checkPortForwardsSummary())")
+            if let guestInfo = await probeGuestWorkerViaADB() {
+                lines.append("• Guest 实时状态: \(guestInfo)")
+            }
         }
         if fm.fileExists(atPath: sessionRecordURL.path),
            let record = try? String(contentsOf: sessionRecordURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1179,6 +1182,28 @@ final class LocalSpiderVMManager: NSObject {
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
         return false
+    }
+
+    /// 通过 vsock:5555 ADB 实时查询 Guest 内 worker 进程、9090 端口监听与网卡 IP，区分 Guest 故障与 libslirp 转发故障。
+    private func probeGuestWorkerViaADB() async -> String? {
+        guard let keyPair = try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory) else { return nil }
+        let fd = backend.connectVsock(port: 5555, timeoutMs: 500)
+        guard fd >= 0 else { return "vsock:5555 未连通" }
+        return await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let client = SpiderVMAdbClient(fd: fd, keyPair: keyPair)
+                defer { client.closeConnection() }
+                do {
+                    try client.connect()
+                    let cmd = "p=$(pidof com.tvbox.worker); t=$(grep -i 2382 /proc/net/tcp /proc/net/tcp6 2>/dev/null | wc -l); i=$(ip -4 addr show eth0 2>/dev/null | grep -oE 'inet [0-9.]+' | head -1); echo \"pid=${p:-none} listen9090=$t $i\""
+                    let out = try client.shell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
+                    tvboxLog("SpiderVM[Diag]: \(out)")
+                    cont.resume(returning: out)
+                } catch {
+                    cont.resume(returning: "ADB 失败: \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     private func probeHealth(timeout: TimeInterval) async -> Bool {
