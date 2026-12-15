@@ -824,11 +824,17 @@ final class LocalSpiderVMManager: NSObject {
 
     // MARK: - VM Lifecycle
 
-    /// 确保内置 Android 虚拟机处于运行就绪状态（支持按需懒启动与并发等待合并）。
+    /// 确保内置 Android 虚拟机处于运行就绪状态（支持按需懒启动、热拉活与并发等待合并）。
     func ensureRunning(timeout: TimeInterval = 60) async throws {
         if case .running = state {
             if await probeHealth(timeout: 2.0) {
                 return
+            }
+            if backend.isRunLoopActive {
+                tvboxLog("SpiderVM: /health 未响应但 Android 仍在运行，尝试通过 ADB 热拉活 WorkerService")
+                if await reviveWorkerServiceIfPossible() {
+                    return
+                }
             }
             tvboxLog("SpiderVM: 健康检查失败，尝试重启虚拟机")
             stop()
@@ -1076,7 +1082,8 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM[ADB]: 检测到已安装 com.tvbox.worker，跳过安装")
             }
 
-            // 3. 拉起 WorkerService（先用 LauncherActivity 解除 Android 14+ 后台前台服务限制，再拉起 WorkerService）
+            // 3. 加入电池优化白名单防止被系统/kernarium_reclaim_boot_apps 回收，再拉起 WorkerService
+            _ = try? client.shell("dumpsys deviceidle whitelist +com.tvbox.worker 2>&1; cmd appops set com.tvbox.worker RUN_IN_BACKGROUND allow 2>&1; cmd appops set com.tvbox.worker RUN_ANY_IN_BACKGROUND allow 2>&1")
             let actRes = (try? client.shell("am start -n com.tvbox.worker/.LauncherActivity 2>&1")) ?? ""
             tvboxLog("SpiderVM[ADB]: 启动 LauncherActivity: \(actRes.trimmingCharacters(in: .whitespacesAndNewlines))")
             let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService 2>&1 || am startservice -n com.tvbox.worker/.WorkerService 2>&1")
@@ -1121,6 +1128,27 @@ final class LocalSpiderVMManager: NSObject {
         #else
         return false
         #endif
+    }
+
+    /// 当 Android 虚拟机主循环存活但 WorkerService 被系统回收时，通过 vsock ADB 秒级热拉活。
+    private func reviveWorkerServiceIfPossible() async -> Bool {
+        guard let keyPair = try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory) else { return false }
+        let fd = backend.connectVsock(port: 5555, timeoutMs: 500)
+        guard fd >= 0 else { return false }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.provisionAndStartWorker(initialFD: fd, keyPair: keyPair)
+                cont.resume()
+            }
+        }
+        for _ in 0..<10 {
+            if await probeHealth(timeout: 1.0) {
+                tvboxLog("SpiderVM: WorkerService 热拉活成功 (http://127.0.0.1:\(Self.localPort)/health)")
+                return true
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        return false
     }
 
     private func probeHealth(timeout: TimeInterval) async -> Bool {
