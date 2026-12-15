@@ -5,7 +5,7 @@ actor SourceService {
     static let shared = SourceService()
     private let net = NetworkManager.shared
     /// 首页数据源切换/加载总超时(秒):超时直接抛失败,防止源或网关卡死时无限等待。
-    private static let homeLoadTimeout: TimeInterval = 30
+    private static let homeLoadTimeout: TimeInterval = 60
 
     private static func fmt(_ t: TimeInterval) -> String { String(format: "%.2f", t) }
 
