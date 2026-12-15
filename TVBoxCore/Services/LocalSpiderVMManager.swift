@@ -1084,12 +1084,17 @@ final class LocalSpiderVMManager: NSObject {
                 tvboxLog("SpiderVM[ADB]: 等待 sys.boot_completed 超时，尝试继续安装")
             }
 
-            // 2. 检查是否已安装 com.tvbox.worker；未安装则推送并重试安装直至 Success
+            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=2）；未安装或旧版本则推送并覆盖安装
+            let expectedVersionCode = "versionCode=2"
             let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
-            if !pkgOutput.contains("package:") {
+            let verOutput = pkgOutput.contains("package:")
+                ? ((try? client.shell("dumpsys package com.tvbox.worker 2>&1 | grep -m1 versionCode")) ?? "")
+                : ""
+            let needsInstall = !pkgOutput.contains("package:") || !verOutput.contains(expectedVersionCode)
+            if needsInstall {
                 if let apkURL = Bundle.main.url(forResource: "tvbox-worker", withExtension: "apk") {
                     let remoteAPK = "/data/local/tmp/tvbox-worker.apk"
-                    tvboxLog("SpiderVM[ADB]: 正在推送内置 tvbox-worker.apk -> \(remoteAPK)")
+                    tvboxLog("SpiderVM[ADB]: 正在推送内置 tvbox-worker.apk (\(expectedVersionCode)) -> \(remoteAPK)")
                     try client.push(localURL: apkURL, remotePath: remoteAPK)
                     var installed = false
                     for attempt in 1...6 {
@@ -1112,7 +1117,7 @@ final class LocalSpiderVMManager: NSObject {
                     return
                 }
             } else {
-                tvboxLog("SpiderVM[ADB]: 检测到已安装 com.tvbox.worker，跳过安装")
+                tvboxLog("SpiderVM[ADB]: 检测到已安装最新 com.tvbox.worker (\(expectedVersionCode))，跳过安装")
             }
 
             // 3. 禁止 Android Guest 自动息屏/Doze 休眠并将 com.tvbox.worker 加入白名单，防止无触摸操作后冻结导致 /health 超时
