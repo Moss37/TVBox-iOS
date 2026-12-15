@@ -249,13 +249,11 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         let api = try loadAPIIfNeeded()
         stop()
 
-        // 1. 内存与无头省电规划：限制运行时规划上限，开启页缓存回收，挂起 GPU 渲染
-        let planningLimitBytes = UInt64(config.ramMB + 256) * 1024 * 1024
+        // 1. 内存规划与页缓存回收（注意：不可在 run() 前调用 set_gpu_hold(1)，否则会拦截 Guest 启动）
+        let planningLimitBytes = UInt64(config.ramMB + 512) * 1024 * 1024
         api.pointee.set_memory_planning_limit?(planningLimitBytes)
         _ = api.pointee.set_page_cache_trimming?(1)
-        if config.headless {
-            _ = api.pointee.set_gpu_hold?(1)
-        }
+        _ = api.pointee.set_gpu_hold?(0)
         let selfCtx = Unmanaged.passUnretained(self).toOpaque()
         api.pointee.set_console_output_callback?(kernariumConsoleCallback, selfCtx)
 
@@ -345,7 +343,7 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
             boot.android_host_features = 0
             boot.android_camera_mode = UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED)
             boot.android_aot_disabled = 0
-            boot.android_root = 1
+            boot.android_root = 0
             boot.android_safe_mode = 0
 
             let rc = runFn(metalView, &boot)
