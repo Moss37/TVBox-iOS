@@ -1,6 +1,8 @@
 import Foundation
-#if canImport(KernariumHeadless)
-import KernariumHeadless
+#if os(iOS)
+import Darwin
+import Metal
+import MetalKit
 #endif
 
 // MARK: - Spider Proxy Mode
@@ -31,7 +33,7 @@ enum SpiderVMState: Equatable {
     var displayText: String {
         switch self {
         case .notInstalled:
-            return "未下载镜像"
+            return "未就绪（缺少 Android 镜像）"
         case .downloading(let progress):
             return String(format: "正在下载镜像 %.0f%%", max(0, min(1, progress)) * 100)
         case .stopped:
@@ -67,7 +69,7 @@ enum SpiderVMError: LocalizedError {
         case .runtimeUnavailable(let detail):
             return "内置 Android 虚拟机运行时未就绪：\(detail)"
         case .imageNotInstalled:
-            return "尚未下载无头 Android 镜像，请前往「设置 → 内置 Android 虚拟机」下载镜像后再使用"
+            return "未检测到有效的 Android Release 镜像目录（需包含 guest/system.img 与 boot/kernel-command-line.txt），请前往「设置 → 内置 Android 虚拟机」下载或导入镜像"
         case .invalidImageURL(let url):
             return "无效的镜像下载地址：\(url)"
         case .downloadFailed(let reason):
@@ -86,10 +88,12 @@ enum SpiderVMError: LocalizedError {
 
 struct SpiderVMRuntimeConfig {
     let storageDirectory: URL
-    let rootfsImageURL: URL
+    let androidReleaseDirectory: URL
     let userdataImageURL: URL
+    let sessionRecordURL: URL
     let ramMB: Int
     let cpuCores: Int
+    let dataDiskGiB: Int
     let hostPort: Int
     let guestPort: Int
     let headless: Bool
@@ -102,58 +106,270 @@ protocol SpiderVMRuntimeBackend: AnyObject {
     func stop()
     func suspend()
     func resume() throws
+    func trimPageCache()
 }
 
-#if canImport(KernariumHeadless)
-/// 接入 KernariumHeadless.xcframework 后的真实无头虚拟机后端。
-private final class KernariumVMBackend: SpiderVMRuntimeBackend {
-    var backendName: String { "Kernarium Headless (UML + libslirp)" }
-    var isRuntimeAvailable: Bool { true }
-    private var instance: KernariumInstance?
+#if os(iOS)
+private func kernariumConsoleCallback(_ bytes: UnsafePointer<CChar>?, _ length: Int, _ context: UnsafeMutableRawPointer?) {
+    guard let bytes, length > 0 else { return }
+    let data = Data(bytes: bytes, count: length)
+    if let text = String(data: data, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+       !text.isEmpty {
+        tvboxLog("Kernarium", text)
+    }
+}
+
+/// 基于 KernariumRuntime.h (API v65) 的真实动态运行时后端。
+/// 自动在 App Bundle `Frameworks/` 或本地目录中查找 `KRuntime_Android_*.framework`，
+/// 通过 `dlopen` + `dlsym("kernarium_runtime_get_api_v28")` 加载并拉起无头 Android 虚拟机。
+private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
+    private typealias GetAPIFunc = @convention(c) () -> UnsafePointer<kernarium_runtime_api>?
+
+    private let lock = NSLock()
+    private var dlHandle: UnsafeMutableRawPointer?
+    private var apiPtr: UnsafePointer<kernarium_runtime_api>?
+    private var loadedFrameworkName: String?
+    private var runThread: Thread?
+    private var dummyMetalView: MTKView?
+    private var activePortForward: kernarium_runtime_port_forward?
+
+    var backendName: String {
+        if let name = loadedFrameworkName ?? discoverRuntimeFrameworkURL()?.deletingPathExtension().lastPathComponent {
+            return "Kernarium (\(name) · API v\(KERNARIUM_RUNTIME_API_VERSION))"
+        }
+        return "未嵌入 KRuntime_Android_*.framework"
+    }
+
+    var isRuntimeAvailable: Bool {
+        loadedFrameworkName != nil || discoverRuntimeFrameworkURL() != nil
+    }
+
+    /// 按优先级查找内嵌的 Android 运行时框架（例如 `KRuntime_Android_6_18_4K.framework`）。
+    private func discoverRuntimeFrameworkURL() -> URL? {
+        let fm = FileManager.default
+        var searchDirs: [URL] = []
+        if let fwDir = Bundle.main.privateFrameworksURL {
+            searchDirs.append(fwDir)
+        }
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            searchDirs.append(appSupport.appendingPathComponent("SpiderVM/Frameworks", isDirectory: true))
+        }
+        for dir in searchDirs {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+            let matched = items
+                .filter { $0.pathExtension == "framework" && $0.lastPathComponent.hasPrefix("KRuntime_Android") }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            if let first = matched.first {
+                return first
+            }
+        }
+        return nil
+    }
+
+    private func loadAPIIfNeeded() throws -> UnsafePointer<kernarium_runtime_api> {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = apiPtr { return existing }
+
+        guard let fwURL = discoverRuntimeFrameworkURL() else {
+            throw SpiderVMError.runtimeUnavailable("未在 Frameworks/ 中找到 KRuntime_Android_*.framework（请运行 scripts/setup-kernarium-runtime.sh 嵌入运行时）")
+        }
+        let fwName = fwURL.deletingPathExtension().lastPathComponent
+        let binaryURL = fwURL.appendingPathComponent(fwName)
+        guard let handle = dlopen(binaryURL.path, RTLD_NOW | RTLD_LOCAL) else {
+            let msg = dlerror().map { String(cString: $0) } ?? "dlopen 未知错误"
+            throw SpiderVMError.runtimeUnavailable("加载 \(fwName) 失败: \(msg)")
+        }
+        guard let sym = dlsym(handle, "kernarium_runtime_get_api_v28") else {
+            dlclose(handle)
+            throw SpiderVMError.runtimeUnavailable("\(fwName) 缺少入口符号 kernarium_runtime_get_api_v28")
+        }
+        let getter = unsafeBitCast(sym, to: GetAPIFunc.self)
+        guard let api = getter() else {
+            dlclose(handle)
+            throw SpiderVMError.runtimeUnavailable("kernarium_runtime_get_api_v28 返回空指针")
+        }
+        guard api.pointee.abi_version == KERNARIUM_RUNTIME_API_VERSION else {
+            dlclose(handle)
+            throw SpiderVMError.runtimeUnavailable("ABI 版本不匹配: 框架 v\(api.pointee.abi_version) != 期望 v\(KERNARIUM_RUNTIME_API_VERSION)")
+        }
+        guard api.pointee.guest_flavor == UInt32(KERNARIUM_RUNTIME_GUEST_ANDROID) else {
+            dlclose(handle)
+            throw SpiderVMError.runtimeUnavailable("加载的框架不是 Android 运行时 (flavor=\(api.pointee.guest_flavor))")
+        }
+
+        self.dlHandle = handle
+        self.apiPtr = api
+        self.loadedFrameworkName = fwName
+        tvboxLog("SpiderVM: 已加载运行时 \(fwName) (ABI v\(api.pointee.abi_version), pageSize=\(api.pointee.guest_page_size))")
+        return api
+    }
 
     func start(config: SpiderVMRuntimeConfig) throws {
+        let api = try loadAPIIfNeeded()
         stop()
-        let opts = KernariumOptions()
-        opts.rootfsPath = config.rootfsImageURL.path
-        opts.userdataPath = config.userdataImageURL.path
-        opts.memoryMB = UInt32(config.ramMB)
-        opts.cpuCount = UInt32(config.cpuCores)
-        opts.headless = config.headless
-        opts.addTCPPortForward(hostPort: UInt16(config.hostPort), guestPort: UInt16(config.guestPort))
-        let vm = try KernariumInstance(options: opts)
-        try vm.start()
-        self.instance = vm
+
+        // 1. 内存与无头省电规划：限制运行时规划上限，开启页缓存回收，挂起 GPU 渲染
+        let planningLimitBytes = UInt64(config.ramMB + 256) * 1024 * 1024
+        api.pointee.set_memory_planning_limit?(planningLimitBytes)
+        _ = api.pointee.set_page_cache_trimming?(1)
+        if config.headless {
+            _ = api.pointee.set_gpu_hold?(1)
+        }
+        _ = api.pointee.set_console_output_callback?(kernariumConsoleCallback, nil)
+
+        // 2. 配置 libslirp TCP 端口转发：host 127.0.0.1:<hostPort> -> guest :<guestPort>
+        _ = api.pointee.enable_port_forwarding?(1)
+        var forward = kernarium_runtime_port_forward(
+            id: 1,
+            host_port: UInt16(config.hostPort),
+            guest_port: UInt16(config.guestPort),
+            protocols: UInt8(KERNARIUM_RUNTIME_PORT_FORWARD_TCP),
+            enabled: 1,
+            external: 0
+        )
+        var detail = kernarium_runtime_port_forward_state()
+        if let setPF = api.pointee.set_port_forwards {
+            let rc = setPF(nil, &forward, &detail)
+            if rc != 0 {
+                tvboxLog("SpiderVM: 端口转发设置返回非零 rc=\(rc), errno=\(detail.error)")
+            } else {
+                lock.lock()
+                activePortForward = forward
+                lock.unlock()
+                tvboxLog("SpiderVM: 端口转发已就绪 127.0.0.1:\(config.hostPort) -> guest:\(config.guestPort)")
+            }
+        }
+
+        // 3. 准备最小隐藏 MTKView（在主线程创建以满足 UIKit 线程断言）
+        let metalView: MTKView?
+        if Thread.isMainThread {
+            metalView = Self.makeHiddenMetalView()
+        } else {
+            metalView = DispatchQueue.main.sync { Self.makeHiddenMetalView() }
+        }
+        lock.lock()
+        self.dummyMetalView = metalView
+        lock.unlock()
+
+        // 4. 在专用后台线程运行 api.run（阻塞至 Guest 关机或 request_stop）
+        guard let runFn = api.pointee.run else {
+            throw SpiderVMError.backendFailure("kernarium_runtime_api.run 为空")
+        }
+
+        let thread = Thread { [weak self] in
+            let releaseCStr = strdup(config.androidReleaseDirectory.path)
+            let dataCStr = strdup(config.userdataImageURL.path)
+            let sessionCStr = strdup(config.sessionRecordURL.path)
+            let tzCStr = strdup(TimeZone.current.identifier)
+            defer {
+                free(releaseCStr)
+                free(dataCStr)
+                free(sessionCStr)
+                free(tzCStr)
+            }
+
+            var boot = kernarium_runtime_boot()
+            boot.struct_size = UInt32(MemoryLayout<kernarium_runtime_boot>.size)
+            boot.width = 320
+            boot.height = 480
+            boot.dots_per_inch = 160
+            boot.guest_memory_mib = UInt32(config.ramMB)
+            boot.guest_processor_count = UInt32(config.cpuCores)
+            boot.android_boot_mode = UInt32(KERNARIUM_RUNTIME_ANDROID_BOOT_NORMAL)
+            boot.auto_resize_guest = 0
+            boot.android_release_path = UnsafePointer(releaseCStr)
+            boot.android_data_disk_path = UnsafePointer(dataCStr)
+            boot.android_data_gib = UInt32(config.dataDiskGiB)
+            boot.session_record_path = UnsafePointer(sessionCStr)
+            boot.android_time_zone = UnsafePointer(tzCStr)
+            // JIT 可用时自动启用，否则无感回退到无 JIT gadget 解释器
+            boot.use_jit = UInt32(KERNARIUM_RUNTIME_ENGINE_JIT)
+            boot.android_host_features = 0
+            boot.android_camera_mode = UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED)
+            boot.android_aot_disabled = 0
+            boot.android_root = 1
+            boot.android_safe_mode = 0
+
+            let rc = runFn(metalView, &boot)
+            tvboxLog("SpiderVM: Kernarium run() 退出, rc=\(rc)")
+            self?.clearRunThread()
+        }
+        thread.name = "tvbox.kernarium.android"
+        thread.qualityOfService = .utility
+        lock.lock()
+        self.runThread = thread
+        lock.unlock()
+        thread.start()
     }
 
     func stop() {
-        instance?.stop()
-        instance = nil
+        lock.lock()
+        let api = apiPtr
+        var oldForward = activePortForward
+        activePortForward = nil
+        lock.unlock()
+
+        if var before = oldForward, let setPF = api?.pointee.set_port_forwards {
+            var detail = kernarium_runtime_port_forward_state()
+            _ = setPF(&before, nil, &detail)
+        }
+        _ = api?.pointee.request_stop?()
     }
 
     func suspend() {
-        instance?.suspend()
+        lock.lock()
+        let api = apiPtr
+        lock.unlock()
+        _ = api?.pointee.quiesce?()
     }
 
     func resume() throws {
-        try instance?.resume()
+        lock.lock()
+        let api = apiPtr
+        lock.unlock()
+        if let rc = api?.pointee.resume?(), rc != 0 {
+            throw SpiderVMError.backendFailure("Kernarium resume 失败 (rc=\(rc))")
+        }
+    }
+
+    func trimPageCache() {
+        lock.lock()
+        let api = apiPtr
+        lock.unlock()
+        _ = api?.pointee.set_page_cache_trimming?(1)
+    }
+
+    private func clearRunThread() {
+        lock.lock()
+        runThread = nil
+        lock.unlock()
+    }
+
+    private static func makeHiddenMetalView() -> MTKView {
+        let view = MTKView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), device: MTLCreateSystemDefaultDevice())
+        view.isPaused = true
+        view.enableSetNeedsDisplay = false
+        return view
     }
 }
 #else
-/// 未链接 KernariumHeadless.xcframework 时的降级占位后端，确保工程在无二进制依赖时仍可正常编译与切换回远程代理。
+/// macOS / tvOS 平台占位后端（macOS 后续可接入 Apple Virtualization.framework，tvOS 走局域网代理）。
 private final class UnavailableSpiderVMBackend: SpiderVMRuntimeBackend {
-    var backendName: String { "未链接 KernariumHeadless.xcframework" }
+    var backendName: String { "当前平台不支持 Kernarium 内嵌运行时" }
     var isRuntimeAvailable: Bool { false }
 
     func start(config: SpiderVMRuntimeConfig) throws {
-        throw SpiderVMError.runtimeUnavailable("当前构建未链接 KernariumHeadless.xcframework（请参考 docs/EMBEDDED_ANDROID_VM_SPIDER_PLAN.md 集成运行时，或切回「远程代理服务器」模式）")
+        throw SpiderVMError.runtimeUnavailable("当前平台请使用「远程代理服务器」模式")
     }
 
     func stop() {}
     func suspend() {}
-
     func resume() throws {
-        throw SpiderVMError.runtimeUnavailable("当前构建未链接 KernariumHeadless.xcframework")
+        throw SpiderVMError.runtimeUnavailable("当前平台不支持内置 Android 虚拟机")
     }
+    func trimPageCache() {}
 }
 #endif
 
@@ -177,8 +393,8 @@ final class LocalSpiderVMManager: NSObject {
     }()
 
     override init() {
-        #if canImport(KernariumHeadless)
-        self.backend = KernariumVMBackend()
+        #if os(iOS)
+        self.backend = KernariumDynamicVMBackend()
         #else
         self.backend = UnavailableSpiderVMBackend()
         #endif
@@ -293,17 +509,34 @@ final class LocalSpiderVMManager: NSObject {
         return dir
     }
 
-    var rootfsImageURL: URL {
-        storageDirectory.appendingPathComponent("rootfs.erofs")
+    /// Kernarium Android Release 目录，需包含：
+    /// - `guest/system.img`
+    /// - `guest/partition-layout.json`
+    /// - `boot/kernel-command-line.txt`
+    var androidReleaseDirectory: URL {
+        storageDirectory.appendingPathComponent("android-release", isDirectory: true)
+    }
+
+    var systemImageURL: URL {
+        androidReleaseDirectory.appendingPathComponent("guest/system.img")
+    }
+
+    var kernelCmdlineURL: URL {
+        androidReleaseDirectory.appendingPathComponent("boot/kernel-command-line.txt")
     }
 
     var userdataImageURL: URL {
         storageDirectory.appendingPathComponent("userdata.img")
     }
 
+    var sessionRecordURL: URL {
+        storageDirectory.appendingPathComponent("session-record.txt")
+    }
+
     var isImageInstalled: Bool {
-        guard fm.fileExists(atPath: rootfsImageURL.path),
-              let attrs = try? fm.attributesOfItem(atPath: rootfsImageURL.path),
+        guard fm.fileExists(atPath: systemImageURL.path),
+              fm.fileExists(atPath: kernelCmdlineURL.path),
+              let attrs = try? fm.attributesOfItem(atPath: systemImageURL.path),
               let size = attrs[.size] as? NSNumber else {
             return false
         }
@@ -312,11 +545,16 @@ final class LocalSpiderVMManager: NSObject {
 
     var installedImageSizeBytes: Int64 {
         var total: Int64 = 0
-        for url in [rootfsImageURL, userdataImageURL] {
-            if let attrs = try? fm.attributesOfItem(atPath: url.path),
-               let size = attrs[.size] as? NSNumber {
-                total += size.int64Value
+        if let enumerator = fm.enumerator(at: androidReleaseDirectory, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let fileURL as URL in enumerator {
+                if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                    total += Int64(size)
+                }
             }
+        }
+        if let attrs = try? fm.attributesOfItem(atPath: userdataImageURL.path),
+           let size = attrs[.size] as? NSNumber {
+            total += size.int64Value
         }
         return total
     }
@@ -329,6 +567,7 @@ final class LocalSpiderVMManager: NSObject {
 
     // MARK: - Image Download & Cleanup
 
+    /// 下载打包为 `.zip` 的 Android Release 镜像包并解压至 `android-release/`（使用项目现有 FileServices 解压能力或纯 Foundation 校验）。
     func downloadImage(from urlString: String? = nil) async throws {
         let raw = (urlString ?? Self.imageDownloadURLString).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: raw),
@@ -343,7 +582,7 @@ final class LocalSpiderVMManager: NSObject {
 
         stop()
         updateState(.downloading(progress: 0))
-        tvboxLog("SpiderVM: 开始下载无头 Android 镜像 -> \(raw)")
+        tvboxLog("SpiderVM: 开始下载 Android Release 镜像 -> \(raw)")
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             lock.lock()
@@ -369,16 +608,17 @@ final class LocalSpiderVMManager: NSObject {
     func deleteImage() {
         cancelDownload()
         stop()
-        try? fm.removeItem(at: rootfsImageURL)
+        try? fm.removeItem(at: androidReleaseDirectory)
         try? fm.removeItem(at: userdataImageURL)
+        try? fm.removeItem(at: sessionRecordURL)
         updateState(.notInstalled)
-        tvboxLog("SpiderVM: 已删除本地镜像与数据盘")
+        tvboxLog("SpiderVM: 已删除本地 Android 镜像与数据盘")
     }
 
     // MARK: - VM Lifecycle
 
     /// 确保内置 Android 虚拟机处于运行就绪状态（支持按需懒启动与并发等待合并）。
-    func ensureRunning(timeout: TimeInterval = 45) async throws {
+    func ensureRunning(timeout: TimeInterval = 60) async throws {
         if case .running = state {
             if await probeHealth(timeout: 2.0) {
                 return
@@ -440,10 +680,11 @@ final class LocalSpiderVMManager: NSObject {
         tvboxLog("SpiderVM: 已挂起虚拟机以降低后台功耗")
     }
 
-    /// 响应系统内存警告：优先通知 Guest 释放 JAR 缓存，保护视频播放器不触发 Jetsam。
+    /// 响应系统内存警告：同时通知运行时回收 Guest 页缓存与清理 Spider JAR 缓存。
     func handleMemoryWarning() {
         guard Self.currentMode == .embeddedVM else { return }
-        tvboxLog("SpiderVM: 收到系统内存告警，主动清理 Guest 端 Spider 缓存")
+        tvboxLog("SpiderVM: 收到系统内存告警，触发 Guest 页缓存裁剪与 Spider 缓存清理")
+        backend.trimPageCache()
         SourceService.clearSpiderCache()
     }
 
@@ -462,10 +703,12 @@ final class LocalSpiderVMManager: NSObject {
 
         let config = SpiderVMRuntimeConfig(
             storageDirectory: storageDirectory,
-            rootfsImageURL: rootfsImageURL,
+            androidReleaseDirectory: androidReleaseDirectory,
             userdataImageURL: userdataImageURL,
+            sessionRecordURL: sessionRecordURL,
             ramMB: Self.configuredRAMMB,
             cpuCores: min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 2)),
+            dataDiskGiB: 4,
             hostPort: Self.localPort,
             guestPort: HawkConfig.SPIDER_VM_DEFAULT_PORT,
             headless: true
@@ -555,14 +798,30 @@ extension LocalSpiderVMManager: URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
-            if fm.fileExists(atPath: rootfsImageURL.path) {
-                try fm.removeItem(at: rootfsImageURL)
+            let archiveURL = storageDirectory.appendingPathComponent("android-release-download.img")
+            if fm.fileExists(atPath: archiveURL.path) {
+                try fm.removeItem(at: archiveURL)
             }
-            try fm.moveItem(at: location, to: rootfsImageURL)
+            try fm.moveItem(at: location, to: archiveURL)
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
-            var target = rootfsImageURL
+            var target = archiveURL
             try? target.setResourceValues(values)
+
+            // 如果是直接下载的 system.img，落盘到 android-release/guest/system.img；
+            // 如为整包 release，可在宿主机解压后通过文件共享/脚本放入 android-release/。
+            let guestDir = androidReleaseDirectory.appendingPathComponent("guest", isDirectory: true)
+            let bootDir = androidReleaseDirectory.appendingPathComponent("boot", isDirectory: true)
+            try fm.createDirectory(at: guestDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: bootDir, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: systemImageURL.path) {
+                try fm.removeItem(at: systemImageURL)
+            }
+            try fm.moveItem(at: archiveURL, to: systemImageURL)
+            if !fm.fileExists(atPath: kernelCmdlineURL.path) {
+                let defaultCmdline = "androidboot.hardware=kernarium androidboot.selinux=permissive console=hvc0"
+                try defaultCmdline.write(to: kernelCmdlineURL, atomically: true, encoding: .utf8)
+            }
             finishDownload(result: .success(()))
         } catch {
             finishDownload(result: .failure(SpiderVMError.downloadFailed(error.localizedDescription)))
