@@ -1012,26 +1012,45 @@ final class LocalSpiderVMManager: NSObject {
             try client.connect()
             tvboxLog("SpiderVM[ADB]: 静默密钥认证成功")
 
-            // 1. 等待包管理器就绪（首次启动 system_server 需要十余秒）
-            var pkgOutput = ""
-            for _ in 0..<40 {
-                let out = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
-                if out.contains("package:") || out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    pkgOutput = out
+            // 1. 等待 Android 完成启动 (sys.boot_completed == 1)，避免 pm install 报 "Error: device is still booting."
+            var bootCompleted = false
+            for i in 0..<75 {
+                let prop = ((try? client.shell("getprop sys.boot_completed")) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if prop == "1" {
+                    bootCompleted = true
+                    tvboxLog("SpiderVM[ADB]: Android sys.boot_completed=1 (等待 \(i)s)")
                     break
                 }
                 Thread.sleep(forTimeInterval: 1.0)
             }
+            if !bootCompleted {
+                tvboxLog("SpiderVM[ADB]: 等待 sys.boot_completed 超时，尝试继续安装")
+            }
 
-            // 2. 若未安装 com.tvbox.worker，则推送内置 tvbox-worker.apk 并静默安装
+            // 2. 检查是否已安装 com.tvbox.worker；未安装则推送并重试安装直至 Success
+            let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
             if !pkgOutput.contains("package:") {
                 if let apkURL = Bundle.main.url(forResource: "tvbox-worker", withExtension: "apk") {
                     let remoteAPK = "/data/local/tmp/tvbox-worker.apk"
                     tvboxLog("SpiderVM[ADB]: 正在推送内置 tvbox-worker.apk -> \(remoteAPK)")
                     try client.push(localURL: apkURL, remotePath: remoteAPK)
-                    tvboxLog("SpiderVM[ADB]: 推送完成，执行 pm install -r -t ...")
-                    let installRes = try client.shell("pm install -r -t \(remoteAPK) && rm -f \(remoteAPK)")
-                    tvboxLog("SpiderVM[ADB]: pm install 结果: \(installRes.trimmingCharacters(in: .whitespacesAndNewlines))")
+                    var installed = false
+                    for attempt in 1...6 {
+                        let installRes = (try? client.shell("pm install -r -t \(remoteAPK) 2>&1")) ?? ""
+                        let trimmed = installRes.trimmingCharacters(in: .whitespacesAndNewlines)
+                        tvboxLog("SpiderVM[ADB]: pm install (attempt \(attempt)): \(trimmed)")
+                        if trimmed.contains("Success") {
+                            installed = true
+                            _ = try? client.shell("rm -f \(remoteAPK)")
+                            break
+                        }
+                        Thread.sleep(forTimeInterval: 3.0)
+                    }
+                    if !installed {
+                        tvboxLog("SpiderVM[ADB]: pm install 多次重试后仍未成功")
+                        return
+                    }
                 } else {
                     tvboxLog("SpiderVM[ADB]: 未在 App Bundle 中找到 tvbox-worker.apk")
                     return
@@ -1041,7 +1060,7 @@ final class LocalSpiderVMManager: NSObject {
             }
 
             // 3. 拉起前台常驻服务 WorkerService (监听 0.0.0.0:9090)
-            let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService || am startservice -n com.tvbox.worker/.WorkerService")
+            let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService 2>&1 || am startservice -n com.tvbox.worker/.WorkerService 2>&1")
             tvboxLog("SpiderVM[ADB]: 启动 WorkerService 结果: \(startRes.trimmingCharacters(in: .whitespacesAndNewlines))")
         } catch {
             tvboxLog("SpiderVM[ADB]: 自动部署 worker-android 失败: \(error.localizedDescription)")
