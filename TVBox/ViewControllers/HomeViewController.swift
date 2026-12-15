@@ -35,82 +35,64 @@ final class HomeViewController: UIViewController {
         b.contentHorizontalAlignment = .left
         b.setTitle("TVBox", for: .normal)
         b.setTitleColor(.white, for: .normal)
-        b.titleLabel?.font = .systemFont(ofSize: 18, weight: .bold)
-        b.setImage(UIImage(systemName: "chevron.down"), for: .normal)
-        b.tintColor = UIColor.white.withAlphaComponent(0.5)
-        b.semanticContentAttribute = .forceRightToLeft
-        // ⚠️ 别在这里 addTarget:存储属性的初始化闭包里没有实例 self,`self` 会被解析成
-        // `HomeViewController.self`(元类型),点按时等于给类对象发 switchSource → 直接崩。
-        // 事件绑定放到 viewDidLoad 里做。
+        b.titleLabel?.font = .systemFont(ofSize: 19, weight: .bold)
+        b.titleLabel?.lineBreakMode = .byTruncatingTail
         return b
     }()
 
-    /// 右上角实时时钟(对齐安卓首页 SimpleDateFormat("yyyy/MM/dd HH:mm"),每秒刷新)
+    /// 右上角实时时钟（对齐影视仓 `yyyy年MM月dd日 HH:mm:ss`，每秒刷新）
     private let clockLabel: UILabel = {
         let l = UILabel()
         l.textColor = .white
-        l.font = .monospacedDigitSystemFont(ofSize: 22, weight: .regular)
+        l.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
         l.textAlignment = .right
         return l
     }()
 
     private let categoryBar: UICollectionView = {
         let l = UICollectionViewFlowLayout(); l.scrollDirection = .horizontal
-        l.minimumInteritemSpacing = 0; l.minimumLineSpacing = 0
-        l.sectionInset = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        l.minimumInteritemSpacing = 4; l.minimumLineSpacing = 4
+        l.sectionInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: l)
-        // 吸顶那一行,底必须不透明:折叠后列表内容与导航行都要从它底下穿过去,透明会露出海报。
-        cv.backgroundColor = UIColor(hex: "0d0d1a"); cv.showsHorizontalScrollIndicator = false
-        // 横屏刘海在左时默认会自动加安全区内边距,把首项顶出大段空白;忽略安全区,内容直接靠边。
+        cv.backgroundColor = .black; cv.showsHorizontalScrollIndicator = false
         cv.contentInsetAdjustmentBehavior = .never
         cv.register(CategoryPillCell.self, forCellWithReuseIdentifier: "c")
         return cv
     }()
 
-    // ③ 导航行(历史/直播/搜索/配置/线路/推送/收藏/设置):横向滚动 + 靠左排列的圆角框
+    // ③ 导航行(历史/直播/搜索/配置/线路/本地/收藏/推送/设置):对齐影视仓 9 按钮圆角深灰块
     private let navScroll: UIScrollView = {
         let s = UIScrollView()
         s.showsHorizontalScrollIndicator = false
-        // 底同样不透明:这一行藏起来之前,列表要从它底下滑过去。
-        s.backgroundColor = UIColor(hex: "0d0d1a")
-        // 同分类条:忽略安全区,导航行内容直接靠边。
+        s.backgroundColor = .black
         s.contentInsetAdjustmentBehavior = .never
         return s
     }()
     private let navStack: UIStackView = {
         let s = UIStackView()
         s.axis = .horizontal
-        s.spacing = 16
+        s.spacing = 8
         s.alignment = .center
         return s
     }()
     private let navSpecs: [(icon: String, title: String)] = [
         ("clock.arrow.circlepath", "历史"),
-        ("dot.radiowaves.left.and.right", "直播"),
+        ("play.tv", "直播"),
         ("magnifyingglass", "搜索"),
-        ("slider.horizontal.3", "配置"),    // 配置地址列表管理弹窗
-        ("network", "线路"),                // 多仓线路切换弹窗
-        ("paperplane.fill", "推送"),
-        ("star", "收藏"),
+        ("house", "配置"),
+        ("arrow.triangle.2.circlepath", "线路"),
+        ("folder", "本地"),
+        ("heart", "收藏"),
+        ("bolt.fill", "推送"),
         ("gearshape", "设置"),
     ]
 
     private let collectionView: UICollectionView = {
         let l = UICollectionViewFlowLayout()
-        l.minimumInteritemSpacing = 12; l.minimumLineSpacing = 20
-        // bottom 只留一行呼吸位:早先的 120 是给底部 TabBar 让位的,而 MainTabBarController 已删除,
-        // 首页底部现在什么都没有,那 120 就成了纯空白 —— 横屏机身高度才 390 上下,尾部空掉近三分之一。
-        // home 指示器的 21pt 不用自己算:竖向滚动的 collectionView 会把纵向安全区自动并进
-        // adjustedContentInset(所以下面 contentOffset 复位也用 adjustedContentInset.top)。
-        l.sectionInset = UIEdgeInsets(top: 14, left: 14, bottom: 24, right: 14)
+        l.minimumInteritemSpacing = 12; l.minimumLineSpacing = 14
+        l.sectionInset = UIEdgeInsets(top: 10, left: 20, bottom: 20, right: 20)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: l)
         cv.backgroundColor = .clear; cv.register(VodCardCell.self, forCellWithReuseIdentifier: "v")
-        // 竖向滚动条贴屏幕右边缘。默认 automaticallyAdjustsScrollIndicatorInsets = true 会替
-        // 指示条补上安全区内边距,本 App 只支持横屏,刘海/灵动岛机型横屏时左右安全区各 44~59pt,
-        // 于是滚动条被推进来压在最后一列卡片上 —— 而卡片是按满宽排的:竖向滚动的 collectionView
-        // 不会把「横向」安全区计入 contentInset(.automatic 等同 .scrollableAxes,只管可滚动方向),
-        // 一边让、一边不让,就错开了。关掉自动补偿,指示条只认我们显式设的 insets
-        // (top 在 viewDidLayoutSubviews 里给顶栏三段让位)。
         cv.automaticallyAdjustsScrollIndicatorInsets = false
         return cv
     }()
@@ -151,15 +133,15 @@ final class HomeViewController: UIViewController {
     private let clockFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "yyyy/MM/dd HH:mm"   // 对齐安卓首页时钟(无星期)
+        f.dateFormat = "yyyy年MM月dd日 HH:mm:ss"   // 对齐影视仓顶部时钟格式
         return f
     }()
 
     // MARK: - 折叠顶栏
 
-    private let headerH: CGFloat = 54
-    private let categoryH: CGFloat = 40
-    private let navH: CGFloat = 74
+    private let headerH: CGFloat = 38
+    private let categoryH: CGFloat = 34
+    private let navH: CGFloat = 54
     /// 可折叠高度 = 顶栏(源名+时钟) + 导航行(历史/直播/搜索…)。
     /// 分类条(主页/电影/剧集…)不参与折叠:滑到安全区顶端后吸住,导航行缩到它背后。
     private var collapsibleH: CGFloat { headerH + navH }
@@ -174,9 +156,9 @@ final class HomeViewController: UIViewController {
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
-        view.backgroundColor = UIColor(hex: "0d0d1a")
+        view.backgroundColor = .black
 
-        headerBar.backgroundColor = UIColor(hex: "0d0d1a")
+        headerBar.backgroundColor = .black
         headerBar.addSubview(sourceBtn)
         sourceBtn.addTarget(self, action: #selector(switchSource), for: .touchUpInside)
         headerBar.addSubview(clockLabel)
@@ -273,7 +255,7 @@ final class HomeViewController: UIViewController {
             armHomeTimeout()
             if switchOverlay == nil {
                 let overlay = UIView()
-                overlay.backgroundColor = UIColor(hex: "0d0d1a").withAlphaComponent(0.88)
+                overlay.backgroundColor = UIColor.black.withAlphaComponent(0.88)
                 // 遮罩可能在 0×0 时加入;autoresizing 跟随父视图撑大(与 Mac 同款修法,不依赖 viewDidLayoutSubviews)。
                 overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 let spin = UIActivityIndicatorView(style: .large)
@@ -488,29 +470,37 @@ final class HomeViewController: UIViewController {
     /// 单独抽出来是因为滑动时每帧都要调,不能走 `setNeedsLayout` —— 那会连带重排整个网格。
     private func layoutHeaderStack() {
         let top = view.safeAreaInsets.top
+        let side = max(20, max(view.safeAreaInsets.left, view.safeAreaInsets.right))
         let W = view.bounds.width
         let dy = collapsed
 
         headerBar.frame = CGRect(x: 0, y: top - dy, width: W, height: headerH)
-        sourceBtn.frame = CGRect(x: 16, y: 9, width: min(320, W - 32 - 240), height: 36)
-        clockLabel.frame = CGRect(x: W - 16 - 240, y: 7, width: 240, height: 40)
+        let clockW: CGFloat = 220
+        sourceBtn.frame = CGRect(x: side, y: 4, width: max(120, W - side * 2 - clockW - 12), height: headerH - 8)
+        clockLabel.frame = CGRect(x: W - side - clockW, y: 4, width: clockW, height: headerH - 8)
 
         // 分类条:跟着顶栏上移,顶到安全区顶端就吸住不再动。
         categoryBar.frame = CGRect(x: 0, y: max(top, top + headerH - dy), width: W, height: categoryH)
+        if let catLay = categoryBar.collectionViewLayout as? UICollectionViewFlowLayout,
+           catLay.sectionInset.left != side {
+            catLay.sectionInset = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
+            catLay.invalidateLayout()
+        }
 
-        // 导航行:始终按完整 dy 平移,于是 dy 走满 collapsibleH 时它的底边正好退到
-        // 分类条底边(top + categoryH),整条缩在不透明的分类条背后。
+        // 导航行:始终按完整 dy 平移
         navScroll.frame = CGRect(x: 0, y: top + headerH + categoryH - dy, width: W, height: navH)
         let chipsW = navStack.arrangedSubviews.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width }
         let spacingW = CGFloat(max(0, navStack.arrangedSubviews.count - 1)) * navStack.spacing
         let stackW = chipsW + spacingW
-        let chipH: CGFloat = 52
-        navStack.frame = CGRect(x: 16, y: (navH - chipH) / 2, width: stackW, height: chipH)
-        navScroll.contentSize = CGSize(width: 16 + stackW + 16, height: navH)
+        let chipH: CGFloat = 42
+        navStack.frame = CGRect(x: side, y: (navH - chipH) / 2, width: stackW, height: chipH)
+        navScroll.contentSize = CGSize(width: side + stackW + side, height: navH)
 
-        // 渐隐分两段:顶栏在前 headerH 里隐掉,导航行在分类条吸顶之后的 navH 里隐掉。
-        // 安全区顶端不为 0 时(如竖屏刘海机),纯平移会让它们停在吸顶行上方露一角;
-        // alpha 归零后 UIKit 也不再把点击派发给它们,藏起来的导航按钮不会被误触。
+        if let gridLay = collectionView.collectionViewLayout as? UICollectionViewFlowLayout,
+           gridLay.sectionInset.left != side {
+            gridLay.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+        }
+
         headerBar.alpha = 1 - min(1, max(0, dy / headerH))
         navScroll.alpha = 1 - min(1, max(0, (dy - headerH) / navH))
     }
@@ -553,19 +543,24 @@ final class HomeViewController: UIViewController {
 
     @objc private func navTapped(_ sender: UIButton) {
         switch sender.tag {
-        case 0: pushWithBar(HistoryViewController())          // 历史(需系统导航栏标题)
-        case 1: navigationController?.pushViewController(LiveViewController(), animated: true)   // 直播(自管导航栏)
-        case 2: navigationController?.pushViewController(SearchViewController(), animated: true) // 搜索(自管导航栏)
-        case 3: showConfigManage()                            // 配置:api_history 地址列表管理弹窗
-        case 4: showRoutePicker()                             // 线路:多仓 name 列表,选中切换
-        case 5:                                                // 推送(安卓 PushActivity 网页推送,手机版未接入)
+        case 0: pushWithBar(HistoryViewController())          // 历史
+        case 1: navigationController?.pushViewController(LiveViewController(), animated: true)   // 直播
+        case 2: navigationController?.pushViewController(SearchViewController(), animated: true) // 搜索
+        case 3: showConfigManage()                            // 配置
+        case 4: showRoutePicker()                             // 线路
+        case 5:                                               // 本地
+            let localBean = SourceBean(key: "csp_Local", name: "本地文件", api: "csp_Local", type: 3)
+            navigationController?.pushViewController(
+                CategoryListViewController(source: localBean, tid: "", title: "本地文件"),
+                animated: true)
+        case 6: pushWithBar(FavoritesViewController())        // 收藏
+        case 7:                                               // 推送
             let alert = UIAlertController(title: "网页推送",
                                          message: "电视盒子的「推送」是在网关网页里把链接推送到设备上播放的玩法;手机版暂未接入。",
                                          preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "知道了", style: .default))
             present(alert, animated: true)
-        case 6: pushWithBar(FavoritesViewController())        // 收藏(需系统导航栏标题)
-        case 7: pushWithBar(SettingsViewController())         // 设置(共享设置页,安卓风分组;需系统导航栏标题)
+        case 8: pushWithBar(SettingsViewController())         // 设置
         default: break
         }
     }
@@ -607,13 +602,13 @@ final class HomeViewController: UIViewController {
 
     private func videos() -> [Movie.Video] { currentSortId == "home" ? homeVideos : categoryVideos }
 
-    /// 5 列网格宽度,对齐安卓 TVBoxOS `isBaseOnWidth() ? 5 : 6`(横屏取 5)
+    /// 5 列海报网格尺寸（对齐影视仓 423:554 ≈ 1:1.31 比例）
     private func gridItemSize() -> CGSize {
         let lay = collectionView.collectionViewLayout as! UICollectionViewFlowLayout
         let width = collectionView.bounds.width - lay.sectionInset.left - lay.sectionInset.right
                     - 4 * lay.minimumInteritemSpacing
-        let w = width / 5
-        return CGSize(width: w, height: w * 1.75)
+        let w = floor(max(60, width / 5))
+        return CGSize(width: w, height: floor(w * 1.31))
     }
 
     func refreshSourceName() {
@@ -1107,32 +1102,26 @@ extension HomeViewController: UICollectionViewDelegate, UICollectionViewDataSour
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
         if cv == collectionView { return gridItemSize() }
         guard cv == categoryBar, indexPath.item < sorts.count else { return .zero }
-        // 纯文字标签:以「选中(粗体)」度量取宽,避免选中态切换时布局跳动
         let name = sorts[indexPath.item].name as NSString
-        let font = UIFont.systemFont(ofSize: 20, weight: .bold)
+        let font = UIFont.systemFont(ofSize: 15, weight: .bold)
         let textWidth = name.size(withAttributes: [.font: font]).width
-        return CGSize(width: max(72, ceil(textWidth) + 36), height: 40)
+        return CGSize(width: max(54, ceil(textWidth) + 26), height: categoryH)
     }
 }
 
-// MARK: - Category Text Cell(选中=青底白字粗体,未选中=无底 + 半透明白 0.6)
+// MARK: - Category Text Cell(选中=影视仓青蓝 #0980A8 圆角胶囊 + 白字粗体,未选中=无底灰白字)
 
 private final class CategoryPillCell: UICollectionViewCell {
-    /// 选中态:青色(#00E5FF)圆角底 + 白字粗体;未选中:无底 + 60% 白常规字重。
-    /// 注:白字压在这么亮的青底上对比度只有约 1.6:1,真机上会显得发飘;
-    /// 想让白字达到 WCAG AA(4.5:1),把 selectedBG 换成更深的青,如 #007A85。
-    private static let selectedBG = UIColor(hex: "00E5FF")
-    private static let normalColor = UIColor.white.withAlphaComponent(0.6)
+    private static let selectedBG = UIColor(hex: "0980A8")
+    private static let normalColor = UIColor.white.withAlphaComponent(0.75)
 
-    /// 圆角底色块。单独一层而不是直接染 contentView:分类条 minimumInteritemSpacing = 0,
-    /// 铺满 cell 的底色会与相邻项贴死,这里靠 inset 留出呼吸位。
     private let pill = UIView()
     private let label = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         pill.clipsToBounds = true
-        contentView.addSubview(pill)      // 先加底色块,文字压在它上面
+        contentView.addSubview(pill)
         contentView.addSubview(label)
         label.textAlignment = .center
     }
@@ -1142,42 +1131,41 @@ private final class CategoryPillCell: UICollectionViewCell {
     func configure(_ name: String, selected: Bool) {
         label.text = name
         label.textColor = selected ? .white : Self.normalColor
-        label.font = .systemFont(ofSize: 20, weight: selected ? .bold : .regular)
+        label.font = .systemFont(ofSize: 15, weight: selected ? .bold : .regular)
         pill.backgroundColor = selected ? Self.selectedBG : .clear
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // cell 高 40、宽 = max(72, 文字宽 + 36);左右各收 6 后,文字两侧仍有 12pt 内边距。
-        pill.frame = contentView.bounds.insetBy(dx: 6, dy: 5)
+        pill.frame = contentView.bounds.insetBy(dx: 2, dy: 4)
         pill.layer.cornerRadius = pill.bounds.height / 2
         label.frame = contentView.bounds
     }
 }
 
-// MARK: - 导航行圆角框按钮(安卓 tvUserHome 单项:图标在左 + 文字在右,#6C3D3D3D 圆角框)
+// MARK: - 导航行圆角深灰块按钮（对齐影视仓 `home_tab_container` 单项：8pt 圆角、#1E1E1E 底、白字白图标）
 
 private final class NavChipButton: UIButton {
     init(icon: String, title: String) {
         super.init(frame: .zero)
-        let cfg = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         setImage(UIImage(systemName: icon, withConfiguration: cfg), for: .normal)
-        setTitle(" " + title, for: .normal)   // 前置空格给图标/文字留间距(对齐安卓 marginLeft 10)
-        setTitleColor(UIColor(hex: "CCFFFFFF"), for: .normal)
-        tintColor = UIColor(hex: "CCFFFFFF")   // SF Symbol 图标着色
-        titleLabel?.font = .systemFont(ofSize: 19, weight: .semibold)
-        backgroundColor = UIColor(hex: "6C3D3D3D")   // 圆角半透明框(对齐 shape_user_focus)
-        layer.cornerRadius = 18
+        setTitle(" " + title, for: .normal)
+        setTitleColor(.white, for: .normal)
+        tintColor = .white
+        titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        backgroundColor = UIColor(hex: "1E1E1E")
+        layer.cornerRadius = 8
         clipsToBounds = true
-        contentEdgeInsets = UIEdgeInsets(top: 10, left: 18, bottom: 10, right: 20)
+        contentEdgeInsets = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 固定高度 52,宽度随内容(图标+文字+contentEdgeInsets)自适应。
     override var intrinsicContentSize: CGSize {
         var s = super.intrinsicContentSize
-        s.height = 52
+        s.width = max(s.width, 68)
+        s.height = 40
         return s
     }
 }
