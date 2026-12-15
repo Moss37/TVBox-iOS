@@ -33,7 +33,7 @@ extension SettingsViewController: UITableViewDelegate, UITableViewDataSource {
     func numberOfSections(in tv: UITableView) -> Int { Section.allCases.count }
     func tableView(_ tv: UITableView, titleForHeaderInSection s: Int) -> String? { Section(rawValue: s)?.title }
     func tableView(_ tv: UITableView, numberOfRowsInSection s: Int) -> Int {
-        [3, 4, 4, 1, 4, 4][s]
+        [3, 5, 4, 1, 4, 4][s]
     }
 
     func tableView(_ tv: UITableView, cellForRowAt i: IndexPath) -> UITableViewCell {
@@ -74,6 +74,16 @@ extension SettingsViewController: UITableViewDelegate, UITableViewDataSource {
             cell.detailTextLabel?.text = maskURL(spUrl)
             cell.detailTextLabel?.textColor = (spSaved == nil) ? UIColor.orange : UIColor.lightGray
         case (.api, 3):
+            cell.textLabel?.text = "内置 Android 虚拟机"
+            cell.accessoryView = acc()
+            if LocalSpiderVMManager.currentMode == .embeddedVM {
+                cell.detailTextLabel?.text = "已启用 · \(LocalSpiderVMManager.shared.state.displayText)"
+                cell.detailTextLabel?.textColor = LocalSpiderVMManager.shared.state.isRunning ? .systemGreen : .orange
+            } else {
+                cell.detailTextLabel?.text = "远程代理模式"
+                cell.detailTextLabel?.textColor = .lightGray
+            }
+        case (.api, 4):
             cell.textLabel?.text = "阿里云盘 Token"
             let token = defaults.string(forKey: HawkConfig.ALI_TOKEN) ?? ""
             cell.detailTextLabel?.text = token.isEmpty ? "未配置" : "已配置（\(token.count) 位）"
@@ -130,7 +140,8 @@ extension SettingsViewController: UITableViewDelegate, UITableViewDataSource {
         case (.api, 0): showAPIInput(tag: "点播", key: "api_url", loadAfter: true)
         case (.api, 1): showLiveURLPicker()
         case (.api, 2): showSpiderProxyPicker()
-        case (.api, 3): showAliTokenInput()
+        case (.api, 3): navigationController?.pushViewController(SpiderVMSettingsViewController(), animated: true)
+        case (.api, 4): showAliTokenInput()
         case (.player, 0): showPlayerPicker("点播播放器", key: HawkConfig.PLAY_TYPE_VOD)
         case (.player, 1): showPlayerPicker("直播播放器", key: HawkConfig.PLAY_TYPE_LIVE)
         case (.player, 2): showPicker("视频解码", opts: VideoDecodeMode.allCases.map(\.title)) { [weak self] s in self?.setInt(s, key: HawkConfig.PLAY_DECODE_MODE) }
@@ -341,7 +352,7 @@ extension SettingsViewController: UITableViewDelegate, UITableViewDataSource {
     }
 
     private func syncAliToken(_ token: String) {
-        let base = defaults.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
         guard let url = URL(string: base + "/api/token") else { return }
         var request = URLRequest(url: url); request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -181,6 +181,19 @@ final class PadSettingsViewController: UIViewController {
                             value: { strValue(HawkConfig.SPIDER_PROXY_URL, fallback: HawkConfig.SPIDER_PROXY_DEFAULT) },
                             action: .string(key: HawkConfig.SPIDER_PROXY_URL), destructive: false),
             ]),
+            SettingRow(weights: [1], cards: [
+                SettingCard(label: "内置 Android 虚拟机",
+                            value: {
+                                if LocalSpiderVMManager.currentMode == .embeddedVM {
+                                    return "已启用 · \(LocalSpiderVMManager.shared.state.displayText)"
+                                }
+                                return "远程代理模式（点击切换）"
+                            },
+                            action: .run { [weak self] in
+                                self?.navigationController?.pushViewController(SpiderVMSettingsViewController(), animated: true)
+                            },
+                            destructive: false),
+            ]),
             SettingRow(weights: [1, 1, 1, 1], cards: [
                 SettingCard(label: "首页推荐",
                             value: { enumValue(homeRecOptions, HawkConfig.HOME_REC, fallback: "豆瓣热播") },
@@ -572,7 +585,7 @@ final class PadSettingsViewController: UIViewController {
     }
 
     private func syncAliToken(_ token: String) {
-        let base = defaults.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
         guard let url = URL(string: base + "/api/token") else { return }
         var request = URLRequest(url: url); request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

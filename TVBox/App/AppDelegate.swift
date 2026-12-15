@@ -35,6 +35,14 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         .landscape
     }
 
+    func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
+        LocalSpiderVMManager.shared.handleMemoryWarning()
+    }
+
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        LocalSpiderVMManager.shared.suspendIfRunning()
+    }
+
     func showMain() {
         let nav = RootNavigationController(rootViewController: HomeViewController())
         rootNav = nav

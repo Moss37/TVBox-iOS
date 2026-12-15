@@ -12,6 +12,8 @@
 		04A5D1FAFC84F8CC40AEF76F /* DataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162E59C951DC6DC0E16805F6 /* DataStore.swift */; };
 		053F90CB7497C46FB666FB38 /* SpiderAuthOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BF04932F71C6050D79587C /* SpiderAuthOverlayView.swift */; };
 		055FB3D6CB760052F17C8253 /* LogViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41922F62BDAA55D51CA9D25B /* LogViewerViewController.swift */; };
+		A1B2C3D4E5F6012345678911 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
+		A1B2C3D4E5F6012345678912 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
 		05C9E21999C78C70DBD73110 /* Notification+Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */; };
 		05EADC9B5590EF9332DF38BE /* PlaybackEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */; };
 		07489ABFE6A4A777CD36F02D /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1742A2F9450A371EBF5AFB4 /* SourceService.swift */; };
@@ -226,6 +228,7 @@
 		406FB0CF25ACAB585CFC76CE /* Pods-TVBox.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBox.release.xcconfig"; path = "Target Support Files/Pods-TVBox/Pods-TVBox.release.xcconfig"; sourceTree = "<group>"; };
 		411699D38188BBE4505F64A2 /* Pods-TVBoxTV.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxTV.release.xcconfig"; path = "Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV.release.xcconfig"; sourceTree = "<group>"; };
 		41922F62BDAA55D51CA9D25B /* LogViewerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogViewerViewController.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMSettingsViewController.swift; sourceTree = "<group>"; };
 		41BB3F9F648D1212591647CE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		421F990C9089A96C51506D74 /* ApiConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApiConfig.swift; sourceTree = "<group>"; };
 		4649AA2A7BFEAFA7CEB68D68 /* MainWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowController.swift; sourceTree = "<group>"; };
@@ -744,6 +747,7 @@
 				50253284C3BA53A830E4BA02 /* CategoryListViewController.swift */,
 				52D0D8BC41B643545E3216C2 /* InitialConfigViewController.swift */,
 				41922F62BDAA55D51CA9D25B /* LogViewerViewController.swift */,
+				A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */,
 				B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */,
 			);
 			path = ViewControllers;
@@ -1272,6 +1276,7 @@
 				68023576F5D63BB87AD14B38 /* LiveViewController.swift in Sources */,
 				0EEE754F185785146DC2D15B /* LogManager.swift in Sources */,
 				639A0663EF9F85FAC2F61692 /* LogViewerViewController.swift in Sources */,
+				A1B2C3D4E5F6012345678911 /* SpiderVMSettingsViewController.swift in Sources */,
 				843498C61C8379B50A0165DF /* Models.swift in Sources */,
 				5EA12C0100000000000000B3 /* SearchSpec.swift in Sources */,
 				5EA12C0400000000000000B8 /* DetailSpec.swift in Sources */,
@@ -1317,6 +1322,7 @@
 				5AF9285349B5B3156CF37415 /* LiveViewController.swift in Sources */,
 				349110BCE5D7AAC0A19B24E3 /* LogManager.swift in Sources */,
 				055FB3D6CB760052F17C8253 /* LogViewerViewController.swift in Sources */,
+				A1B2C3D4E5F6012345678912 /* SpiderVMSettingsViewController.swift in Sources */,
 				A7AE2EDCB80340032F67264C /* Models.swift in Sources */,
 				5EA12C0100000000000000B4 /* SearchSpec.swift in Sources */,
 				5EA12C0400000000000000B9 /* DetailSpec.swift in Sources */,
