@@ -16,6 +16,7 @@ final class SearchViewController: UIViewController {
     private var hotBoards: [(title: String, items: [String])] = []
     private var hotTask: Task<Void, Never>?
     private var didAutoPushInitial = false
+    private var remoteSearchObserver: NSObjectProtocol?
 
     // MARK: - 尺寸
 
@@ -88,6 +89,7 @@ final class SearchViewController: UIViewController {
     deinit {
         LogManager.lifecycle(String(describing: Self.self), #function)
         hotTask?.cancel()
+        if let obs = remoteSearchObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
     override func viewDidLoad() {
@@ -103,6 +105,16 @@ final class SearchViewController: UIViewController {
         loadSources()
         reloadHistoryTags()
         loadHotBoards()
+
+        remoteSearchObserver = NotificationCenter.default.addObserver(
+            forName: .remotePushSearchReceived,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self, let word = note.userInfo?["word"] as? String, !word.isEmpty else { return }
+            self.field.text = word
+            self.openFastSearch(keyword: word)
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -411,12 +423,17 @@ final class SearchViewController: UIViewController {
     }
 
     @objc private func tapRemote() {
+        RemotePushServer.shared.start()
+        let url = RemotePushServer.shared.baseURLString
         let alert = UIAlertController(
             title: "远程搜索",
-            message: "请在输入框中直接键入片名或使用右侧热门搜索标签。",
+            message: "同一 Wi-Fi 下用手机或电脑浏览器访问：\n\(url)\n输入片名推送即可自动开始搜索。",
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: "知道了", style: .default))
+        alert.addAction(UIAlertAction(title: "复制地址", style: .default) { _ in
+            UIPasteboard.general.string = url
+        })
+        alert.addAction(UIAlertAction(title: "知道了", style: .cancel))
         present(alert, animated: true)
     }
 

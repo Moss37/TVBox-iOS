@@ -10,6 +10,7 @@ import CoreImage
 /// - 底部：`[输入名字]` 下划线输入框 + `[输入推送链接]` 下划线输入框 + 深灰 `[确定]` 按钮，提交即保存名称并应用该仓库。
 final class ConfigManageViewController: UIViewController {
     private var history: [String] = []
+    private var pushObserver: NSObjectProtocol?
 
     private let dimView = UIView()
     private let cardView = UIView()
@@ -50,10 +51,17 @@ final class ConfigManageViewController: UIViewController {
         history = list
     }
 
+    deinit {
+        if let obs = pushObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .clear
+
+        // 启动本机 9978 局域网扫码远程推送服务
+        RemotePushServer.shared.start()
 
         dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
@@ -64,17 +72,15 @@ final class ConfigManageViewController: UIViewController {
         cardView.clipsToBounds = true
         view.addSubview(cardView)
 
-        // 左侧二维码区
+        // 左侧二维码区：显示本机真实局域网推送地址 http://<Wi-Fi IP>:9978/
         qrTitleLabel.text = "扫码远程推送"
         qrTitleLabel.textColor = UIColor(hex: "222222")
         qrTitleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         qrTitleLabel.textAlignment = .center
         cardView.addSubview(qrTitleLabel)
 
-        let qrContent = ApiConfig.shared.activeConfigUrl.isEmpty
-            ? "http://127.0.0.1:9090/"
-            : ApiConfig.shared.activeConfigUrl
-        qrSubLabel.text = qrContent
+        let pushURL = RemotePushServer.shared.baseURLString
+        qrSubLabel.text = pushURL
         qrSubLabel.textColor = UIColor(hex: "444444")
         qrSubLabel.font = .systemFont(ofSize: 11)
         qrSubLabel.textAlignment = .center
@@ -83,8 +89,25 @@ final class ConfigManageViewController: UIViewController {
 
         qrImageView.contentMode = .scaleAspectFit
         qrImageView.layer.magnificationFilter = .nearest
-        qrImageView.image = Self.makeQRCode(qrContent)
+        qrImageView.image = Self.makeQRCode(pushURL)
         cardView.addSubview(qrImageView)
+
+        pushObserver = NotificationCenter.default.addObserver(
+            forName: .remotePushApiReceived,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self else { return }
+            if let url = note.userInfo?["url"] as? String {
+                self.urlField.text = url
+            }
+            if let name = note.userInfo?["name"] as? String {
+                self.nameField.text = name
+            }
+            self.reloadHistoryData()
+            self.tableView.reloadData()
+            self.dismiss(animated: true)
+        }
 
         // 右侧列表区
         listTitleLabel.text = "推送链接"

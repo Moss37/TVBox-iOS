@@ -723,3 +723,398 @@ extension String {
         count <= maxLen ? self : String(prefix(maxLen)) + "…"
     }
 }
+
+// MARK: - 局域网 9978 扫码远程推送服务（兼容影视仓 / TVBox `/action` 协议）
+
+extension Notification.Name {
+    /// 收到局域网远程推送配置：`userInfo["url"]`（必填）、`userInfo["name"]`（可选）
+    static let remotePushApiReceived = Notification.Name("TVBoxRemotePushApiReceived")
+    /// 收到局域网远程搜索关键词：`userInfo["word"]`
+    static let remotePushSearchReceived = Notification.Name("TVBoxRemotePushSearchReceived")
+}
+
+/// 轻量级局域网 HTTP 推送服务（默认监听 `0.0.0.0:9978`，端口被占时自动顺延）：
+/// - `GET /`：返回适配手机/电脑浏览器的中文远程推送网页（支持推送配置链接/名称与远程搜索）；
+/// - `POST /action`：完全兼容影视仓 / TVBox 推送协议（`do=api&url=...&name=...`、`do=search&word=...`，支持 Query / Form / JSON）。
+final class RemotePushServer {
+    static let shared = RemotePushServer()
+
+    private let lock = NSLock()
+    private var listenFD: Int32 = -1
+    private var running = false
+    private(set) var port: UInt16 = 9978
+
+    var baseURLString: String {
+        let ip = Self.localWiFiIPv4() ?? "127.0.0.1"
+        return "http://\(ip):\(port)/"
+    }
+
+    @discardableResult
+    func start(preferredPort: UInt16 = 9978) -> Bool {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        lock.lock()
+        if running && listenFD >= 0 {
+            lock.unlock()
+            return true
+        }
+
+        var boundFD: Int32 = -1
+        var boundPort: UInt16 = preferredPort
+        for candidate in [preferredPort, preferredPort + 1, preferredPort + 2, 0] {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { continue }
+            var reuse: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+            var nosig: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = candidate.bigEndian
+            addr.sin_addr.s_addr = INADDR_ANY.bigEndian
+
+            let rc = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            if rc == 0 && Darwin.listen(fd, 16) == 0 {
+                var actual = sockaddr_in()
+                var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+                _ = withUnsafeMutablePointer(to: &actual) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        Darwin.getsockname(fd, $0, &len)
+                    }
+                }
+                boundFD = fd
+                boundPort = UInt16(bigEndian: actual.sin_port)
+                break
+            }
+            Darwin.close(fd)
+        }
+
+        guard boundFD >= 0 else {
+            lock.unlock()
+            tvboxLog("RemotePush: 启动 9978 局域网推送服务失败")
+            return false
+        }
+
+        self.listenFD = boundFD
+        self.port = boundPort
+        self.running = true
+        lock.unlock()
+
+        tvboxLog("RemotePush: 局域网扫码推送服务已启动 -> \(baseURLString)")
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            self?.acceptLoop(listenFD: boundFD)
+        }
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    func stop() {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        lock.lock()
+        let fd = listenFD
+        listenFD = -1
+        running = false
+        lock.unlock()
+        if fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
+        }
+        #endif
+    }
+
+    /// 遍历网卡获取当前 Wi-Fi（优先 `en0`）的局域网 IPv4 地址。
+    static func localWiFiIPv4() -> String? {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+
+        var fallback: String?
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            defer { ptr = current.pointee.ifa_next }
+            let flags = Int32(current.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
+                  let sa = current.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else {
+                continue
+            }
+            var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let rc = getnameinfo(sa, socklen_t(sa.pointee.sa_len),
+                                 &hostBuf, socklen_t(hostBuf.count),
+                                 nil, 0, NI_NUMERICHOST)
+            guard rc == 0 else { continue }
+            let ip = String(cString: hostBuf)
+            let name = String(cString: current.pointee.ifa_name)
+            if name == "en0" { return ip }
+            if fallback == nil && (name.hasPrefix("en") || name.hasPrefix("bridge")) {
+                fallback = ip
+            }
+        }
+        return fallback
+        #else
+        return nil
+        #endif
+    }
+
+    private func acceptLoop(listenFD: Int32) {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        while true {
+            var clientAddr = sockaddr_in()
+            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let clientFD = withUnsafeMutablePointer(to: &clientAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.accept(listenFD, $0, &clientLen)
+                }
+            }
+            if clientFD < 0 {
+                lock.lock()
+                let alive = running
+                lock.unlock()
+                if !alive { break }
+                if errno == EINTR { continue }
+                Thread.sleep(forTimeInterval: 0.05)
+                continue
+            }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.handleClient(fd: clientFD)
+            }
+        }
+        #endif
+    }
+
+    private func handleClient(fd: Int32) {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        defer { Darwin.close(fd) }
+        var tv = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var nosig: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+
+        guard let rawReq = readHTTPRequest(fd: fd), !rawReq.isEmpty else { return }
+        let sep = Data("\r\n\r\n".utf8)
+        let headerData: Data
+        let bodyData: Data
+        if let range = rawReq.range(of: sep) {
+            headerData = rawReq[..<range.lowerBound]
+            bodyData = rawReq[range.upperBound...]
+        } else {
+            headerData = rawReq
+            bodyData = Data()
+        }
+
+        let headerText = String(decoding: headerData, as: UTF8.self)
+        let lines = headerText.components(separatedBy: "\r\n")
+        guard let reqLine = lines.first else { return }
+        let parts = reqLine.split(separator: " ")
+        guard parts.count >= 2 else { return }
+        let method = String(parts[0]).uppercased()
+        let rawTarget = String(parts[1])
+
+        let targetParts = rawTarget.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let path = String(targetParts[0])
+        var params: [String: String] = [:]
+        if targetParts.count == 2 {
+            parseFormEncoded(String(targetParts[1]), into: &params)
+        }
+        if !bodyData.isEmpty {
+            let bodyStr = String(decoding: bodyData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if bodyStr.hasPrefix("{"),
+               let obj = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] {
+                for (k, v) in obj {
+                    if let s = v as? String { params[k] = s }
+                }
+            } else {
+                parseFormEncoded(bodyStr, into: &params)
+            }
+        }
+
+        if method == "OPTIONS" {
+            sendHTTP(fd: fd, status: "204 No Content", contentType: "text/plain", body: "")
+            return
+        }
+
+        if path == "/" || path == "/index.html" {
+            sendHTTP(fd: fd, status: "200 OK", contentType: "text/html; charset=utf-8", body: Self.webPageHTML)
+            return
+        }
+
+        if path == "/action" && (method == "POST" || method == "GET") {
+            let action = (params["do"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch action {
+            case "api", "push":
+                let url = (params["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = (params["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !url.isEmpty else {
+                    sendHTTP(fd: fd, status: "400 Bad Request", contentType: "application/json; charset=utf-8",
+                             body: "{\"ok\":false,\"msg\":\"链接不能为空\"}")
+                    return
+                }
+                tvboxLog("RemotePush: 收到远程配置推送 name=\(name) url=\(url)")
+                DispatchQueue.main.async {
+                    ApiConfig.shared.applyConfig(url: url, name: name.isEmpty ? nil : name)
+                    var info: [String: String] = ["url": url]
+                    if !name.isEmpty { info["name"] = name }
+                    NotificationCenter.default.post(name: .remotePushApiReceived, object: nil, userInfo: info)
+                }
+                sendHTTP(fd: fd, status: "200 OK", contentType: "text/plain; charset=utf-8", body: "ok")
+                return
+
+            case "search":
+                let word = (params["word"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !word.isEmpty else {
+                    sendHTTP(fd: fd, status: "400 Bad Request", contentType: "application/json; charset=utf-8",
+                             body: "{\"ok\":false,\"msg\":\"关键词不能为空\"}")
+                    return
+                }
+                tvboxLog("RemotePush: 收到远程搜索推送 word=\(word)")
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .remotePushSearchReceived, object: nil, userInfo: ["word": word])
+                }
+                sendHTTP(fd: fd, status: "200 OK", contentType: "text/plain; charset=utf-8", body: "ok")
+                return
+
+            default:
+                sendHTTP(fd: fd, status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: "unknown action")
+                return
+            }
+        }
+
+        sendHTTP(fd: fd, status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: "Not Found")
+        #endif
+    }
+
+    private func readHTTPRequest(fd: Int32) -> Data? {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let sep = Data("\r\n\r\n".utf8)
+        var expectedTotal: Int?
+
+        while data.count < 128 * 1024 {
+            let n = Darwin.read(fd, &buf, buf.count)
+            if n <= 0 { break }
+            data.append(buf, count: n)
+            if expectedTotal == nil, let range = data.range(of: sep) {
+                let hdr = String(decoding: data[..<range.lowerBound], as: UTF8.self)
+                var contentLen = 0
+                for line in hdr.components(separatedBy: "\r\n") {
+                    if line.lowercased().hasPrefix("content-length:") {
+                        let val = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                        contentLen = Int(val) ?? 0
+                        break
+                    }
+                }
+                expectedTotal = range.upperBound + contentLen
+            }
+            if let total = expectedTotal, data.count >= total { break }
+        }
+        return data.isEmpty ? nil : data
+        #else
+        return nil
+        #endif
+    }
+
+    private func parseFormEncoded(_ text: String, into map: inout [String: String]) {
+        for pair in text.split(separator: "&") {
+            let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard kv.count == 2 else { continue }
+            let k = String(kv[0]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? String(kv[0])
+            let v = String(kv[1]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? String(kv[1])
+            map[k] = v
+        }
+    }
+
+    private func sendHTTP(fd: Int32, status: String, contentType: String, body: String) {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        let bodyData = Data(body.utf8)
+        let header = "HTTP/1.1 \(status)\r\n"
+            + "Content-Type: \(contentType)\r\n"
+            + "Content-Length: \(bodyData.count)\r\n"
+            + "Access-Control-Allow-Origin: *\r\n"
+            + "Connection: close\r\n\r\n"
+        var payload = Data(header.utf8)
+        payload.append(bodyData)
+        payload.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var sent = 0
+            while sent < payload.count {
+                let n = Darwin.write(fd, base.advanced(by: sent), payload.count - sent)
+                if n <= 0 { break }
+                sent += n
+            }
+        }
+        #endif
+    }
+
+    private static let webPageHTML: String = """
+    <!DOCTYPE html>
+    <html lang="zh-CN">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+      <title>TVBox 远程推送</title>
+      <style>
+        *{box-sizing:border-box;margin:0;padding:0}
+        body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#111318;color:#fff;padding:24px 16px;min-height:100vh}
+        .card{max-width:480px;margin:0 auto;background:#1c1f26;border-radius:14px;padding:20px;box-shadow:0 8px 28px rgba(0,0,0,.4)}
+        h1{font-size:19px;margin-bottom:6px}
+        .sub{font-size:13px;color:#8e95a3;margin-bottom:18px}
+        label{display:block;font-size:13px;color:#cfd5e1;margin:12px 0 6px}
+        input,textarea{width:100%;background:#12141a;border:1px solid #303642;border-radius:8px;color:#fff;padding:11px 12px;font-size:14px;outline:none}
+        input:focus,textarea:focus{border-color:#1890ff}
+        button{width:100%;margin-top:14px;padding:12px;border:none;border-radius:8px;background:#1890ff;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+        button.sec{background:#2d333f}
+        .divider{height:1px;background:#2a2f3a;margin:22px 0}
+        #msg{margin-top:14px;font-size:13px;text-align:center;min-height:20px;color:#52c41a}
+      </style>
+    </head>
+    <body>
+      <div class="card">
+        <h1>TVBox 扫码远程推送</h1>
+        <div class="sub">推送后 App 将立即保存并加载对应仓库配置</div>
+        <label>仓库名称（可选）</label>
+        <input id="name" placeholder="例如：自用仓库0">
+        <label>配置 / 仓库链接</label>
+        <textarea id="url" rows="3" placeholder="请输入 http:// 或 https:// 接口地址"></textarea>
+        <button onclick="pushApi()">推送配置到设备</button>
+        <div class="divider"></div>
+        <label>远程搜索片名</label>
+        <input id="word" placeholder="输入片名，例如：三国演义">
+        <button class="sec" onclick="pushSearch()">推送搜索关键词</button>
+        <div id="msg"></div>
+      </div>
+      <script>
+        async function postAction(body){
+          const r = await fetch('/action',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+          return r.ok;
+        }
+        async function pushApi(){
+          const url=document.getElementById('url').value.trim();
+          const name=document.getElementById('name').value.trim();
+          const msg=document.getElementById('msg');
+          if(!url){msg.style.color='#ff4d4f';msg.textContent='请先输入配置链接';return;}
+          const ok=await postAction({do:'api',url,name});
+          msg.style.color=ok?'#52c41a':'#ff4d4f';
+          msg.textContent=ok?'推送成功！设备已开始加载配置':'推送失败，请重试';
+        }
+        async function pushSearch(){
+          const word=document.getElementById('word').value.trim();
+          const msg=document.getElementById('msg');
+          if(!word){msg.style.color='#ff4d4f';msg.textContent='请输入搜索关键词';return;}
+          const ok=await postAction({do:'search',word});
+          msg.style.color=ok?'#52c41a':'#ff4d4f';
+          msg.textContent=ok?'已推送搜索关键词到设备':'推送失败，请重试';
+        }
+      </script>
+    </body>
+    </html>
+    """
+}

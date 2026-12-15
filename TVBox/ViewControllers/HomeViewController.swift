@@ -554,12 +554,7 @@ final class HomeViewController: UIViewController {
                 CategoryListViewController(source: localBean, tid: "", title: "本地文件"),
                 animated: true)
         case 6: pushWithBar(FavoritesViewController())        // 收藏
-        case 7:                                               // 推送
-            let alert = UIAlertController(title: "网页推送",
-                                         message: "电视盒子的「推送」是在网关网页里把链接推送到设备上播放的玩法;手机版暂未接入。",
-                                         preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "知道了", style: .default))
-            present(alert, animated: true)
+        case 7: showConfigManage()                            // 推送（同扫码远程推送弹窗）
         case 8: pushWithBar(SettingsViewController())         // 设置
         default: break
         }
