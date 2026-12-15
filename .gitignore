@@ -39,3 +39,8 @@ TVBox_ohos/local.properties
 *.erofs
 *.img
 *.qcow2
+
+# 外部三方源码与编译中间目录
+ThirdParty/
+Frameworks/Kernarium*.xcframework/
+
