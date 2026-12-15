@@ -292,10 +292,9 @@ extension SpiderVMSettingsViewController: UITableViewDelegate, UITableViewDataSo
     private func promptRAMBudgetPicker(from sourceView: UIView?) {
         let options: [(String, Int)] = [
             ("自动推荐 (\(LocalSpiderVMManager.recommendedRAMMB) MB)", 0),
-            ("512 MB（适合 4GB 内存设备）", 512),
-            ("640 MB（均衡）", 640),
-            ("768 MB（适合 6GB+ 内存设备）", 768),
-            ("1024 MB（高内存设备）", 1024),
+            ("1024 MB（适合 4GB 内存设备）", 1024),
+            ("1536 MB（Android 17 推荐）", 1536),
+            ("2048 MB（高内存设备）", 2048),
         ]
         let sheet = UIAlertController(title: "虚拟机内存上限", message: "过高的内存分配可能在播放高清视频时触发 iOS 内存强杀", preferredStyle: .actionSheet)
         for (title, mb) in options {

@@ -529,21 +529,22 @@ final class LocalSpiderVMManager: NSObject {
         return _state
     }
 
-    /// 按设备物理内存自动计算安全的 RAM 预算，避免挤压 VLC/IJK 播放器触发 Jetsam。
+    /// 按设备物理内存自动计算安全的 RAM 预算（满足 Kernarium 64 MiB 步长对齐规则）。
     static var recommendedRAMMB: Int {
         let totalGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
-        if totalGB <= 4.5 { return 512 }
-        if totalGB <= 6.5 { return 640 }
-        return 768
+        if totalGB <= 4.5 { return 1024 }
+        return 1536
     }
 
     static var configuredRAMMB: Int {
         get {
             let saved = UserDefaults.standard.integer(forKey: HawkConfig.SPIDER_VM_RAM_MB)
-            return saved >= 384 ? min(saved, 1536) : recommendedRAMMB
+            let raw = saved >= 512 ? min(saved, 3072) : recommendedRAMMB
+            // Kernarium 严格校验 (mib - 512) % 64 == 0
+            return 512 + ((raw - 512) / 64) * 64
         }
         set {
-            UserDefaults.standard.set(max(0, min(newValue, 1536)), forKey: HawkConfig.SPIDER_VM_RAM_MB)
+            UserDefaults.standard.set(max(0, min(newValue, 3072)), forKey: HawkConfig.SPIDER_VM_RAM_MB)
         }
     }
 
@@ -854,7 +855,7 @@ final class LocalSpiderVMManager: NSObject {
             sessionRecordURL: sessionRecordURL,
             ramMB: Self.configuredRAMMB,
             cpuCores: min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 2)),
-            dataDiskGiB: 4,
+            dataDiskGiB: 0,
             hostPort: Self.localPort,
             guestPort: HawkConfig.SPIDER_VM_DEFAULT_PORT,
             headless: true
