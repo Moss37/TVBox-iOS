@@ -1,4 +1,5 @@
 import Foundation
+import zlib
 #if os(iOS)
 import Darwin
 import Metal
@@ -24,6 +25,7 @@ enum SpiderProxyMode: String, CaseIterable {
 enum SpiderVMState: Equatable {
     case notInstalled
     case downloading(progress: Double, writtenBytes: Int64, totalBytes: Int64)
+    case extracting
     case stopped
     case booting
     case running
@@ -41,6 +43,8 @@ enum SpiderVMState: Equatable {
                 return String(format: "正在下载镜像 %.0f%% (%@ / %@)", max(0, min(1, progress)) * 100, writtenStr, totalStr)
             }
             return "正在下载镜像 (\(writtenStr))"
+        case .extracting:
+            return "正在解压 Android 镜像..."
         case .stopped:
             return "已停止"
         case .booting:
@@ -107,6 +111,9 @@ struct SpiderVMRuntimeConfig {
 protocol SpiderVMRuntimeBackend: AnyObject {
     var backendName: String { get }
     var isRuntimeAvailable: Bool { get }
+    var isRunLoopActive: Bool { get }
+    var recentConsoleSummary: String { get }
+    var onExit: ((Int32) -> Void)? { get set }
     func start(config: SpiderVMRuntimeConfig) throws
     func stop()
     func suspend()
@@ -122,6 +129,10 @@ private func kernariumConsoleCallback(_ context: UnsafeMutableRawPointer?, _ buf
         .trimmingCharacters(in: .whitespacesAndNewlines),
        !text.isEmpty {
         tvboxLog("Kernarium", text)
+        if let context {
+            let backend = Unmanaged<KernariumDynamicVMBackend>.fromOpaque(context).takeUnretainedValue()
+            backend.appendConsoleLog(text)
+        }
     }
 }
 
@@ -138,6 +149,29 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
     private var runThread: Thread?
     private var dummyMetalView: MTKView?
     private var activePortForwards: [kernarium_runtime_port_forward] = []
+    private var consoleRing: [String] = []
+    var onExit: ((Int32) -> Void)?
+
+    var isRunLoopActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return runThread != nil
+    }
+
+    var recentConsoleSummary: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return consoleRing.suffix(4).joined(separator: " | ")
+    }
+
+    func appendConsoleLog(_ text: String) {
+        lock.lock()
+        consoleRing.append(String(text.prefix(160)))
+        if consoleRing.count > 20 {
+            consoleRing.removeFirst(consoleRing.count - 20)
+        }
+        lock.unlock()
+    }
 
     var backendName: String {
         if let name = loadedFrameworkName ?? discoverRuntimeFrameworkURL()?.deletingPathExtension().lastPathComponent {
@@ -222,7 +256,8 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         if config.headless {
             _ = api.pointee.set_gpu_hold?(1)
         }
-        api.pointee.set_console_output_callback?(kernariumConsoleCallback, nil)
+        let selfCtx = Unmanaged.passUnretained(self).toOpaque()
+        api.pointee.set_console_output_callback?(kernariumConsoleCallback, selfCtx)
 
         // 2. 配置 libslirp TCP 端口转发：
         //    - id=1: host 127.0.0.1:<hostPort> -> guest :<guestPort> (worker-android HTTP 9090)
@@ -316,6 +351,7 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
             let rc = runFn(metalView, &boot)
             tvboxLog("SpiderVM: Kernarium run() 退出, rc=\(rc)")
             self?.clearRunThread()
+            self?.onExit?(rc)
         }
         thread.name = "tvbox.kernarium.android"
         thread.qualityOfService = .utility
@@ -382,6 +418,9 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
 private final class UnavailableSpiderVMBackend: SpiderVMRuntimeBackend {
     var backendName: String { "当前平台不支持 Kernarium 内嵌运行时" }
     var isRuntimeAvailable: Bool { false }
+    var isRunLoopActive: Bool { false }
+    var recentConsoleSummary: String { "" }
+    var onExit: ((Int32) -> Void)?
 
     func start(config: SpiderVMRuntimeConfig) throws {
         throw SpiderVMError.runtimeUnavailable("当前平台请使用「远程代理服务器」模式")
@@ -562,14 +601,24 @@ final class LocalSpiderVMManager: NSObject {
 
     private func isValidAndroidReleaseDir(_ dir: URL) -> Bool {
         let sysImg = dir.appendingPathComponent("guest/system.img")
+        let layout = dir.appendingPathComponent("guest/partition-layout.json")
         let cmdline = dir.appendingPathComponent("boot/kernel-command-line.txt")
         guard fm.fileExists(atPath: sysImg.path),
+              fm.fileExists(atPath: layout.path),
               fm.fileExists(atPath: cmdline.path),
               let attrs = try? fm.attributesOfItem(atPath: sysImg.path),
-              let size = attrs[.size] as? NSNumber else {
+              let size = attrs[.size] as? NSNumber,
+              size.int64Value > 1024 * 1024 else {
             return false
         }
-        return size.int64Value > 0
+        // 拒绝误将未解压的 .tar.gz（gzip 魔数 0x1f 0x8b）当作 system.img
+        if let fh = try? FileHandle(forReadingFrom: sysImg) {
+            defer { try? fh.close() }
+            if let head = try? fh.read(upToCount: 2), head.count == 2, head[0] == 0x1F, head[1] == 0x8B {
+                return false
+            }
+        }
+        return true
     }
 
     var systemImageURL: URL {
@@ -771,7 +820,7 @@ final class LocalSpiderVMManager: NSObject {
         lines.append("• 运行时后端: \(backendName)")
         lines.append("• 运行时就绪: \(isRuntimeAvailable ? "是" : "否（缺少 KRuntime_Android_*.framework）")")
         lines.append("• 镜像目录: \(androidReleaseDirectory.path)")
-        lines.append("• 镜像状态: \(isImageInstalled ? "已就绪 (\(formattedImageSize))" : "缺失 guest/system.img 或 kernel-command-line.txt")")
+        lines.append("• 镜像状态: \(isImageInstalled ? "已就绪 (\(formattedImageSize))" : "无效（需完整的 guest/system.img + partition-layout.json + boot/kernel-command-line.txt）")")
         lines.append(String(format: "• 设备内存 / VM 预算: %.1f GB / %d MB (推荐 %d MB)", totalRAMGB, Self.configuredRAMMB, Self.recommendedRAMMB))
         lines.append("• 端口映射: 127.0.0.1:\(Self.localPort) -> :9090, 127.0.0.1:15555 -> :5555")
         lines.append("• 当前状态: \(state.displayText)")
@@ -814,6 +863,17 @@ final class LocalSpiderVMManager: NSObject {
         updateState(.booting)
         tvboxLog("SpiderVM: 启动无头 Android 虚拟机 (RAM=\(config.ramMB)MB, CPU=\(config.cpuCores), port=\(config.hostPort)->\(config.guestPort))")
 
+        let exitLock = NSLock()
+        var exitedCode: Int32?
+        backend.onExit = { [weak self] rc in
+            exitLock.lock()
+            exitedCode = rc
+            exitLock.unlock()
+            if let self, self.state.isRunning {
+                self.updateState(.failed("虚拟机进程已退出 (rc=\(rc))"))
+            }
+        }
+
         do {
             try backend.start(config: config)
         } catch {
@@ -822,25 +882,76 @@ final class LocalSpiderVMManager: NSObject {
             throw vmErr
         }
 
-        let deadline = Date().addingTimeInterval(timeout)
+        let startTime = Date()
+        let deadline = startTime.addingTimeInterval(timeout)
         while Date() < deadline {
             if Task.isCancelled {
                 backend.stop()
                 updateState(isImageInstalled ? .stopped : .notInstalled)
                 throw SpiderVMError.cancelled
             }
+            exitLock.lock()
+            let earlyExit = exitedCode
+            exitLock.unlock()
+            if let rc = earlyExit {
+                let consoleTail = backend.recentConsoleSummary
+                let detail = consoleTail.isEmpty ? "Kernarium run() 提前退出 (rc=\(rc))" : "Kernarium run() 提前退出 (rc=\(rc)): \(consoleTail)"
+                let err = SpiderVMError.backendFailure(detail)
+                updateState(.failed(detail))
+                throw err
+            }
             if await probeHealth(timeout: 1.5) {
                 updateState(.running)
                 tvboxLog("SpiderVM: worker-android 已就绪 (\(Self.localBaseURL)/health)")
                 return
             }
+            // 若 Android 内核和系统已稳定运行超过 12s 且 ADB 端口已通（说明尚未安装 worker-android），
+            // 保留虚拟机运行状态而非误判为超时强杀。
+            if Date().timeIntervalSince(startTime) >= 12,
+               backend.isRunLoopActive,
+               probeTCPPort(host: "127.0.0.1", port: 15555) {
+                updateState(.running)
+                tvboxLog("SpiderVM: Android 已启动（ADB 127.0.0.1:15555 在线），等待 worker-android (9090)")
+                return
+            }
             try await Task.sleep(nanoseconds: 500_000_000)
+        }
+
+        if backend.isRunLoopActive {
+            // 虚拟机主循环仍健康运行（例如首次格式化 data 分区较慢），不强杀，保持运行中由用户观察日志
+            updateState(.running)
+            tvboxLog("SpiderVM: 虚拟机已运行超过 \(Int(timeout))s，worker-android 尚未就绪（可能正在首次初始化或尚未安装 APK）")
+            return
         }
 
         backend.stop()
         let timeoutErr = SpiderVMError.bootTimeout(timeout)
         updateState(.failed(timeoutErr.localizedDescription))
         throw timeoutErr
+    }
+
+    private func probeTCPPort(host: String, port: UInt16) -> Bool {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return false }
+        defer { close(sock) }
+        var tv = timeval(tv_sec: 0, tv_usec: 300_000)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        inet_pton(AF_INET, host, &addr.sin_addr)
+        let rc = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return rc == 0
+        #else
+        return false
+        #endif
     }
 
     private func probeHealth(timeout: TimeInterval) async -> Bool {
@@ -902,30 +1013,59 @@ extension LocalSpiderVMManager: URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
-            let archiveURL = storageDirectory.appendingPathComponent("android-release-download.img")
+            let archiveURL = storageDirectory.appendingPathComponent("android-release-download.tmp")
             if fm.fileExists(atPath: archiveURL.path) {
                 try fm.removeItem(at: archiveURL)
             }
             try fm.moveItem(at: location, to: archiveURL)
+            defer { try? fm.removeItem(at: archiveURL) }
+
+            let isGzip: Bool = {
+                guard let fh = try? FileHandle(forReadingFrom: archiveURL) else { return false }
+                defer { try? fh.close() }
+                guard let head = try? fh.read(upToCount: 2), head.count == 2 else { return false }
+                return head[0] == 0x1F && head[1] == 0x8B
+            }()
+
+            let destRoot = storageDirectory.appendingPathComponent("android-release", isDirectory: true)
+            if fm.fileExists(atPath: destRoot.path) {
+                try fm.removeItem(at: destRoot)
+            }
+            try fm.createDirectory(at: destRoot, withIntermediateDirectories: true)
+
+            if isGzip {
+                updateState(.extracting)
+                tvboxLog("SpiderVM: 检测到 .tar.gz 压缩包，开始流式解压至 \(destRoot.path)")
+                try TarGzExtractor.extract(archiveURL: archiveURL, to: destRoot)
+                // 若解包后多了一层顶目录（例如 lineage24-.../guest/system.img），自动扁平化
+                if !isValidAndroidReleaseDir(destRoot),
+                   let children = try? fm.contentsOfDirectory(at: destRoot, includingPropertiesForKeys: nil) {
+                    if let nested = children.first(where: { isValidAndroidReleaseDir($0) }) {
+                        let tmpSwap = storageDirectory.appendingPathComponent("android-release-swap", isDirectory: true)
+                        try? fm.removeItem(at: tmpSwap)
+                        try fm.moveItem(at: nested, to: tmpSwap)
+                        try fm.removeItem(at: destRoot)
+                        try fm.moveItem(at: tmpSwap, to: destRoot)
+                    }
+                }
+                guard isValidAndroidReleaseDir(destRoot) else {
+                    throw SpiderVMError.downloadFailed("压缩包解压后缺少 guest/system.img、partition-layout.json 或 boot/kernel-command-line.txt")
+                }
+            } else {
+                // 非压缩包：直接视为裸 system.img
+                let guestDir = destRoot.appendingPathComponent("guest", isDirectory: true)
+                let bootDir = destRoot.appendingPathComponent("boot", isDirectory: true)
+                try fm.createDirectory(at: guestDir, withIntermediateDirectories: true)
+                try fm.createDirectory(at: bootDir, withIntermediateDirectories: true)
+                try fm.moveItem(at: archiveURL, to: guestDir.appendingPathComponent("system.img"))
+                let defaultCmdline = "androidboot.hardware=kernarium androidboot.selinux=permissive console=hvc0"
+                try defaultCmdline.write(to: bootDir.appendingPathComponent("kernel-command-line.txt"), atomically: true, encoding: .utf8)
+            }
+
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
-            var target = archiveURL
-            try? target.setResourceValues(values)
-
-            // 如果是直接下载的 system.img，落盘到 android-release/guest/system.img；
-            // 如为整包 release，可在宿主机解压后通过文件共享/脚本放入 android-release/。
-            let guestDir = androidReleaseDirectory.appendingPathComponent("guest", isDirectory: true)
-            let bootDir = androidReleaseDirectory.appendingPathComponent("boot", isDirectory: true)
-            try fm.createDirectory(at: guestDir, withIntermediateDirectories: true)
-            try fm.createDirectory(at: bootDir, withIntermediateDirectories: true)
-            if fm.fileExists(atPath: systemImageURL.path) {
-                try fm.removeItem(at: systemImageURL)
-            }
-            try fm.moveItem(at: archiveURL, to: systemImageURL)
-            if !fm.fileExists(atPath: kernelCmdlineURL.path) {
-                let defaultCmdline = "androidboot.hardware=kernarium androidboot.selinux=permissive console=hvc0"
-                try defaultCmdline.write(to: kernelCmdlineURL, atomically: true, encoding: .utf8)
-            }
+            var mutableDest = destRoot
+            try? mutableDest.setResourceValues(values)
             finishDownload(result: .success(()))
         } catch {
             finishDownload(result: .failure(SpiderVMError.downloadFailed(error.localizedDescription)))
@@ -955,5 +1095,128 @@ extension LocalSpiderVMManager: URLSessionDownloadDelegate {
             updateState(isImageInstalled ? .stopped : .notInstalled)
             cont?.resume(throwing: err)
         }
+    }
+}
+
+// MARK: - Low-Memory Streaming .tar.gz Extractor (zlib)
+
+private enum TarGzExtractor {
+    static func extract(archiveURL: URL, to destinationDir: URL) throws {
+        guard let gz = gzopen(archiveURL.path, "rb") else {
+            throw SpiderVMError.downloadFailed("无法打开 gzip 压缩包")
+        }
+        defer { gzclose(gz) }
+        gzbuffer(gz, 256 * 1024)
+
+        let fm = FileManager.default
+        var header = [UInt8](repeating: 0, count: 512)
+        var copyBuf = [UInt8](repeating: 0, count: 256 * 1024)
+        var pendingLongName: String?
+
+        while true {
+            let n = readFully(gz: gz, into: &header, count: 512)
+            if n == 0 { break }
+            guard n == 512 else {
+                throw SpiderVMError.downloadFailed("tar 头不完整（文件可能已损坏）")
+            }
+            if header.allSatisfy({ $0 == 0 }) {
+                break
+            }
+
+            let size = parseOctal(header[124..<136])
+            let typeFlag = header[156]
+            let rawName = parseCString(header[0..<100])
+            let prefix = parseCString(header[345..<500])
+            let entryName = pendingLongName ?? (prefix.isEmpty ? rawName : "\(prefix)/\(rawName)")
+            pendingLongName = nil
+
+            let pad = (512 - (size % 512)) % 512
+
+            // GNU LongName ('L')
+            if typeFlag == UInt8(ascii: "L") {
+                var nameBytes = [UInt8](repeating: 0, count: Int(size))
+                if size > 0 {
+                    _ = readFully(gz: gz, into: &nameBytes, count: Int(size))
+                }
+                skipBytes(gz: gz, count: pad, scratch: &copyBuf)
+                pendingLongName = parseCString(nameBytes[...])
+                continue
+            }
+
+            // 规范化路径并防止目录穿越
+            let cleanComponents = entryName
+                .split(separator: "/")
+                .map(String.init)
+                .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+
+            // 忽略 PAX 扩展头 ('x'/'g') 等非普通文件/目录项
+            let isRegularFile = (typeFlag == 0 || typeFlag == UInt8(ascii: "0"))
+            let isDirectory = (typeFlag == UInt8(ascii: "5"))
+
+            if cleanComponents.isEmpty || (!isRegularFile && !isDirectory) {
+                skipBytes(gz: gz, count: size + pad, scratch: &copyBuf)
+                continue
+            }
+
+            let outURL = cleanComponents.reduce(destinationDir) { $0.appendingPathComponent($1) }
+            if isDirectory {
+                try fm.createDirectory(at: outURL, withIntermediateDirectories: true)
+                skipBytes(gz: gz, count: size + pad, scratch: &copyBuf)
+                continue
+            }
+
+            try fm.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: outURL.path) {
+                try fm.removeItem(at: outURL)
+            }
+            fm.createFile(atPath: outURL.path, contents: nil)
+            let fh = try FileHandle(forWritingTo: outURL)
+            defer { try? fh.close() }
+
+            var remaining = size
+            while remaining > 0 {
+                let chunk = Int(min(Int64(copyBuf.count), remaining))
+                let got = readFully(gz: gz, into: &copyBuf, count: chunk)
+                guard got == chunk else {
+                    throw SpiderVMError.downloadFailed("解压 \(entryName) 时数据提前截断")
+                }
+                try fh.write(contentsOf: copyBuf[0..<got])
+                remaining -= Int64(got)
+            }
+            skipBytes(gz: gz, count: pad, scratch: &copyBuf)
+        }
+    }
+
+    private static func readFully(gz: gzFile, into buffer: inout [UInt8], count: Int) -> Int {
+        var offset = 0
+        while offset < count {
+            let r = buffer.withUnsafeMutableBytes { raw -> Int32 in
+                guard let base = raw.baseAddress else { return -1 }
+                return gzread(gz, base.advanced(by: offset), UInt32(count - offset))
+            }
+            if r <= 0 { break }
+            offset += Int(r)
+        }
+        return offset
+    }
+
+    private static func skipBytes(gz: gzFile, count: Int64, scratch: inout [UInt8]) {
+        var remaining = count
+        while remaining > 0 {
+            let chunk = Int(min(Int64(scratch.count), remaining))
+            let got = readFully(gz: gz, into: &scratch, count: chunk)
+            if got <= 0 { break }
+            remaining -= Int64(got)
+        }
+    }
+
+    private static func parseCString(_ slice: ArraySlice<UInt8>) -> String {
+        let trimmed = slice.prefix { $0 != 0 }
+        return String(decoding: trimmed, as: UTF8.self)
+    }
+
+    private static func parseOctal(_ slice: ArraySlice<UInt8>) -> Int64 {
+        let s = parseCString(slice).trimmingCharacters(in: CharacterSet(charactersIn: " \0\t\n\r"))
+        return Int64(s, radix: 8) ?? 0
     }
 }
