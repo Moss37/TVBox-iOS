@@ -11,6 +11,7 @@ final class FavoritesViewController: UIViewController {
 
     private let titleBtn = UIButton(type: .system)
     private let deleteModeBtn = UIButton(type: .system)
+    private let closeBtn = UIButton(type: .system)
 
     private lazy var collectionView: UICollectionView = {
         let l = UICollectionViewFlowLayout()
@@ -64,6 +65,10 @@ final class FavoritesViewController: UIViewController {
         deleteModeBtn.addTarget(self, action: #selector(toggleDeleteMode), for: .touchUpInside)
         view.addSubview(deleteModeBtn)
 
+        TVBoxCloseButtonHelper.style(closeBtn)
+        closeBtn.addTarget(self, action: #selector(goBack), for: .touchUpInside)
+        view.addSubview(closeBtn)
+
         view.addSubview(collectionView)
         view.addSubview(emptyLabel)
     }
@@ -82,10 +87,14 @@ final class FavoritesViewController: UIViewController {
         let topY = max(10, sa.top + 4)
         let W = view.bounds.width
         let headerH: CGFloat = 34
+        let closeSize: CGFloat = 34
         let delW: CGFloat = 84
+        let gap: CGFloat = 8
 
-        deleteModeBtn.frame = CGRect(x: W - side - delW, y: topY + 2, width: delW, height: 30)
+        closeBtn.frame = CGRect(x: W - side - closeSize, y: topY, width: closeSize, height: closeSize)
+        deleteModeBtn.frame = CGRect(x: closeBtn.frame.minX - gap - delW, y: topY + 2, width: delW, height: 30)
         titleBtn.frame = CGRect(x: side, y: topY, width: max(120, deleteModeBtn.frame.minX - side - 12), height: headerH)
+        view.bringSubviewToFront(closeBtn)
 
         let gridY = topY + headerH + 8
         collectionView.frame = CGRect(x: 0, y: gridY, width: W, height: max(0, view.bounds.height - gridY))

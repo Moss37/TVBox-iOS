@@ -559,6 +559,7 @@ final class DriveViewController: UIViewController {
     private let homeBtn = UIButton(type: .system)
     private let addBtn = UIButton(type: .system)
     private let deleteBtn = UIButton(type: .system)
+    private let closeBtn = UIButton(type: .system)
 
     private lazy var collectionView: UICollectionView = {
         let l = UICollectionViewFlowLayout()
@@ -601,6 +602,10 @@ final class DriveViewController: UIViewController {
         styleIconButton(addBtn, icon: "plus.square.on.square", action: #selector(showAddDriveDialog))
         styleIconButton(deleteBtn, icon: "trash.fill", action: #selector(toggleDeleteMode))
 
+        TVBoxCloseButtonHelper.style(closeBtn)
+        closeBtn.addTarget(self, action: #selector(goBack), for: .touchUpInside)
+        view.addSubview(closeBtn)
+
         view.addSubview(collectionView)
         loadDrives()
     }
@@ -630,13 +635,14 @@ final class DriveViewController: UIViewController {
         let btnSize: CGFloat = 34
         let gap: CGFloat = 8
 
-        let buttons = [lockBtn, homeBtn, addBtn, deleteBtn]
+        let buttons = [lockBtn, homeBtn, addBtn, deleteBtn, closeBtn]
         var rx = W - side
         for b in buttons.reversed() {
             rx -= btnSize
             b.frame = CGRect(x: rx, y: topY, width: btnSize, height: btnSize)
             rx -= gap
         }
+        view.bringSubviewToFront(closeBtn)
 
         accentBar.frame = CGRect(x: side, y: topY + 7, width: 3.5, height: 20)
         titleBtn.frame = CGRect(x: accentBar.frame.maxX + 8, y: topY, width: max(120, rx - accentBar.frame.maxX - 16), height: btnSize)
@@ -1009,9 +1015,7 @@ final class PushViewController: UIViewController, UITextViewDelegate {
         RemotePushServer.shared.start()
         let pushURL = RemotePushServer.shared.baseURLString
 
-        let cfg = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-        closeBtn.setImage(UIImage(systemName: "xmark", withConfiguration: cfg), for: .normal)
-        closeBtn.tintColor = UIColor.white.withAlphaComponent(0.6)
+        TVBoxCloseButtonHelper.style(closeBtn)
         closeBtn.addTarget(self, action: #selector(goBack), for: .touchUpInside)
         view.addSubview(closeBtn)
 
