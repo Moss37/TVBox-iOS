@@ -254,11 +254,10 @@ private final class KernariumDynamicVMBackend: SpiderVMRuntimeBackend {
         let api = try loadAPIIfNeeded()
         stop()
 
-        // 1. 内存规划与页缓存回收（传 0 使用系统真实 4096 MiB 上限；禁用空闲挂起/节流防止无头 Guest 休眠导致 /health 超时）
+        // 1. 内存规划与页缓存回收（传 0 使用系统真实 4096 MiB 上限；关闭后台降频防止无头 Guest 休眠导致 /health 超时）
         api.pointee.set_memory_planning_limit?(0)
         _ = api.pointee.set_page_cache_trimming?(1)
         _ = api.pointee.set_gpu_hold?(0)
-        _ = api.pointee.hold_gpu_when_idle?(0)
         _ = api.pointee.set_background_throttle?(0)
         let selfCtx = Unmanaged.passUnretained(self).toOpaque()
         api.pointee.set_console_output_callback?(kernariumConsoleCallback, selfCtx)
