@@ -97,6 +97,13 @@ final class HomeViewController: UIViewController {
         return cv
     }()
 
+    private let categoryLoadingIndicator: UIActivityIndicatorView = {
+        let v = UIActivityIndicatorView(style: .large)
+        v.color = .white
+        v.hidesWhenStopped = true
+        return v
+    }()
+    private var categoryRequestToken = 0
     private let emptyLabel: UILabel = {
         let l = UILabel(); l.text = "暂无数据\n请在设置中配置接口地址"; l.textColor = .gray
         l.textAlignment = .center; l.numberOfLines = 2; l.font = .systemFont(ofSize: 17)
@@ -175,7 +182,7 @@ final class HomeViewController: UIViewController {
 
         // 列表在最底层:顶栏三段要浮在它上面(折叠时内容从三段底下穿过去)。
         // 分类条放最后一个加:它是吸顶那一行,导航行折叠时要缩到它背后被盖住。
-        [collectionView, headerBar, navScroll, categoryBar, emptyLabel].forEach { view.addSubview($0) }
+        [collectionView, headerBar, navScroll, categoryBar, categoryLoadingIndicator, emptyLabel].forEach { view.addSubview($0) }
         emptyLabel.isHidden = true
         // sorts 初始即含「主页」:先刷新一次分类条,加载过程中主页 pill 一直可见(不隐藏)。
         categoryBar.reloadData()
@@ -465,6 +472,9 @@ final class HomeViewController: UIViewController {
         let lay = collectionView.collectionViewLayout as! UICollectionViewFlowLayout
         lay.itemSize = gridItemSize()
 
+        let listTop = top + listInsetTop
+        let listBottom = view.bounds.height - view.safeAreaInsets.bottom
+        categoryLoadingIndicator.center = CGPoint(x: W / 2, y: (listTop + listBottom) / 2)
         emptyLabel.frame = CGRect(x: 40, y: view.bounds.midY - 30, width: W - 80, height: 60)
         switchOverlay?.frame = view.bounds
         failOverlay?.frame = view.bounds
@@ -653,6 +663,8 @@ final class HomeViewController: UIViewController {
         categoryVideos = []
         currentSortId = "home"; currentPage = 1
         hasMore = true; isLoading = false
+        categoryRequestToken += 1
+        categoryLoadingIndicator.stopAnimating()
         collectionView.reloadData(); categoryBar.reloadData()
         expandHeader()   // 换源:列表换新内容,顶栏复位
         tvboxLog("切换数据源", s.name)
@@ -1013,16 +1025,30 @@ final class HomeViewController: UIViewController {
     /// (这里不挂全屏遮罩,所以走请求级超时而不是看门狗,免得滚动翻页时突然盖一层超时页。)
     private func loadCategory(page: Int) async {
         let epoch = sourceEpoch
+        let reqToken = await MainActor.run { categoryRequestToken }
         guard let srcBean = await ApiConfig.shared.homeSourceBean, let sort = selectedSort, sort.id != "home", !isLoading else { return }
-        await MainActor.run { isLoading = true }
+        await MainActor.run {
+            isLoading = true
+            if page == 1 { categoryLoadingIndicator.startAnimating() }
+        }
         do {
             let (videos, pagecount) = try await withTimeout(Self.homeLoadBudget) { [src] in
                 try await src.getCategoryList(srcBean, sort: sort, page: page)
             }
-            // 代际已变(换源/切配置/超时作废):结果丢弃,但必须解开分页锁,否则列表再也翻不动页。
-            guard epoch == sourceEpoch else { await MainActor.run { isLoading = false }; return }
+            // 代际或分类已变(换源/切配置/切分类/超时作废):结果丢弃
+            let stillValid = await MainActor.run { epoch == sourceEpoch && reqToken == categoryRequestToken }
+            guard stillValid else {
+                await MainActor.run {
+                    if epoch != sourceEpoch {
+                        isLoading = false
+                        categoryLoadingIndicator.stopAnimating()
+                    }
+                }
+                return
+            }
             await MainActor.run {
                 isLoading = false
+                if page == 1 { categoryLoadingIndicator.stopAnimating() }
                 if page == 1 { categoryVideos = videos } else { categoryVideos.append(contentsOf: videos) }
                 currentPage = page
                 hasMore = (pagecount > 0 && page < pagecount) || (pagecount == 0 && !videos.isEmpty)
@@ -1037,8 +1063,21 @@ final class HomeViewController: UIViewController {
             }
             await refreshEmptyState()
         } catch {
-            guard epoch == sourceEpoch else { await MainActor.run { isLoading = false }; return }
-            await MainActor.run { isLoading = false; showError(error) }
+            let stillValid = await MainActor.run { epoch == sourceEpoch && reqToken == categoryRequestToken }
+            guard stillValid else {
+                await MainActor.run {
+                    if epoch != sourceEpoch {
+                        isLoading = false
+                        categoryLoadingIndicator.stopAnimating()
+                    }
+                }
+                return
+            }
+            await MainActor.run {
+                isLoading = false
+                if page == 1 { categoryLoadingIndicator.stopAnimating() }
+                showError(error)
+            }
         }
     }
 
@@ -1082,12 +1121,19 @@ extension HomeViewController: UICollectionViewDelegate, UICollectionViewDataSour
         if cv == categoryBar {
             LogManager.action(String(describing: Self.self), "切换分类: \(sorts[i.item].name)")
             let sort = sorts[i.item]; currentSortId = sort.id
+            categoryRequestToken += 1
+            isLoading = false
             cv.reloadData(); categoryVideos = []; collectionView.reloadData()
             emptyLabel.isHidden = true
             expandHeader()          // 换分类:列表重头开始,顶栏一并降回来
             centerSelectedCategory()
-            if sort.id != "home" { Task { await loadCategory(page: 1) } }
-            else { Task { await refreshEmptyState() } }
+            if sort.id != "home" {
+                categoryLoadingIndicator.startAnimating()
+                Task { await loadCategory(page: 1) }
+            } else {
+                categoryLoadingIndicator.stopAnimating()
+                Task { await refreshEmptyState() }
+            }
         } else {
             let video = videos()[i.item]
             LogManager.action(String(describing: Self.self), "选中: \(video.name)")
