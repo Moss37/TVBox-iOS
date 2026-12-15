@@ -169,6 +169,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 rootVC = vc
             case "settings":
                 rootVC = SettingsViewController()
+            case "settings_vod_player", "settings_decode", "settings_scale", "settings_ali_token", "settings_clear_history":
+                let vc = SettingsViewController()
+                let tileId = String(page.dropFirst("settings_".count))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { vc.triggerPreviewTile(id: tileId) }
+                rootVC = vc
             default:
                 rootVC = HomeViewController()
             }

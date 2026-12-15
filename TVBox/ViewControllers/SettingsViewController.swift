@@ -301,16 +301,19 @@ final class SettingsViewController: UIViewController {
                 self?.setInt(v, key: "history_num")
             }
         case "clear_history":
-            let alert = UIAlertController(title: "清空历史记录", message: "确认清空所有观看历史吗？", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "清空", style: .destructive) { [weak self] _ in
+            let dlg = TVBoxConfirmDialog(
+                title: "清空历史记录",
+                message: "确认清空所有观看历史吗？此操作不可恢复。",
+                confirmTitle: "确认清空",
+                isDestructive: true
+            ) { [weak self] in
                 LogManager.action(String(describing: Self.self), "清空播放历史")
                 Task {
                     await DataStore.shared.clearHistory()
                     await MainActor.run { self?.showToast("已清空播放历史") }
                 }
-            })
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            present(alert, animated: true)
+            }
+            present(dlg, animated: false)
         case "clear_cache":
             URLCache.shared.removeAllCachedResponses()
             rebuildItems()
@@ -360,92 +363,84 @@ final class SettingsViewController: UIViewController {
         return "\(bytes)B"
     }
 
-    // MARK: - 各类选择器与输入弹窗
+    // MARK: - 统一影视仓居中白色浮层弹窗
 
     private func showHomeSourcePicker() {
         let sources = ApiConfig.shared.sourceBeanList.filter { $0.isSupported }
         guard !sources.isEmpty else { showToast("暂无可用数据源，请先配置地址"); return }
-        let alert = UIAlertController(title: "首页数据源", message: nil, preferredStyle: .actionSheet)
         let current = ApiConfig.shared.homeSourceBean?.key
-        for source in sources {
-            let action = UIAlertAction(title: source.name + (source.key == current ? " ✓" : ""), style: .default) { [weak self] _ in
-                ApiConfig.shared.setHomeSource(source)
-                NotificationCenter.default.post(name: .configDidReload, object: nil)
-                self?.rebuildItems()
-            }
-            if source.key == current { action.setValue(UIColor(hex: "1890FF"), forKey: "titleTextColor") }
-            alert.addAction(action)
+        let activeIdx = sources.firstIndex(where: { $0.key == current }) ?? -1
+        let dlg = TVBoxOptionDialog(
+            title: "首页数据源",
+            options: sources.map(\.name),
+            selectedIndex: activeIdx
+        ) { [weak self] idx in
+            let source = sources[idx]
+            ApiConfig.shared.setHomeSource(source)
+            NotificationCenter.default.post(name: .configDidReload, object: nil)
+            self?.rebuildItems()
+            self?.showToast("已切换首页源：\(source.name)")
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        configurePopover(alert)
-        present(alert, animated: true)
+        present(dlg, animated: false)
     }
 
     private func showLiveURLPicker() {
         let opts = ApiConfig.shared.liveSourceOptions
-        let alert = UIAlertController(title: "选择直播地址", message: nil, preferredStyle: .actionSheet)
         let current = defaults.string(forKey: HawkConfig.LIVE_API_URL) ?? ""
-        for opt in opts {
-            let isSelected = opt.url == current
-            let action = UIAlertAction(title: opt.name + (isSelected ? " ✓" : ""), style: .default) { [weak self] _ in
-                guard let self else { return }
-                self.showLoadingHUD("正在加载直播源...")
-                Task { @MainActor in
-                    let ok = await ApiConfig.shared.loadSingleLiveSource(url: opt.url)
-                    self.hideLoadingHUD()
-                    self.rebuildItems()
-                    self.showToast(ok ? "已切换直播源：\(opt.name)" : "直播源加载失败")
-                }
+        let activeIdx = opts.firstIndex(where: { $0.url == current }) ?? -1
+        let dlg = TVBoxOptionDialog(
+            title: "直播地址",
+            options: opts.isEmpty ? ["暂未发现内置直播源"] : opts.map(\.name),
+            selectedIndex: opts.isEmpty ? -1 : activeIdx,
+            extraActionTitle: "自定义输入直播地址",
+            onExtraAction: { [weak self] in
+                self?.showAPIInput(tag: "直播", key: HawkConfig.LIVE_API_URL, isLive: true)
             }
-            if isSelected { action.setValue(UIColor(hex: "1890FF"), forKey: "titleTextColor") }
-            alert.addAction(action)
+        ) { [weak self] idx in
+            guard let self, opts.indices.contains(idx) else { return }
+            let opt = opts[idx]
+            self.showLoadingHUD("正在加载直播源...")
+            Task { @MainActor in
+                let ok = await ApiConfig.shared.loadSingleLiveSource(url: opt.url)
+                self.hideLoadingHUD()
+                self.rebuildItems()
+                self.showToast(ok ? "已切换直播源：\(opt.name)" : "直播源加载失败")
+            }
         }
-        alert.addAction(UIAlertAction(title: "自定义输入直播地址...", style: .default) { [weak self] _ in
-            self?.showAPIInput(tag: "直播", key: HawkConfig.LIVE_API_URL, isLive: true)
-        })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        configurePopover(alert)
-        present(alert, animated: true)
+        present(dlg, animated: false)
     }
 
     private func showSpiderProxyPicker() {
-        let alert = UIAlertController(title: "Spider 代理地址", message: nil, preferredStyle: .actionSheet)
         let current = defaults.string(forKey: "spider_proxy_url") ?? HawkConfig.SPIDER_PROXY_DEFAULT
-        let defTitle = "\(HawkConfig.SPIDER_PROXY_DEFAULT)" + (current == HawkConfig.SPIDER_PROXY_DEFAULT ? " ✓" : "")
-        alert.addAction(UIAlertAction(title: defTitle, style: .default) { [weak self] _ in
-            self?.defaults.set(HawkConfig.SPIDER_PROXY_DEFAULT, forKey: "spider_proxy_url")
-            self?.rebuildItems()
-        })
-        alert.addAction(UIAlertAction(title: "自定义输入...", style: .default) { [weak self] _ in
-            self?.showAPIInput(tag: "Spider 代理", key: "spider_proxy_url", isLive: false)
-        })
-        alert.addAction(UIAlertAction(title: "粘贴剪贴板", style: .default) { [weak self] _ in
-            guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-            self?.defaults.set(text, forKey: "spider_proxy_url")
+        var list = [HawkConfig.SPIDER_PROXY_DEFAULT]
+        if !current.isEmpty && !list.contains(current) { list.insert(current, at: 0) }
+        let activeIdx = list.firstIndex(of: current) ?? 0
+        let dlg = TVBoxOptionDialog(
+            title: "Spider 代理地址",
+            options: list,
+            selectedIndex: activeIdx,
+            extraActionTitle: "自定义输入代理地址",
+            onExtraAction: { [weak self] in
+                self?.showAPIInput(tag: "Spider 代理", key: "spider_proxy_url", isLive: false)
+            }
+        ) { [weak self] idx in
+            self?.defaults.set(list[idx], forKey: "spider_proxy_url")
             self?.rebuildItems()
             self?.showToast("已更新 Spider 代理地址")
-        })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        configurePopover(alert)
-        present(alert, animated: true)
+        }
+        present(dlg, animated: false)
     }
 
     private func showAPIInput(tag: String, key: String, isLive: Bool) {
-        let alert = UIAlertController(title: "配置\(tag)地址", message: nil, preferredStyle: .alert)
-        alert.addTextField { tf in
-            tf.text = self.defaults.string(forKey: key) ?? ""
-            tf.placeholder = "请输入\(tag)地址"
-            tf.keyboardType = .URL
-            tf.autocapitalizationType = .none
-            tf.clearButtonMode = .whileEditing
-        }
-        alert.addAction(UIAlertAction(title: "粘贴", style: .default) { _ in
-            if let text = UIPasteboard.general.string {
-                alert.textFields?.first?.text = text
-            }
-        })
-        alert.addAction(UIAlertAction(title: "确认", style: .default) { [weak self, weak alert] _ in
-            guard let self, let url = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty else { return }
+        let dlg = TVBoxInputDialog(
+            title: "配置\(tag)地址",
+            placeholder: "请输入\(tag) URL 地址",
+            initialText: defaults.string(forKey: key) ?? "",
+            showClear: false
+        ) { [weak self] text in
+            guard let self else { return }
+            let url = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !url.isEmpty else { return }
             self.defaults.set(url, forKey: key)
             self.rebuildItems()
             if isLive {
@@ -456,39 +451,33 @@ final class SettingsViewController: UIViewController {
                     self.rebuildItems()
                     self.showToast(ok ? "直播源加载成功" : "直播源加载失败")
                 }
+            } else {
+                self.showToast("已保存\(tag)地址")
             }
-        })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        present(alert, animated: true)
+        }
+        present(dlg, animated: false)
     }
 
     private func showAliTokenInput() {
-        let alert = UIAlertController(title: "配置阿里云盘 Token", message: "Token 仅保存在本机。", preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = self.defaults.string(forKey: HawkConfig.ALI_TOKEN) ?? ""
-            field.placeholder = "粘贴 Token"
-            field.autocapitalizationType = .none
-            field.clearButtonMode = .whileEditing
-        }
-        alert.addAction(UIAlertAction(title: "粘贴", style: .default) { _ in
-            alert.textFields?.first?.text = UIPasteboard.general.string ?? ""
-        })
-        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+        let dlg = TVBoxInputDialog(
+            title: "阿里云盘 Token",
+            placeholder: "粘贴 32 位阿里云盘 Refresh Token",
+            initialText: defaults.string(forKey: HawkConfig.ALI_TOKEN) ?? "",
+            showClear: true
+        ) { [weak self] text in
             guard let self else { return }
-            let token = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            self.defaults.set(token, forKey: HawkConfig.ALI_TOKEN)
+            let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if token.isEmpty {
+                self.defaults.removeObject(forKey: HawkConfig.ALI_TOKEN)
+                self.showToast("已清除阿里云盘 Token")
+            } else {
+                self.defaults.set(token, forKey: HawkConfig.ALI_TOKEN)
+                self.showToast("已保存阿里云盘 Token")
+            }
             self.rebuildItems()
             self.syncAliToken(token)
-            self.showToast("已保存阿里云盘 Token")
-        })
-        alert.addAction(UIAlertAction(title: "清除", style: .destructive) { [weak self] _ in
-            self?.defaults.removeObject(forKey: HawkConfig.ALI_TOKEN)
-            self?.rebuildItems()
-            self?.syncAliToken("")
-            self?.showToast("已清除阿里云盘 Token")
-        })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        present(alert, animated: true)
+        }
+        present(dlg, animated: false)
     }
 
     private func syncAliToken(_ token: String) {
@@ -501,39 +490,49 @@ final class SettingsViewController: UIViewController {
         URLSession.shared.dataTask(with: request).resume()
     }
 
-    private func showPicker(_ title: String, opts: [String], selected: @escaping (Int) -> Void) {
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
-        for (i, o) in opts.enumerated() {
-            alert.addAction(UIAlertAction(title: o, style: .default) { _ in selected(i) })
+    private func showPicker(_ title: String, opts: [String], selectedIndex: Int = -1, selected: @escaping (Int) -> Void) {
+        let currentIdx: Int = {
+            if selectedIndex >= 0 { return selectedIndex }
+            switch title {
+            case "首页推荐": return defaults.integer(forKey: HawkConfig.HOME_REC)
+            case "搜索展示": return defaults.integer(forKey: HawkConfig.SEARCH_VIEW)
+            case "解码方式": return defaults.integer(forKey: HawkConfig.PLAY_DECODE_MODE)
+            case "画面缩放": return defaults.integer(forKey: HawkConfig.LIVE_SCALE)
+            case "快进步长":
+                let s = defaults.integer(forKey: HawkConfig.PLAY_TIME_STEP)
+                return [5, 10, 15, 30, 60].firstIndex(of: s > 0 ? s : 10) ?? 1
+            case "超时换源":
+                let s = defaults.object(forKey: HawkConfig.LIVE_CONNECT_TIMEOUT) == nil ? 10 : defaults.integer(forKey: HawkConfig.LIVE_CONNECT_TIMEOUT)
+                return [5, 10, 15, 20, 25, 30, 60].firstIndex(of: s) ?? 1
+            case "安全 DNS": return defaults.integer(forKey: HawkConfig.DOH_URL)
+            case "历史保留数量": return defaults.integer(forKey: "history_num")
+            default: return -1
+            }
+        }()
+        let dlg = TVBoxOptionDialog(title: title, options: opts, selectedIndex: currentIdx) { idx in
+            selected(idx)
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        configurePopover(alert)
-        present(alert, animated: true)
+        present(dlg, animated: false)
     }
 
     private func showPlayerPicker(_ title: String, key: String) {
         let engines = PlayerEngine.available
         let currentEngine = PlayerEngine(rawValue: defaults.integer(forKey: key)) ?? .system
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
-        for engine in engines {
-            let isSelected = engine == currentEngine
-            let action = UIAlertAction(title: engine.title + (isSelected ? " ✓" : ""), style: .default) { [weak self] _ in
-                self?.setInt(engine.rawValue, key: key)
-            }
-            if isSelected { action.setValue(UIColor(hex: "1890FF"), forKey: "titleTextColor") }
-            alert.addAction(action)
+        let activeIdx = engines.firstIndex(of: currentEngine) ?? 0
+        let dlg = TVBoxOptionDialog(title: title, options: engines.map(\.title), selectedIndex: activeIdx) { [weak self] idx in
+            self?.setInt(engines[idx].rawValue, key: key)
+            self?.showToast("\(title)：\(engines[idx].title)")
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        configurePopover(alert)
-        present(alert, animated: true)
+        present(dlg, animated: false)
     }
 
-    private func configurePopover(_ alert: UIAlertController) {
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = view
-            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+    #if DEBUG
+    func triggerPreviewTile(id: String) {
+        if let idx = items.firstIndex(where: { $0.id == id }), tileViews.indices.contains(idx) {
+            tileTapped(tileViews[idx])
         }
     }
+    #endif
 
     // MARK: - HUD & Toast
 
@@ -649,4 +648,390 @@ private final class SettingTileButton: UIButton {
         let valW = max(0, arrowLbl.frame.minX - valX - 4)
         valueLbl.frame = CGRect(x: valX, y: 0, width: valW, height: h)
     }
+}
+
+// MARK: - 统一影视仓风格居中白色浮层弹窗组件（单选 / 输入 / 确认）
+
+private final class TVBoxOptionDialog: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let dialogTitle: String
+    private let options: [String]
+    private let selectedIndex: Int
+    private let extraActionTitle: String?
+    private let onExtraAction: (() -> Void)?
+    private let onSelect: (Int) -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let extraButton = UIButton(type: .system)
+
+    init(title: String,
+         options: [String],
+         selectedIndex: Int,
+         extraActionTitle: String? = nil,
+         onExtraAction: (() -> Void)? = nil,
+         onSelect: @escaping (Int) -> Void) {
+        self.dialogTitle = title
+        self.options = options
+        self.selectedIndex = selectedIndex
+        self.extraActionTitle = extraActionTitle
+        self.onExtraAction = onExtraAction
+        self.onSelect = onSelect
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.56)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 10
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = dialogTitle
+        titleLabel.textColor = UIColor(hex: "222222")
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textAlignment = .center
+        cardView.addSubview(titleLabel)
+
+        tableView.backgroundColor = .clear
+        tableView.separatorStyle = .none
+        tableView.showsVerticalScrollIndicator = false
+        tableView.insetsContentViewsToSafeArea = false
+        tableView.rowHeight = 42
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(TVBoxOptionRowCell.self, forCellReuseIdentifier: "opt")
+        cardView.addSubview(tableView)
+
+        if let extra = extraActionTitle {
+            extraButton.setTitle(extra, for: .normal)
+            extraButton.setTitleColor(UIColor(hex: "1890FF"), for: .normal)
+            extraButton.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .medium)
+            extraButton.layer.cornerRadius = 5
+            extraButton.layer.borderWidth = 1
+            extraButton.layer.borderColor = UIColor(hex: "1890FF").cgColor
+            extraButton.addTarget(self, action: #selector(extraTapped), for: .touchUpInside)
+            cardView.addSubview(extraButton)
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let pad: CGFloat = 16
+        let titleH: CGFloat = 24
+        let extraH: CGFloat = extraActionTitle == nil ? 0 : 38
+        let extraGap: CGFloat = extraActionTitle == nil ? 0 : 10
+        let maxListH = max(120, view.bounds.height - 140 - extraH)
+        let listH = min(maxListH, CGFloat(options.count) * 42)
+        let cardW = min(380, view.bounds.width - 120)
+        let cardH = pad + titleH + 12 + listH + extraGap + extraH + pad
+        cardView.frame = CGRect(x: (view.bounds.width - cardW) / 2,
+                                y: (view.bounds.height - cardH) / 2,
+                                width: cardW, height: cardH)
+        titleLabel.frame = CGRect(x: pad, y: pad, width: cardW - pad * 2, height: titleH)
+        tableView.frame = CGRect(x: pad, y: titleLabel.frame.maxY + 12, width: cardW - pad * 2, height: listH)
+        if extraActionTitle != nil {
+            extraButton.frame = CGRect(x: pad, y: tableView.frame.maxY + extraGap, width: cardW - pad * 2, height: extraH)
+        }
+    }
+
+    @objc private func dismissSelf() { dismiss(animated: false) }
+
+    @objc private func extraTapped() {
+        dismiss(animated: false) { [weak self] in self?.onExtraAction?() }
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { options.count }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "opt", for: indexPath) as! TVBoxOptionRowCell
+        cell.configure(title: options[indexPath.row], isSelected: indexPath.row == selectedIndex)
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        dismiss(animated: false) { [weak self] in self?.onSelect(indexPath.row) }
+    }
+}
+
+private final class TVBoxOptionRowCell: UITableViewCell {
+    private let bgBox = UIView()
+    private let titleLabel = UILabel()
+    private let checkIcon = UIImageView()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
+
+        bgBox.layer.cornerRadius = 5
+        bgBox.clipsToBounds = true
+        contentView.addSubview(bgBox)
+
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        titleLabel.textAlignment = .center
+        titleLabel.lineBreakMode = .byTruncatingTail
+        bgBox.addSubview(titleLabel)
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        checkIcon.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg)
+        checkIcon.tintColor = UIColor(hex: "FF9500")
+        bgBox.addSubview(checkIcon)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(title: String, isSelected: Bool) {
+        titleLabel.text = title
+        bgBox.backgroundColor = isSelected ? UIColor(hex: "1890FF") : UIColor(hex: "666A70")
+        checkIcon.isHidden = !isSelected
+    }
+
+    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        super.setHighlighted(highlighted, animated: animated)
+        bgBox.alpha = highlighted ? 0.72 : 1.0
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        bgBox.frame = contentView.bounds.insetBy(dx: 0, dy: 3)
+        let iconSide: CGFloat = 18
+        checkIcon.frame = CGRect(x: bgBox.bounds.width - iconSide - 10,
+                                 y: (bgBox.bounds.height - iconSide) / 2,
+                                 width: iconSide, height: iconSide)
+        titleLabel.frame = bgBox.bounds.insetBy(dx: 28, dy: 0)
+    }
+}
+
+private final class TVBoxInputDialog: UIViewController {
+    private let dialogTitle: String
+    private let placeholder: String
+    private let initialText: String
+    private let showClear: Bool
+    private let onConfirm: (String) -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private let textField = UITextField()
+    private let pasteButton = UIButton(type: .system)
+    private let clearButton = UIButton(type: .system)
+    private let cancelButton = UIButton(type: .system)
+    private let confirmButton = UIButton(type: .system)
+
+    init(title: String, placeholder: String, initialText: String, showClear: Bool, onConfirm: @escaping (String) -> Void) {
+        self.dialogTitle = title
+        self.placeholder = placeholder
+        self.initialText = initialText
+        self.showClear = showClear
+        self.onConfirm = onConfirm
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.56)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 10
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = dialogTitle
+        titleLabel.textColor = UIColor(hex: "222222")
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textAlignment = .center
+        cardView.addSubview(titleLabel)
+
+        textField.text = initialText
+        textField.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [.foregroundColor: UIColor(hex: "8E8E93")]
+        )
+        textField.textColor = UIColor(hex: "222222")
+        textField.font = .systemFont(ofSize: 13.5)
+        textField.backgroundColor = UIColor(hex: "F2F3F5")
+        textField.layer.cornerRadius = 6
+        textField.layer.borderWidth = 1
+        textField.layer.borderColor = UIColor(hex: "DCDCE0").cgColor
+        textField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
+        textField.leftViewMode = .always
+        textField.clearButtonMode = .whileEditing
+        textField.autocapitalizationType = .none
+        textField.autocorrectionType = .no
+        cardView.addSubview(textField)
+
+        styleBtn(pasteButton, title: "粘贴", bg: UIColor(hex: "666A70"))
+        pasteButton.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
+        cardView.addSubview(pasteButton)
+
+        if showClear {
+            styleBtn(clearButton, title: "清除", bg: UIColor(hex: "D9534F"))
+            clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
+            cardView.addSubview(clearButton)
+        }
+
+        styleBtn(cancelButton, title: "取消", bg: UIColor(hex: "8E8E93"))
+        cancelButton.addTarget(self, action: #selector(dismissSelf), for: .touchUpInside)
+        cardView.addSubview(cancelButton)
+
+        styleBtn(confirmButton, title: "确定", bg: UIColor(hex: "1890FF"))
+        confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
+        cardView.addSubview(confirmButton)
+    }
+
+    private func styleBtn(_ b: UIButton, title: String, bg: UIColor) {
+        b.setTitle(title, for: .normal)
+        b.setTitleColor(.white, for: .normal)
+        b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .medium)
+        b.backgroundColor = bg
+        b.layer.cornerRadius = 5
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let cardW = min(440, view.bounds.width - 100)
+        let cardH: CGFloat = 166
+        cardView.frame = CGRect(x: (view.bounds.width - cardW) / 2,
+                                y: (view.bounds.height - cardH) / 2,
+                                width: cardW, height: cardH)
+        let pad: CGFloat = 18
+        titleLabel.frame = CGRect(x: pad, y: 16, width: cardW - pad * 2, height: 24)
+        textField.frame = CGRect(x: pad, y: 54, width: cardW - pad * 2, height: 40)
+
+        let btns: [UIButton] = showClear ? [pasteButton, clearButton, cancelButton, confirmButton] : [pasteButton, cancelButton, confirmButton]
+        let gap: CGFloat = 10
+        let btnW = floor((cardW - pad * 2 - gap * CGFloat(btns.count - 1)) / CGFloat(btns.count))
+        for (i, b) in btns.enumerated() {
+            b.frame = CGRect(x: pad + CGFloat(i) * (btnW + gap), y: 112, width: btnW, height: 36)
+        }
+    }
+
+    @objc private func pasteTapped() {
+        if let s = UIPasteboard.general.string { textField.text = s }
+    }
+
+    @objc private func clearTapped() {
+        textField.text = ""
+        dismiss(animated: false) { [weak self] in self?.onConfirm("") }
+    }
+
+    @objc private func confirmTapped() {
+        let text = textField.text ?? ""
+        dismiss(animated: false) { [weak self] in self?.onConfirm(text) }
+    }
+
+    @objc private func dismissSelf() { dismiss(animated: false) }
+}
+
+private final class TVBoxConfirmDialog: UIViewController {
+    private let dialogTitle: String
+    private let message: String
+    private let confirmTitle: String
+    private let isDestructive: Bool
+    private let onConfirm: () -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private let messageLabel = UILabel()
+    private let cancelButton = UIButton(type: .system)
+    private let confirmButton = UIButton(type: .system)
+
+    init(title: String, message: String, confirmTitle: String, isDestructive: Bool, onConfirm: @escaping () -> Void) {
+        self.dialogTitle = title
+        self.message = message
+        self.confirmTitle = confirmTitle
+        self.isDestructive = isDestructive
+        self.onConfirm = onConfirm
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.56)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 10
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = dialogTitle
+        titleLabel.textColor = UIColor(hex: "222222")
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textAlignment = .center
+        cardView.addSubview(titleLabel)
+
+        messageLabel.text = message
+        messageLabel.textColor = UIColor(hex: "555555")
+        messageLabel.font = .systemFont(ofSize: 13.5)
+        messageLabel.textAlignment = .center
+        messageLabel.numberOfLines = 0
+        cardView.addSubview(messageLabel)
+
+        cancelButton.setTitle("取消", for: .normal)
+        cancelButton.setTitleColor(.white, for: .normal)
+        cancelButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        cancelButton.backgroundColor = UIColor(hex: "666A70")
+        cancelButton.layer.cornerRadius = 5
+        cancelButton.addTarget(self, action: #selector(dismissSelf), for: .touchUpInside)
+        cardView.addSubview(cancelButton)
+
+        confirmButton.setTitle(confirmTitle, for: .normal)
+        confirmButton.setTitleColor(.white, for: .normal)
+        confirmButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        confirmButton.backgroundColor = isDestructive ? UIColor(hex: "E53935") : UIColor(hex: "1890FF")
+        confirmButton.layer.cornerRadius = 5
+        confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
+        cardView.addSubview(confirmButton)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let cardW = min(360, view.bounds.width - 120)
+        let cardH: CGFloat = 156
+        cardView.frame = CGRect(x: (view.bounds.width - cardW) / 2,
+                                y: (view.bounds.height - cardH) / 2,
+                                width: cardW, height: cardH)
+        let pad: CGFloat = 18
+        titleLabel.frame = CGRect(x: pad, y: 18, width: cardW - pad * 2, height: 24)
+        messageLabel.frame = CGRect(x: pad, y: 50, width: cardW - pad * 2, height: 42)
+        let btnW = (cardW - pad * 2 - 12) / 2
+        cancelButton.frame = CGRect(x: pad, y: 104, width: btnW, height: 36)
+        confirmButton.frame = CGRect(x: cancelButton.frame.maxX + 12, y: 104, width: btnW, height: 36)
+    }
+
+    @objc private func confirmTapped() {
+        dismiss(animated: false) { [weak self] in self?.onConfirm() }
+    }
+
+    @objc private func dismissSelf() { dismiss(animated: false) }
 }
