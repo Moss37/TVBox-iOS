@@ -97,7 +97,6 @@ final class HomeViewController: UIViewController {
         return cv
     }()
 
-    private let indicator = UIActivityIndicatorView(style: .large)
     private let emptyLabel: UILabel = {
         let l = UILabel(); l.text = "暂无数据\n请在设置中配置接口地址"; l.textColor = .gray
         l.textAlignment = .center; l.numberOfLines = 2; l.font = .systemFont(ofSize: 17)
@@ -176,8 +175,7 @@ final class HomeViewController: UIViewController {
 
         // 列表在最底层:顶栏三段要浮在它上面(折叠时内容从三段底下穿过去)。
         // 分类条放最后一个加:它是吸顶那一行,导航行折叠时要缩到它背后被盖住。
-        [collectionView, headerBar, navScroll, categoryBar, indicator, emptyLabel].forEach { view.addSubview($0) }
-        indicator.tintColor = .orange
+        [collectionView, headerBar, navScroll, categoryBar, emptyLabel].forEach { view.addSubview($0) }
         emptyLabel.isHidden = true
         // sorts 初始即含「主页」:先刷新一次分类条,加载过程中主页 pill 一直可见(不隐藏)。
         categoryBar.reloadData()
@@ -198,6 +196,7 @@ final class HomeViewController: UIViewController {
                 // 想再加载:换源、失败页重试,或离开首页再回来(`viewWillAppear` 会重来一轮)。
                 if self.loadCancelledByUser {
                     tvboxLog("首页加载", "本次加载已被用户取消,忽略配置重载通知")
+                    self.hideStartupLoading()
                     return
                 }
                 self.launchHomeLoad(.sorts(reloadHomeRec: true))
@@ -221,6 +220,8 @@ final class HomeViewController: UIViewController {
                         categoryBar.reloadData(); collectionView.reloadData()
                         expandHeader()        // 切配置/线路:顶栏复位,免得停在折叠态
                         hideFailOverlay()
+                        // 标记进入统一加载期:直到分类加载完成后由 loadSorts 一次性收起带背景遮罩
+                        startupLoading = true
                         setSwitchOverlay(visible: true)
                     } else if !startupLoading {
                         // @Published 订阅在 run loop 上会立刻回放当前值(isSwitchingRepo 初始 false),
@@ -264,7 +265,7 @@ final class HomeViewController: UIViewController {
                 // 遮罩可能在 0×0 时加入;autoresizing 跟随父视图撑大(与 Mac 同款修法,不依赖 viewDidLayoutSubviews)。
                 overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 let spin = UIActivityIndicatorView(style: .large)
-                spin.color = .orange
+                spin.color = .white
                 spin.startAnimating()
                 let label = UILabel()
                 label.text = message ?? "正在切换配置…"
@@ -387,7 +388,6 @@ final class HomeViewController: UIViewController {
         homeLoadTask = nil
         disarmHomeTimeout()
         isLoading = false
-        indicator.stopAnimating()
         // 配置这一轮也算「已出结果」(等不下去了),否则下一轮 loadSorts 会以为配置还在加载而不收 loading。
         ApiConfig.shared.configDidLoad = true
         // 不用 hideStartupLoading():切线路的遮罩由 isSwitchingRepo 驱动、不带 startupLoading 标记,
@@ -465,7 +465,6 @@ final class HomeViewController: UIViewController {
         let lay = collectionView.collectionViewLayout as! UICollectionViewFlowLayout
         lay.itemSize = gridItemSize()
 
-        indicator.center = view.center
         emptyLabel.frame = CGRect(x: 40, y: view.bounds.midY - 30, width: W - 80, height: 60)
         switchOverlay?.frame = view.bounds
         failOverlay?.frame = view.bounds
@@ -687,11 +686,17 @@ final class HomeViewController: UIViewController {
             // 启动 loading:配置加载已出结果(成功则此处不会走到)才收起,避免配置仍在加载时提前闪空态
             await MainActor.run {
                 if configWasLoaded { hideStartupLoading() }
-                indicator.stopAnimating()
             }
             return
         }
-        await MainActor.run { indicator.startAnimating(); emptyLabel.isHidden = true }
+        await MainActor.run {
+            emptyLabel.isHidden = true
+            // 统一使用带深色背景的白色 loading 遮罩，直到分类加载完成再收起
+            if switchOverlay == nil {
+                startupLoading = true
+                setSwitchOverlay(visible: true, message: "正在加载…")
+            }
+        }
         do {
             let r = try await src.getSort(srcBean)
             guard epoch == sourceEpoch else { return }
@@ -706,7 +711,7 @@ final class HomeViewController: UIViewController {
             // 首页推荐内容源(对齐安卓 HOME_REC:0 豆瓣热播 / 1 站点推荐 / 2 观看历史)
             // 切源(reloadHomeRec=false)时不重拉:主页豆瓣列表保持不变。
             if reloadHomeRec { await loadHomeRecommendation(sourceHome: r.homeVideos, epoch: epoch) }
-            await MainActor.run { hideStartupLoading(); indicator.stopAnimating() }
+            await MainActor.run { hideStartupLoading() }
         } catch {
             guard epoch == sourceEpoch else { return }
             // 拉取失败按 HOME_REC 处理(豆瓣→热播榜,站点推荐→空,历史→观看历史),避免白屏;确保「主页」分类存在
@@ -718,7 +723,7 @@ final class HomeViewController: UIViewController {
                 }
             }
             if reloadHomeRec { await loadHomeRecommendation(sourceHome: [], epoch: epoch) }
-            await MainActor.run { hideStartupLoading(); indicator.stopAnimating() }
+            await MainActor.run { hideStartupLoading() }
         }
     }
 
@@ -758,7 +763,7 @@ final class HomeViewController: UIViewController {
             overlay.backgroundColor = UIColor(hex: "0d0d1a").withAlphaComponent(0.92)
 
             let spin = UIActivityIndicatorView(style: .large)
-            spin.color = .orange
+            spin.color = .white
             spin.tag = 1   // loading 态:spin
 
             let loadingLabel = UILabel()
@@ -914,7 +919,6 @@ final class HomeViewController: UIViewController {
         homeLoadTask = nil
         disarmHomeTimeout()                   // 必须在 homeLoadTask 置 nil 之后(它有 task==nil 守卫)
         isLoading = false
-        indicator.stopAnimating()
         // 「不等了」:否则下一轮 loadSorts 会以为配置仍在加载而不收遮罩。
         ApiConfig.shared.configDidLoad = true
         startupLoading = false
