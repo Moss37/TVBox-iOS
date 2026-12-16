@@ -1356,40 +1356,23 @@ extension HomeViewController {
     }
 
     private func triggerPanDriveLogin(drive: String, completion: @escaping () -> Void) {
-        if drive == "ali" {
-            let alert = UIAlertController(title: "阿里云盘 Token", message: "请输入阿里云盘 refresh_token", preferredStyle: .alert)
-            alert.addTextField { tf in
-                tf.placeholder = "32 位 refresh_token"
-                tf.text = UserDefaults.standard.string(forKey: HawkConfig.ALI_TOKEN) ?? ""
-            }
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
-                let token = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                UserDefaults.standard.set(token, forKey: HawkConfig.ALI_TOKEN)
-                self?.showHomeToast(token.isEmpty ? "已清空阿狸 Token" : "阿狸 Token 已保存")
-                completion()
-            })
-            (presentedViewController ?? self).present(alert, animated: true)
-            return
+        // 夸父(quark) / 优汐(uc) / 嘟嘟(baidu) / 阿狸(ali) 全部走通用官方 OAuth 扫码登录弹窗
+        let playHint: String
+        let okToast: String
+        switch drive {
+        case "uc":
+            playHint = "drive.uc.cn"
+            okToast = "优汐（UC 网盘）登录成功"
+        case "baidu":
+            playHint = "pan.baidu.com"
+            okToast = "嘟嘟（百度网盘）登录成功"
+        case "ali":
+            playHint = "www.alipan.com"
+            okToast = "阿狸（阿里云盘）登录成功"
+        default:
+            playHint = "pan.quark.cn"
+            okToast = "夸父（夸克网盘）登录成功"
         }
-        if drive == "baidu" {
-            let alert = UIAlertController(title: "百度网盘 Cookie", message: "请输入百度网盘 BDUSS Cookie", preferredStyle: .alert)
-            alert.addTextField { tf in
-                tf.placeholder = "BDUSS=..."
-                tf.text = UserDefaults.standard.string(forKey: "tvbox_baidu_cookie") ?? ""
-            }
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
-                let ck = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                UserDefaults.standard.set(ck, forKey: "tvbox_baidu_cookie")
-                self?.showHomeToast(ck.isEmpty ? "已清空嘟嘟 Cookie" : "嘟嘟 Cookie 已保存")
-                completion()
-            })
-            (presentedViewController ?? self).present(alert, animated: true)
-            return
-        }
-        // 夸父 (quark) / 优汐 (uc) 走通用扫码授权弹窗
-        let playHint = drive == "uc" ? "drive.uc.cn" : "pan.quark.cn"
         let presenter = presentedViewController ?? self
         Task { [weak self] in
             guard let self, let bean = await ApiConfig.shared.homeSourceBean else { return }
@@ -1407,10 +1390,12 @@ extension HomeViewController {
                     ext: bean.ext ?? "",
                     playUrl: playHint,
                     onDone: { [weak self] in
-                        self?.showHomeToast(drive == "uc" ? "优汐登录成功" : "夸父登录成功")
+                        self?.showHomeToast(okToast)
                         completion()
                     },
-                    onCancel: nil
+                    onCancel: {
+                        completion()
+                    }
                 )
             }
         }
