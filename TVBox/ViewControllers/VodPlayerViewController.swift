@@ -104,6 +104,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     private var currentHeaders: [String: String] = [:]
     private var controlsVisible = false
     private var isScrubbing = false
+    private var lastObservedTime: Double = -1
+    private var stallTickCount = 0
     private var userPaused = false
     private var hasNextEp = false
     private var hasPrevEp = false
@@ -228,6 +230,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         ensureEngineForHeaders(playHeaders)
         pendingURL = playURL
         pendingResumeTime = max(seconds, introSkipSec)
+        lastObservedTime = -1
+        stallTickCount = 0
         hasNextEp = hasNextEpisode
         nextBtn.isEnabled = hasNextEp
         nextBtn.alpha = hasNextEp ? 1 : 0.45
@@ -408,6 +412,16 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             self.updateControlState()
         }
         engine.onFailure = { [weak self] in self?.handleEngineFailure() }
+        engine.onBufferingChanged = { [weak self] buffering in
+            guard let self else { return }
+            if buffering {
+                guard !self.userPaused, self.errorView.isHidden else { return }
+                self.showLoading(tip: "正在缓冲…")
+            } else if self.errorView.isHidden {
+                self.stallTickCount = 0
+                self.stopLoadingOverlay()
+            }
+        }
 
         if AVPictureInPictureController.isPictureInPictureSupported(), let layer = engine.pictureInPictureLayer {
             pictureInPictureController = AVPictureInPictureController(playerLayer: layer)
@@ -864,6 +878,26 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         let current = engine.currentTime
         let duration = engine.duration
         onProgress?(current)
+
+        // 兜底卡顿检测：未暂停且无错误时，若播放进度连续 1.5s 未推进则显示「正在缓冲…」，恢复推进立即隐藏
+        if pendingURL != nil, !userPaused, errorView.isHidden, !isScrubbing,
+           (duration <= 0 || current < duration - 1.0) {
+            if lastObservedTime >= 0, abs(current - lastObservedTime) < 0.05 {
+                stallTickCount += 1
+                if stallTickCount >= 3 && loadingStack.isHidden {
+                    showLoading(tip: "正在缓冲…")
+                }
+            } else {
+                if stallTickCount > 0 && !loadingStack.isHidden && loadingTipLabel.text == "正在缓冲…" {
+                    stopLoadingOverlay()
+                }
+                stallTickCount = 0
+            }
+            lastObservedTime = current
+        } else {
+            stallTickCount = 0
+            lastObservedTime = current
+        }
 
         if !isScrubbing {
             progressSlider.value = duration > 0 ? Float(min(1, max(0, current / duration))) : 0

@@ -29,6 +29,8 @@ protocol PlaybackEngine: AnyObject {
     var downloadSpeed: Double { get }
     var onReady: (() -> Void)? { get set }
     var onFailure: (() -> Void)? { get set }
+    /// 播放中二次缓冲/卡顿状态变更回调：true = 开始卡顿缓冲，false = 恢复流畅播放。
+    var onBufferingChanged: ((Bool) -> Void)? { get set }
     /// headers: 需要自定义 HTTP 头(如网盘 CDN 的 Video-Auth cookie / Referer)的流;
     /// 空则引擎自带 UA。AVPlayer 无法携带自定义头,需要 header 的流由上层切到 VLC(见 VodPlayerViewController)。
     func load(url: URL, headers: [String: String])
@@ -49,6 +51,7 @@ final class SystemPlaybackEngine: PlaybackEngine {
     var view: UIView { containerView }
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
+    var onBufferingChanged: ((Bool) -> Void)?
     var hardwareDecode: Bool = true
     var playbackRate: Float = 1.0 {
         didSet {
@@ -57,6 +60,8 @@ final class SystemPlaybackEngine: PlaybackEngine {
     }
     private var player: AVPlayer?
     private var statusObservation: NSKeyValueObservation?
+    private var timeControlObservation: NSKeyValueObservation?
+    private var didBecomeReady = false
 
     init() {
         containerView.backgroundColor = .black
@@ -124,6 +129,8 @@ final class SystemPlaybackEngine: PlaybackEngine {
         // AVPlayerItem 不支持自定义 HTTP header;需要 header 的流由上层切到 VLC 承载
         // (VodPlayerViewController.ensureEngineForHeaders),这里忽略 headers 保持纯 AVPlayer。
         statusObservation = nil
+        timeControlObservation = nil
+        didBecomeReady = false
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         player.allowsExternalPlayback = true
@@ -132,10 +139,28 @@ final class SystemPlaybackEngine: PlaybackEngine {
         surfaceView.playerLayer.player = player
         statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
+                guard let self else { return }
                 switch item.status {
-                case .readyToPlay: self?.onReady?()
-                case .failed: self?.onFailure?()
-                default: break
+                case .readyToPlay:
+                    self.didBecomeReady = true
+                    self.onReady?()
+                case .failed:
+                    self.onFailure?()
+                default:
+                    break
+                }
+            }
+        }
+        timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            DispatchQueue.main.async {
+                guard let self, self.didBecomeReady else { return }
+                switch player.timeControlStatus {
+                case .waitingToPlayAtSpecifiedRate:
+                    self.onBufferingChanged?(true)
+                case .playing, .paused:
+                    self.onBufferingChanged?(false)
+                @unknown default:
+                    break
                 }
             }
         }
@@ -152,6 +177,8 @@ final class SystemPlaybackEngine: PlaybackEngine {
     }
     func stop() {
         statusObservation = nil
+        timeControlObservation = nil
+        didBecomeReady = false
         player?.pause()
         player = nil
         surfaceView.playerLayer.player = nil
@@ -166,6 +193,7 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     }()
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
+    var onBufferingChanged: ((Bool) -> Void)?
     var hardwareDecode: Bool = true
     var playbackRate: Float = 1.0 {
         didSet {
@@ -330,10 +358,16 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
             switch self.mediaPlayer.state {
             case .playing:
                 self.markReadyIfNeeded()
+                self.onBufferingChanged?(false)
+            case .buffering:
+                if self.didBecomeReady && self.wantsPlayback {
+                    self.onBufferingChanged?(true)
+                }
             case .error:
                 self.onFailure?()
             case .stopped, .ended:
                 self.wantsPlayback = false
+                self.onBufferingChanged?(false)
             default:
                 break
             }
@@ -346,6 +380,7 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
             // 只依赖 .playing 状态的话,loading 会一直转、永远不进入就绪回调。
             if (self?.mediaPlayer.time.value?.doubleValue ?? 0) > 0 {
                 self?.markReadyIfNeeded()
+                self?.onBufferingChanged?(false)
             }
         }
     }
@@ -362,6 +397,7 @@ final class IJKPlaybackEngine: PlaybackEngine {
     var view: UIView { containerView }
     var onReady: (() -> Void)?
     var onFailure: (() -> Void)?
+    var onBufferingChanged: ((Bool) -> Void)?
     var hardwareDecode: Bool = true
     var playbackRate: Float = 1.0 {
         didSet {
@@ -509,6 +545,18 @@ final class IJKPlaybackEngine: PlaybackEngine {
                 if self.playbackRate != 1.0 { self.mediaPlayer?.playbackRate = self.playbackRate }
             }
             self.onReady?()
+        })
+        notificationTokens.append(center.addObserver(
+            forName: .IJKMPMoviePlayerLoadStateDidChange,
+            object: player, queue: .main
+        ) { [weak self] _ in
+            guard let self, let mp = self.mediaPlayer else { return }
+            let st = mp.loadState
+            if st.contains(.stalled) && self.wantsPlayback {
+                self.onBufferingChanged?(true)
+            } else if st.contains(.playable) || st.contains(.playthroughOK) {
+                self.onBufferingChanged?(false)
+            }
         })
         notificationTokens.append(center.addObserver(
             forName: .IJKMPMoviePlayerPlaybackDidFinish,
