@@ -897,9 +897,20 @@ final class LocalSpiderVMManager: NSObject {
             do {
                 try backend.resume()
                 updateState(.running)
-                if await probeHealth(timeout: 3.0) {
+                if await probeHealth(timeout: 4.0) {
                     return
                 }
+                if backend.isRunLoopActive {
+                    tvboxLog("SpiderVM: 唤醒后 /health 暂未响应，尝试热拉活 WorkerService")
+                    if await reviveWorkerServiceIfPossible() {
+                        return
+                    }
+                    if await probeHealth(timeout: 4.0) {
+                        return
+                    }
+                }
+                tvboxLog("SpiderVM: 唤醒后健康检查仍失败，清理后执行冷启动")
+                stopWithoutCancellingBootTask()
             } catch {
                 tvboxLog("SpiderVM: 恢复挂起失败(\(error.localizedDescription))，执行冷启动")
                 stopWithoutCancellingBootTask()
@@ -930,9 +941,12 @@ final class LocalSpiderVMManager: NSObject {
         activeBootTask = nil
         let tunnel = vsockTunnel
         vsockTunnel = nil
+        let relay = hostHTTPProxyRelay
+        hostHTTPProxyRelay = nil
         lock.unlock()
         bootTask?.cancel()
         tunnel?.stop()
+        relay?.stop()
         backend.stop()
         updateState(isImageInstalled ? .stopped : .notInstalled)
     }
@@ -1042,6 +1056,16 @@ final class LocalSpiderVMManager: NSObject {
 
         // 启动本地 127.0.0.1:<hostPort> -> vsock:5555 (ADB tcp:<guestPort>) 直通隧道
         if let keyPair = adbKeyPair {
+            // 必须先释放旧隧道与旧中继，再绑定 127.0.0.1:9090，防止 EADDRINUSE (errno=48) 死锁
+            lock.lock()
+            let oldTunnel = vsockTunnel
+            vsockTunnel = nil
+            let oldRelay = hostHTTPProxyRelay
+            hostHTTPProxyRelay = nil
+            lock.unlock()
+            oldTunnel?.stop()
+            oldRelay?.stop()
+
             let tunnel = SpiderVMVsockTCPTunnel(
                 localPort: UInt16(config.hostPort),
                 guestPort: UInt16(config.guestPort),
@@ -1053,7 +1077,6 @@ final class LocalSpiderVMManager: NSObject {
             do {
                 try tunnel.start()
                 lock.lock()
-                vsockTunnel?.stop()
                 vsockTunnel = tunnel
                 lock.unlock()
             } catch {
@@ -1069,7 +1092,6 @@ final class LocalSpiderVMManager: NSObject {
                 }
             )
             lock.lock()
-            hostHTTPProxyRelay?.stop()
             hostHTTPProxyRelay = relay
             lock.unlock()
             relay.start()
