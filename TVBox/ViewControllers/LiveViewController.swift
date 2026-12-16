@@ -265,6 +265,7 @@ final class LiveViewController: UIViewController {
 
     private func setupEngineArea() {
         spinner.color = .white
+        spinner.isUserInteractionEnabled = false
         view.addSubview(spinner)
 
         // 悬浮信息 label:在交互层之前 add,落在手势层下面(不挡手势、面板盖上)。

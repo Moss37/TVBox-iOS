@@ -254,32 +254,45 @@ final class HomeViewController: UIViewController {
         setSwitchOverlay(visible: false)
     }
 
-    /// 全屏切换/启动 loading 遮罩:显示时盖住整个首页,隐藏时移除。
-    /// 遮罩挂上 = 首页开始转圈,同时起 30 秒看门狗;撤掉 = 转圈结束,撤看门狗。
+    /// 首页统一白色带背景 loading 浮层（不拦截顶栏/线路/配置/设置面板操作）。
     private func setSwitchOverlay(visible: Bool, message: String? = nil) {
         if visible {
             armHomeTimeout()
             if switchOverlay == nil {
                 let overlay = UIView()
-                overlay.backgroundColor = UIColor.black.withAlphaComponent(0.88)
-                // 遮罩可能在 0×0 时加入;autoresizing 跟随父视图撑大(与 Mac 同款修法,不依赖 viewDidLayoutSubviews)。
+                overlay.backgroundColor = .clear
+                overlay.isUserInteractionEnabled = false
                 overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+                let card = UIView()
+                card.backgroundColor = UIColor(white: 0.08, alpha: 0.90)
+                card.layer.cornerRadius = 14
+                card.layer.borderWidth = 1
+                card.layer.borderColor = UIColor.white.withAlphaComponent(0.10).cgColor
+                card.translatesAutoresizingMaskIntoConstraints = false
+                overlay.addSubview(card)
+
                 let spin = UIActivityIndicatorView(style: .large)
                 spin.color = .white
                 spin.startAnimating()
                 let label = UILabel()
                 label.text = message ?? "正在切换配置…"
                 label.textColor = .white
-                label.font = .systemFont(ofSize: 16)
+                label.font = .systemFont(ofSize: 15, weight: .medium)
                 label.tag = 7
-                overlay.addSubview(spin); overlay.addSubview(label)
+                card.addSubview(spin); card.addSubview(label)
                 spin.translatesAutoresizingMaskIntoConstraints = false
                 label.translatesAutoresizingMaskIntoConstraints = false
                 NSLayoutConstraint.activate([
-                    spin.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-                    spin.centerYAnchor.constraint(equalTo: overlay.centerYAnchor, constant: -14),
-                    label.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                    card.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                    card.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+                    card.widthAnchor.constraint(greaterThanOrEqualToConstant: 148),
+                    spin.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
+                    spin.centerXAnchor.constraint(equalTo: card.centerXAnchor),
                     label.topAnchor.constraint(equalTo: spin.bottomAnchor, constant: 12),
+                    label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
+                    label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
+                    label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -18),
                 ])
                 overlay.frame = view.bounds
                 view.addSubview(overlay)

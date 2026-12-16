@@ -471,10 +471,18 @@ final class IJKPlaybackEngine: PlaybackEngine {
     private func releasePlayer() {
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
         notificationTokens.removeAll()
-        mediaPlayer?.stop()
-        mediaPlayer?.shutdown()
-        mediaPlayer?.view.removeFromSuperview()
+        guard let player = mediaPlayer else { return }
         mediaPlayer = nil
+        if Thread.isMainThread {
+            player.view.removeFromSuperview()
+        } else {
+            DispatchQueue.main.async { player.view.removeFromSuperview() }
+        }
+        // IJK 的 stop/shutdown 在流连接/缓冲期会阻塞等待底层 ffmpeg 超时，必须放到后台线程避免卡死主线程
+        DispatchQueue.global(qos: .utility).async {
+            player.stop()
+            player.shutdown()
+        }
     }
 
     deinit { releasePlayer() }

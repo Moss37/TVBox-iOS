@@ -38,6 +38,7 @@ final class DetailViewController: UIViewController {
     private let loadingOverlay = UIView()
     private let loadingSpinner = UIActivityIndicatorView(style: .large)
     private let loadingLabel = UILabel()
+    private let backButton = UIButton(type: .system)
     /// 正在进行的应用下载浮层(下载型伪视频)。weak:由 view 层级持有,退页时取消。
     private weak var activeDownloadOverlay: DownloadOverlayView?
 
@@ -99,21 +100,20 @@ final class DetailViewController: UIViewController {
 
     private func setupNavBar() {
         // 影视仓详情页无独立 48pt 顶栏，左上角放极简半透明返回键以支持触摸返回
-        let backBtn = UIButton(type: .system)
         let cfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        backBtn.setImage(UIImage(systemName: "chevron.left", withConfiguration: cfg), for: .normal)
-        backBtn.tintColor = UIColor.white.withAlphaComponent(0.85)
-        backBtn.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-        backBtn.layer.cornerRadius = 14
-        backBtn.clipsToBounds = true
-        backBtn.addTarget(self, action: #selector(goBack), for: .touchUpInside)
-        view.addSubview(backBtn)
-        backBtn.translatesAutoresizingMaskIntoConstraints = false
+        backButton.setImage(UIImage(systemName: "chevron.left", withConfiguration: cfg), for: .normal)
+        backButton.tintColor = UIColor.white.withAlphaComponent(0.85)
+        backButton.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        backButton.layer.cornerRadius = 14
+        backButton.clipsToBounds = true
+        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
+        view.addSubview(backButton)
+        backButton.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            backBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            backBtn.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            backBtn.widthAnchor.constraint(equalToConstant: 28),
-            backBtn.heightAnchor.constraint(equalToConstant: 28),
+            backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            backButton.widthAnchor.constraint(equalToConstant: 28),
+            backButton.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
@@ -273,6 +273,8 @@ final class DetailViewController: UIViewController {
 
     private func showLoading(_ text: String = "加载详情...") {
         loadingLabel.text = text; loadingSpinner.startAnimating()
+        view.bringSubviewToFront(loadingOverlay)
+        view.bringSubviewToFront(backButton)
         UIView.animate(withDuration: 0.2) { self.loadingOverlay.alpha = 1 }
     }
     private func hideLoading() {
