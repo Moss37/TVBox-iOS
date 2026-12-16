@@ -348,6 +348,7 @@ final class IJKPlaybackEngine: PlaybackEngine {
     private var mediaPlayer: IJKFFMoviePlayerController?
     private var notificationTokens: [NSObjectProtocol] = []
     private var muted = false
+    private var wantsPlayback = false
 
     init() {
         containerView.backgroundColor = .black
@@ -419,7 +420,14 @@ final class IJKPlaybackEngine: PlaybackEngine {
         let options = IJKFFOptions.byDefault()
         options?.setPlayerOptionIntValue(hardwareDecode ? 1 : 0, forKey: "videotoolbox")
         options?.setPlayerOptionIntValue(1, forKey: "packet-buffering")
+        options?.setPlayerOptionIntValue(1, forKey: "framedrop")
+        options?.setPlayerOptionIntValue(1, forKey: "start-on-prepared")
+        options?.setFormatOptionIntValue(1, forKey: "dns_cache_clear")
+        options?.setFormatOptionIntValue(1, forKey: "reconnect")
+        options?.setFormatOptionIntValue(1, forKey: "reconnect_streamed")
+        options?.setFormatOptionIntValue(2, forKey: "reconnect_delay_max")
         options?.setFormatOptionIntValue(10_000_000, forKey: "timeout")
+        options?.setFormatOptionValue("crypto,file,http,https,tcp,tls,udp,hls,applehttp", forKey: "protocol_whitelist")
         // IJK 底层是 ffmpeg,默认发 Lavf/<version> UA,虎牙 CDN 会直接 403 或发几秒后踢流
         options?.setFormatOptionValue(playbackBrowserUserAgent, forKey: "user-agent")
         // ffmpeg http protocol 的 headers 选项携带网盘 CDN 认证(形如 "Cookie: x\r\nReferer: y")
@@ -433,7 +441,8 @@ final class IJKPlaybackEngine: PlaybackEngine {
             return
         }
         mediaPlayer = player
-        player.shouldAutoplay = false
+        wantsPlayback = true
+        player.shouldAutoplay = true
         player.allowsMediaAirPlay = true
         player.setPauseInBackground(false)
         player.view.autoresizingMask = []
@@ -444,19 +453,33 @@ final class IJKPlaybackEngine: PlaybackEngine {
     }
 
     func play() {
+        wantsPlayback = true
         mediaPlayer?.play()
         if playbackRate != 1.0 { mediaPlayer?.playbackRate = playbackRate }
     }
-    func pause() { mediaPlayer?.pause() }
+    func pause() {
+        wantsPlayback = false
+        mediaPlayer?.pause()
+    }
     func seek(to seconds: Double) { mediaPlayer?.currentPlaybackTime = max(0, seconds) }
-    func stop() { releasePlayer() }
+    func stop() {
+        wantsPlayback = false
+        releasePlayer()
+    }
 
     private func observe(_ player: IJKFFMoviePlayerController) {
         let center = NotificationCenter.default
         notificationTokens.append(center.addObserver(
             forName: .IJKMPMediaPlaybackIsPreparedToPlayDidChange,
             object: player, queue: .main
-        ) { [weak self] _ in self?.onReady?() })
+        ) { [weak self] _ in
+            guard let self else { return }
+            if self.wantsPlayback {
+                self.mediaPlayer?.play()
+                if self.playbackRate != 1.0 { self.mediaPlayer?.playbackRate = self.playbackRate }
+            }
+            self.onReady?()
+        })
         notificationTokens.append(center.addObserver(
             forName: .IJKMPMoviePlayerPlaybackDidFinish,
             object: player, queue: .main

@@ -953,8 +953,10 @@ final class LiveViewController: UIViewController {
         engine.aspectRatio = currentScale
         engine.onReady = { [weak self] in
             DispatchQueue.main.async {
-                self?.stopConnectTimer()
-                self?.startStallMonitoring()
+                guard let self else { return }
+                if !self.manuallyPaused { self.engine?.play() }
+                self.stopConnectTimer()
+                self.startStallMonitoring()
             }
         }
         engine.onFailure = { [weak self] in
@@ -1173,9 +1175,21 @@ final class LiveViewController: UIViewController {
             defaults.set(opt.engine.rawValue, forKey: HawkConfig.PLAY_TYPE_LIVE)
             defaults.set(opt.hwDecode, forKey: "tvbox_live_hw_decode")
             defaults.set((opt.hwDecode ? VideoDecodeMode.hardware : VideoDecodeMode.software).rawValue, forKey: HawkConfig.PLAY_DECODE_MODE)
-            rebuildSettingGroups()
-            showToast("已切换至 \(opt.title)")
-            if let ch = currentChannel { loadURL(ch.currentUrl) }
+            // 切换内核/解码时复位失败与重试状态；若此前因超时自动飘到了备用死源，回到源 1 重新尝试
+            if var ch = currentChannel {
+                if gaveUp || sourceRetryCount > 0 {
+                    ch.sourceIndex = 0
+                    currentChannel = ch
+                }
+                gaveUp = false
+                sourceRetryCount = 0
+                rebuildSettingGroups()
+                showToast("已切换至 \(opt.title)")
+                loadURL(ch.currentUrl)
+            } else {
+                rebuildSettingGroups()
+                showToast("已切换至 \(opt.title)")
+            }
         case 3: // 超时换源
             let sec = Self.timeoutOptions[position]
             defaults.set(sec, forKey: HawkConfig.LIVE_CONNECT_TIMEOUT)
