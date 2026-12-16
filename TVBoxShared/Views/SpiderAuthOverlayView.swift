@@ -66,6 +66,7 @@ final class SpiderAuthAlert {
     private var qrText = ""
     private var qrUrl = ""
     private var token = ""
+    private var isDirectScan = false
 
     // ──── 弹窗状态 ────
     /// 当前 Cookie 弹窗(强引用:系统 dismiss 后仍需读取输入框内容 / 失败后重弹)。
@@ -139,8 +140,8 @@ final class SpiderAuthAlert {
         scanButtonTitle = obj["scanButton"] as? String ?? "扫码授权"
         cancelButtonTitle = obj["cancelButton"] as? String ?? "取消"
         okButtonTitle = obj["okButton"] as? String ?? "确定"
-        let directScan = (obj["directScan"] as? Bool) == true
-        if directScan && !qrUrl.isEmpty {
+        isDirectScan = (obj["directScan"] as? Bool) == true
+        if isDirectScan && !qrUrl.isEmpty {
             scanTapped()
         } else {
             presentCookieAlert(message: nil)
@@ -209,22 +210,32 @@ final class SpiderAuthAlert {
         presentFromPresenter(vc)
     }
 
-    /// 关闭二维码遮罩后回到 Cookie 弹窗(保留已输入内容)。
+    /// 关闭二维码遮罩：通用直扫模式直接结束；普通模式回到 Cookie 弹窗(保留已输入内容)。
     private func qrClosed() {
         presentedQR = nil
         guard SpiderAuthAlert.active === self else { return }
-        presentCookieAlert(message: nil)
+        if isDirectScan {
+            finish(completed: false)
+        } else {
+            presentCookieAlert(message: nil)
+        }
     }
 
-    /// 扫码完成(轮询命中) → 记录授权 + 走确定按钮同一条推送路径,成功即自动重试播放。
+    /// 扫码完成(轮询命中) → 记录授权；通用直扫模式由 worker 在 authPoll 中已持久化注入，直接完成重试播放；
+    /// 否则走确定按钮同一条推送路径。
     private func qrAuthed(_ cookie: String) {
         guard SpiderAuthAlert.active === self else { return }
         presentedQR?.dismiss(animated: true) { [weak self] in
             guard let self, SpiderAuthAlert.active === self else { return }
             self.presentedQR = nil
             SpiderAuthAlert.markAuthorized(sourceKey: self.sourceKey)
-            self.isSubmitting = true
-            self.pushCookie(cookie)
+            if self.isDirectScan {
+                tvboxLog("授权弹窗", "通用扫码完成，跳过 /proxy 推送直接重试播放 (cookieLen=\(cookie.count))")
+                self.finish(completed: true)
+            } else {
+                self.isSubmitting = true
+                self.pushCookie(cookie)
+            }
         }
     }
 
