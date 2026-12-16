@@ -213,6 +213,8 @@ final class SettingsViewController: UIViewController {
             SettingTile(id: "history_num", title: "历史记录", value: historyKeep, valueColor: gray, isWide: false),
             SettingTile(id: "clear_history", title: "清空历史", value: "", valueColor: gray, isWide: false),
             SettingTile(id: "clear_cache", title: "清空缓存", value: cacheSize, valueColor: gray, isWide: false),
+            SettingTile(id: "clear_pan_cookie", title: "清理网盘Cookie", value: "", valueColor: gray, isWide: false),
+
             SettingTile(id: "logs", title: "运行日志", value: "v\(version)", valueColor: gray, isWide: false),
         ]
 
@@ -313,6 +315,16 @@ final class SettingsViewController: UIViewController {
             URLCache.shared.removeAllCachedResponses()
             rebuildItems()
             showToast("已清空图片与网络缓存")
+        case "clear_pan_cookie":
+            let dlg = TVBoxConfirmDialog(
+                title: "清理网盘 Cookie",
+                message: "确认清除夸克、UC 等网盘登录态吗？清除后可在播放时换账号重新扫码授权。",
+                confirmTitle: "确认清理",
+                isDestructive: true
+            ) { [weak self] in
+                self?.clearPanCookies()
+            }
+            present(dlg, animated: false)
         case "logs":
             LogManager.action(String(describing: Self.self), "打开日志查看器")
             pushWithNavBar(LogViewerViewController())
@@ -328,6 +340,27 @@ final class SettingsViewController: UIViewController {
     private func setInt(_ v: Int, key: String) {
         defaults.set(v, forKey: key)
         rebuildItems()
+    }
+
+    private func clearPanCookies() {
+        LogManager.action(String(describing: Self.self), "清理网盘 Cookie")
+        // 1. 清除本地所有源的已授权标记，下次进入详情页可重新触发扫码
+        SpiderAuthAlert.clearAllAuthorized()
+        // 2. 清除本地 HTTP Cookie 存储中的网盘域名 Cookie
+        let panDomains = ["quark.cn", "uc.cn", "aliyundrive.com", "alipan.com"]
+        if let cookies = HTTPCookieStorage.shared.cookies {
+            for c in cookies where panDomains.contains(where: { c.domain.lowercased().contains($0) }) {
+                HTTPCookieStorage.shared.deleteCookie(c)
+            }
+        }
+        // 3. 通知内置虚拟机 / 远程 Spider worker 清空内存、SharedPreferences 及 Cloud-drive.txt 中的网盘 Cookie
+        let endpoint = "\(LocalSpiderVMManager.effectiveSpiderProxyURL)/api/spider/clearCookies"
+        Task {
+            _ = try? await NetworkManager.shared.postJSON(endpoint, body: [:], timeout: 8)
+            await MainActor.run { [weak self] in
+                self?.showToast("已清理网盘 Cookie，播放时可重新扫码")
+            }
+        }
     }
 
     // MARK: - 辅助格式化

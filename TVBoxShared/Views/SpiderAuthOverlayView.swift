@@ -43,6 +43,14 @@ final class SpiderAuthAlert {
         UserDefaults.standard.bool(forKey: authKeyPrefix + sourceKey)
     }
 
+    /// 清除所有网盘源的本地授权记录（用于设置页「清理网盘 Cookie」后重新扫码换号）。
+    static func clearAllAuthorized() {
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(authKeyPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     // ──── 请求参数(由控制器传入) ────
     private let proxyUrl: String
     private let jarUrl: String
