@@ -538,13 +538,15 @@ final class LocalSpiderVMManager: NSObject {
 
     static var currentMode: SpiderProxyMode {
         get {
-            let raw = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_MODE) ?? SpiderProxyMode.remote.rawValue
-            return SpiderProxyMode(rawValue: raw) ?? .remote
+            let raw = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_MODE) ?? SpiderProxyMode.embeddedVM.rawValue
+            return SpiderProxyMode(rawValue: raw) ?? .embeddedVM
         }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: HawkConfig.SPIDER_PROXY_MODE)
             if newValue == .remote {
                 shared.stop()
+            } else {
+                shared.autoStartIfReady()
             }
             shared.postStateChanged()
         }
@@ -821,17 +823,38 @@ final class LocalSpiderVMManager: NSObject {
 
     // MARK: - VM Lifecycle
 
-    /// App 启动时自动预热：若当前选择内置虚拟机模式且运行库与镜像均已就位，静默在后台拉起。
+    /// App 启动时自动准备内置虚拟机：
+    /// - 镜像已就位：直接后台拉起；
+    /// - 镜像尚未下载：自动开始下载镜像，下载解压完成后立即启动虚拟机。
     func autoStartIfReady() {
-        guard Self.currentMode == .embeddedVM, isRuntimeAvailable, isImageInstalled else { return }
-        if case .running = state { return }
-        if case .booting = state { return }
-        tvboxLog("SpiderVM: 已启用内置虚拟机且环境就绪，App 启动时自动拉起")
+        guard Self.currentMode == .embeddedVM, isRuntimeAvailable else { return }
+        switch state {
+        case .running, .booting, .downloading:
+            return
+        default:
+            break
+        }
+        if isImageInstalled {
+            tvboxLog("SpiderVM: 已启用内置虚拟机且环境就绪，App 启动时自动拉起")
+            Task.detached(priority: .utility) { [weak self] in
+                do {
+                    try await self?.ensureRunning()
+                } catch {
+                    tvboxLog("SpiderVM: 自动启动失败: \(error.localizedDescription)")
+                }
+            }
+            return
+        }
+        tvboxLog("SpiderVM: 内置虚拟机镜像未安装，App 启动后自动开始下载")
         Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
             do {
-                try await self?.ensureRunning()
+                try await self.downloadImage()
+                guard Self.currentMode == .embeddedVM, self.isImageInstalled else { return }
+                tvboxLog("SpiderVM: 镜像自动下载完成，立即启动内置虚拟机")
+                try await self.ensureRunning()
             } catch {
-                tvboxLog("SpiderVM: 自动启动失败: \(error.localizedDescription)")
+                tvboxLog("SpiderVM: 自动下载或启动失败: \(error.localizedDescription)")
             }
         }
     }

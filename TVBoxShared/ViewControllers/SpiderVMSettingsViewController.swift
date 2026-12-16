@@ -331,7 +331,12 @@ final class SpiderVMSettingsViewController: UIViewController {
         Task { [weak self] in
             do {
                 try await LocalSpiderVMManager.shared.downloadImage()
-                await MainActor.run { self?.showToast("镜像下载完成") }
+                if LocalSpiderVMManager.currentMode == .embeddedVM, LocalSpiderVMManager.shared.isImageInstalled {
+                    await MainActor.run { self?.showToast("镜像下载完成，正在启动虚拟机…") }
+                    try await LocalSpiderVMManager.shared.ensureRunning()
+                } else {
+                    await MainActor.run { self?.showToast("镜像下载完成") }
+                }
             } catch {
                 await MainActor.run { self?.presentInfoDialog(title: "下载异常", message: error.localizedDescription) }
             }
