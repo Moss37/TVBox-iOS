@@ -103,6 +103,7 @@ final class SystemPlaybackEngine: PlaybackEngine {
         }
     }
     private var aspectRatioValue: String?
+    private var sawLoadingState = false
 
     /// 画面比例 6 档完整生效（默认 / 16:9 / 4:3 / 填充 / 原始 / 裁剪）。
     private func applyAspectRatio() {
@@ -265,6 +266,7 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
         }
     }
     private var aspectRatioValue: String?
+    private var sawLoadingState = false
     private var vlcAspectCString: UnsafeMutablePointer<CChar>?
     private var vlcCropCString: UnsafeMutablePointer<CChar>?
 
@@ -324,7 +326,9 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     func load(url: URL, headers: [String: String] = [:]) {
         didBecomeReady = false
         wantsPlayback = false
+        sawLoadingState = false
         mediaPlayer.stop()
+        LogManager.logDebug("[VLC] load url=\(url.absoluteString) hw=\(hardwareDecode) headers=\(Array(headers.keys))")
         let media = VLCMedia(url: url)
         media.addOption(":network-caching=1000")
         media.addOption(hardwareDecode ? ":avcodec-hw=any" : ":avcodec-hw=none")
@@ -358,21 +362,28 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             switch self.mediaPlayer.state {
+            case .opening:
+                self.sawLoadingState = true
             case .playing:
+                self.sawLoadingState = true
                 self.markReadyIfNeeded()
                 self.onBufferingChanged?(false)
             case .buffering:
+                self.sawLoadingState = true
                 if self.didBecomeReady && self.wantsPlayback {
                     self.onBufferingChanged?(true)
                 }
             case .error:
+                LogManager.logDebug("[VLC] state=.error")
                 self.onFailure?()
             case .stopped, .ended:
-                let failedBeforeReady = !self.didBecomeReady && self.wantsPlayback
-                self.wantsPlayback = false
+                let failedBeforeReady = !self.didBecomeReady && self.wantsPlayback && self.sawLoadingState
                 if failedBeforeReady {
+                    LogManager.logDebug("[VLC] state=.stopped/.ended before ready -> failure")
+                    self.wantsPlayback = false
                     self.onFailure?()
-                } else {
+                } else if self.didBecomeReady {
+                    self.wantsPlayback = false
                     self.onBufferingChanged?(false)
                 }
             default:
@@ -460,6 +471,7 @@ final class IJKPlaybackEngine: PlaybackEngine {
         }
     }
     private var aspectRatioValue: String?
+    private var sawLoadingState = false
 
     /// 画面比例 6 档完整生效（默认 / 16:9 / 4:3 / 填充 / 原始 / 裁剪）。
     private func applyAspectRatio() {
@@ -660,23 +672,37 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 
-    /// 当直链 URL 超过 900 字节（避开 IJK/ffmpeg 1024B 截断）或携带 Cookie 请求头时，
-    /// 映射为 127.0.0.1 短链，完整透传 Range / Cookie / Referer / User-Agent，使三大内核均可流畅播放。
+    /// 1) DASH MPD（含 B 站 `/proxy?do=bili...&type=mpd`）：映射为 `/m/<token>.mpd`，实时重写 `<BaseURL>` 指向本代理，
+    ///    确保 libvlc adaptive 模块拉取 `.m4s` 音视频分片时 100% 透传 Referer/Origin/User-Agent/Cookie 与 Range。
+    /// 2) 当直链 URL 超过 900 字节（避开 IJK/ffmpeg 1024B 截断）或携带 Cookie 请求头时，
+    ///    映射为 127.0.0.1 短链 `/s/<token>.<ext>`，使三大内核均可流畅播放。
     func proxiedURLIfNeeded(for url: URL, headers: [String: String]) -> (url: URL, headers: [String: String]) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return (url, headers)
+        }
+        let lower = url.absoluteString.lowercased()
+        let isDash = url.pathExtension.lowercased() == "mpd"
+            || lower.contains(".mpd")
+            || lower.contains("type=mpd")
+        if isDash {
+            guard ensureStarted(), port > 0 else { return (url, headers) }
+            let token = registerTarget(url: url, headers: headers)
+            lock.lock()
+            let p = port
+            lock.unlock()
+            if let localURL = URL(string: "http://127.0.0.1:\(p)/m/\(token).mpd") {
+                LogManager.logDebug("[MediaProxy] 映射 DASH MPD \(localURL.absoluteString) <- \(url.absoluteString.prefix(120))")
+                return (localURL, [:])
+            }
             return (url, headers)
         }
         if url.host == "127.0.0.1" || url.host == "localhost" {
             return (url, headers)
         }
-        let lower = url.absoluteString.lowercased()
-        let isManifest = url.pathExtension.lowercased() == "m3u8"
+        let isHLS = url.pathExtension.lowercased() == "m3u8"
             || url.pathExtension.lowercased() == "m3u"
-            || url.pathExtension.lowercased() == "mpd"
             || lower.contains(".m3u8")
-            || lower.contains(".mpd")
-            || lower.contains("type=mpd")
-        if isManifest {
+        if isHLS {
             return (url, headers)
         }
         let hasCookie = headers.keys.contains { $0.caseInsensitiveCompare("Cookie") == .orderedSame }
@@ -688,15 +714,9 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
             return (url, headers)
         }
 
-        let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
+        let token = registerTarget(url: url, headers: headers)
         let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension
         lock.lock()
-        targets[token] = StreamTarget(url: url, headers: headers)
-        targetOrder.append(token)
-        if targetOrder.count > 20 {
-            let old = targetOrder.removeFirst()
-            targets.removeValue(forKey: old)
-        }
         let p = port
         lock.unlock()
 
@@ -705,6 +725,19 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
             return (localURL, [:])
         }
         return (url, headers)
+    }
+
+    private func registerTarget(url: URL, headers: [String: String]) -> String {
+        let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
+        lock.lock()
+        targets[token] = StreamTarget(url: url, headers: headers)
+        targetOrder.append(token)
+        if targetOrder.count > 80 {
+            let old = targetOrder.removeFirst()
+            targets.removeValue(forKey: old)
+        }
+        lock.unlock()
+        return token
     }
 
     private func ensureStarted() -> Bool {
@@ -792,7 +825,8 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
         guard parts.count >= 2 else { conn.cancel(); return }
         let method = String(parts[0]).uppercased()
         let path = String(parts[1])
-        guard path.hasPrefix("/s/") else {
+        let isDashManifest = path.hasPrefix("/m/")
+        guard isDashManifest || path.hasPrefix("/s/") else {
             sendSimpleError(conn, status: "404 Not Found")
             return
         }
@@ -801,9 +835,15 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
 
         lock.lock()
         let target = targets[token]
+        let listenPort = port
         lock.unlock()
         guard let target else {
             sendSimpleError(conn, status: "404 Not Found")
+            return
+        }
+
+        if isDashManifest {
+            handleDashManifestRequest(target: target, listenPort: listenPort, on: conn)
             return
         }
 
@@ -848,6 +888,51 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
             }
         }
         task.resume()
+    }
+
+    private func handleDashManifestRequest(target: StreamTarget, listenPort: UInt16, on conn: NWConnection) {
+        var req = URLRequest(url: target.url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 15
+        for (k, v) in target.headers { req.setValue(v, forHTTPHeaderField: k) }
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            guard let self else { conn.cancel(); return }
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard error == nil, let data, !data.isEmpty, (200..<300).contains(code),
+                  var xml = String(data: data, encoding: .utf8) else {
+                LogManager.logDebug("[MediaProxy] MPD 拉取失败 status=\(code) err=\(error?.localizedDescription ?? "empty")")
+                self.sendSimpleError(conn, status: "502 Bad Gateway")
+                return
+            }
+
+            // 将 MPD 内的每个 <BaseURL>https?://...</BaseURL> 替换为本机代理短链，完整透传 Referer/UA/Origin/Cookie
+            var rewrittenCount = 0
+            if let regex = try? NSRegularExpression(pattern: #"<BaseURL>([^<]+)</BaseURL>"#, options: [.caseInsensitive]) {
+                let ns = xml as NSString
+                let matches = regex.matches(in: xml, range: NSRange(location: 0, length: ns.length))
+                for m in matches.reversed() {
+                    let rawURL = ns.substring(with: m.range(at: 1))
+                        .replacingOccurrences(of: "&amp;", with: "&")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let segURL = URL(string: rawURL),
+                          let scheme = segURL.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                        continue
+                    }
+                    let subToken = self.registerTarget(url: segURL, headers: target.headers)
+                    let ext = segURL.pathExtension.isEmpty ? "m4s" : segURL.pathExtension
+                    let proxied = "http://127.0.0.1:\(listenPort)/s/\(subToken).\(ext)"
+                    xml = (xml as NSString).replacingCharacters(in: m.range(at: 1), with: proxied)
+                    rewrittenCount += 1
+                }
+            }
+            LogManager.logDebug("[MediaProxy] MPD 就绪 bytes=\(data.count) rewrittenBaseURLs=\(rewrittenCount)")
+            let body = Data(xml.utf8)
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/dash+xml\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+            var resp = Data(header.utf8)
+            resp.append(body)
+            conn.send(content: resp, completion: .contentProcessed { _ in conn.cancel() })
+        }.resume()
     }
 
     private func sendSimpleError(_ conn: NWConnection, status: String) {
