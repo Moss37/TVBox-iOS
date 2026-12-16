@@ -197,7 +197,7 @@ final class SpiderVMSettingsViewController: UIViewController {
 
             TileItem(id: "listen", title: "本地代理监听", value: "127.0.0.1:9090", titleColor: .white, valueColor: gray, isWide: false),
             TileItem(id: "adb", title: "ADB 调试转发", value: ":15555→5555", titleColor: .white, valueColor: gray, isWide: false),
-            TileItem(id: "rec_ram", title: "推荐内存", value: "\(LocalSpiderVMManager.recommendedRAMMB)MB", titleColor: .white, valueColor: gray, isWide: false),
+            TileItem(id: "rec_ram", title: "推荐内存", value: "\(LocalSpiderVMManager.recommendedRAMMB)MB·\(LocalSpiderVMManager.deviceProfile.tierName)", titleColor: .white, valueColor: gray, isWide: false),
             TileItem(id: "autostart", title: "启动策略", value: "就绪自启", titleColor: .white, valueColor: green, isWide: false),
         ]
 
@@ -275,10 +275,12 @@ final class SpiderVMSettingsViewController: UIViewController {
 
         case "ram":
             let options: [(String, Int)] = [
-                ("自动推荐 (\(LocalSpiderVMManager.recommendedRAMMB) MB)", 0),
-                ("1024 MB（适合 4GB 内存设备）", 1024),
-                ("1536 MB（Android 17 推荐）", 1536),
-                ("2048 MB（高内存设备）", 2048),
+                ("自动推荐 (\(LocalSpiderVMManager.recommendedRAMMB) MB · \(LocalSpiderVMManager.deviceProfile.tierName))", 0),
+                ("640 MB（旧机型极限省内存 + 无头裁剪）", 640),
+                ("768 MB（4GB 内存推荐 + 无头裁剪）", 768),
+                ("1024 MB（均衡省内存 + 无头裁剪）", 1024),
+                ("1536 MB（6GB+ 标准推荐）", 1536),
+                ("2048 MB（8GB+ 高配设备）", 2048),
             ]
             let cur = LocalSpiderVMManager.configuredRAMMB
             let curIdx = options.firstIndex(where: { $0.1 == cur }) ?? 0

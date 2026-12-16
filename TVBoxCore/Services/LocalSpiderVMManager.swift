@@ -600,11 +600,40 @@ final class LocalSpiderVMManager: NSObject {
         return _state
     }
 
+    /// 按设备物理内存自动分档的差异化资源画像（低内存旧机型自动启用方案 1 无头省内存裁剪）。
+    struct DeviceProfile {
+        let tierName: String
+        let ramMB: Int
+        let cpuCores: Int
+        let dataDiskGiB: Int
+        let lowMemoryTrimEnabled: Bool
+    }
+
+    static var deviceProfile: DeviceProfile {
+        let totalGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
+        if totalGB <= 3.5 {
+            // ≤3GB 旧机型（iPhone 8/X/XR 等）：极限压缩 RAM/CPU/数据盘并开启无头进程裁剪防 Jetsam
+            return DeviceProfile(tierName: "旧机型极省", ramMB: 640, cpuCores: 1, dataDiskGiB: 1, lowMemoryTrimEnabled: true)
+        } else if totalGB <= 5.5 {
+            // 4GB 内存机型（iPhone 11/12/13/14 等）：768MB + 方案 1 无头省内存裁剪
+            return DeviceProfile(tierName: "4GB省内存", ramMB: 768, cpuCores: 2, dataDiskGiB: 2, lowMemoryTrimEnabled: true)
+        } else if totalGB <= 7.5 {
+            // 6GB 内存机型（iPhone 13 Pro / 14 Pro / 15 等）：标准均衡模式
+            return DeviceProfile(tierName: "标准均衡", ramMB: 1536, cpuCores: 2, dataDiskGiB: 2, lowMemoryTrimEnabled: false)
+        } else {
+            // 8GB+ 旗舰机型（iPhone 15 Pro / 16 / iPad Pro 等）
+            return DeviceProfile(tierName: "高性能", ramMB: 1536, cpuCores: 2, dataDiskGiB: 0, lowMemoryTrimEnabled: false)
+        }
+    }
+
     /// 按设备物理内存自动计算安全的 RAM 预算（满足 Kernarium 64 MiB 步长对齐规则）。
     static var recommendedRAMMB: Int {
-        let totalGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
-        if totalGB <= 4.5 { return 1024 }
-        return 1536
+        deviceProfile.ramMB
+    }
+
+    /// 当设备处于低内存分档或用户手动将内存上限调至 ≤ 1024MB 时，启用方案 1 无头精简优化。
+    static var shouldApplyLowMemoryTrim: Bool {
+        deviceProfile.lowMemoryTrimEnabled || configuredRAMMB <= 1024
     }
 
     static var configuredRAMMB: Int {
@@ -999,6 +1028,7 @@ final class LocalSpiderVMManager: NSObject {
         var lines: [String] = []
         let totalRAMGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
         lines.append("• 当前模式: \(Self.currentMode.displayName)")
+        lines.append("• 设备内存档位: \(Self.deviceProfile.tierName) (推荐 \(Self.recommendedRAMMB)MB / 当前 \(Self.configuredRAMMB)MB / 无头省内存裁剪: \(Self.shouldApplyLowMemoryTrim ? "开启" : "关闭"))")
         lines.append("• 运行时后端: \(backendName)")
         lines.append("• 运行时就绪: \(isRuntimeAvailable ? "是" : "否（缺少 KRuntime_Android_*.framework）")")
         lines.append("• 镜像目录: \(androidReleaseDirectory.path)")
@@ -1043,6 +1073,8 @@ final class LocalSpiderVMManager: NSObject {
         }
 
         let adbKeyPair = try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory)
+        let profile = Self.deviceProfile
+        let cores = min(profile.cpuCores, max(1, ProcessInfo.processInfo.activeProcessorCount / 2))
         let config = SpiderVMRuntimeConfig(
             storageDirectory: storageDirectory,
             androidReleaseDirectory: androidReleaseDirectory,
@@ -1050,15 +1082,15 @@ final class LocalSpiderVMManager: NSObject {
             sessionRecordURL: sessionRecordURL,
             adbPublicKeyBase64: adbKeyPair?.androidPublicKeyBase64,
             ramMB: Self.configuredRAMMB,
-            cpuCores: min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 2)),
-            dataDiskGiB: 0,
+            cpuCores: cores,
+            dataDiskGiB: profile.dataDiskGiB,
             hostPort: Self.localPort,
             guestPort: HawkConfig.SPIDER_VM_DEFAULT_PORT,
             headless: true
         )
 
         updateState(.booting)
-        tvboxLog("SpiderVM: 启动无头 Android 虚拟机 (RAM=\(config.ramMB)MB, CPU=\(config.cpuCores), port=\(config.hostPort)->\(config.guestPort))")
+        tvboxLog("SpiderVM: 启动无头 Android 虚拟机 (档位=\(profile.tierName), RAM=\(config.ramMB)MB, CPU=\(config.cpuCores), disk=\(config.dataDiskGiB)GiB, trim=\(Self.shouldApplyLowMemoryTrim), port=\(config.hostPort)->\(config.guestPort))")
 
         let exitLock = NSLock()
         var exitedCode: Int32?
@@ -1209,6 +1241,22 @@ final class LocalSpiderVMManager: NSObject {
 
             // 3. 禁止 Android Guest 自动息屏/Doze 休眠并将 com.tvbox.worker 加入白名单，防止无触摸操作后冻结导致 /health 超时
             _ = try? client.shell("svc power stayon true 2>&1; settings put system screen_off_timeout 2147483647 2>&1; dumpsys deviceidle disable 2>&1; dumpsys deviceidle whitelist +com.tvbox.worker 2>&1; cmd appops set com.tvbox.worker RUN_IN_BACKGROUND allow 2>&1; cmd appops set com.tvbox.worker RUN_ANY_IN_BACKGROUND allow 2>&1")
+
+            // 3.5 方案 1 无头省内存裁剪（旧机型 / 低内存档位）：关闭动画、限制后台缓存进程并强停无关 UI 应用，将空闲 RAM 全部留给 worker
+            if Self.shouldApplyLowMemoryTrim {
+                let trimCmd = """
+                settings put global window_animation_scale 0 2>/dev/null; \
+                settings put global transition_animation_scale 0 2>/dev/null; \
+                settings put global animator_duration_scale 0 2>/dev/null; \
+                settings put global activity_manager_constants max_cached_processes=4 2>/dev/null; \
+                for pkg in com.android.launcher3 com.android.gallery3d com.android.documentsui com.android.calendar com.android.deskclock com.android.contacts com.android.messaging com.android.dialer com.android.camera2 org.lineageos.jelly org.lineageos.aperture org.lineageos.eleven com.android.inputmethod.latin; do \
+                  am force-stop "$pkg" 2>/dev/null; \
+                done; \
+                am kill-all 2>/dev/null
+                """
+                _ = try? client.shell(trimCmd)
+                tvboxLog("SpiderVM[ADB]: 已执行低内存无头裁剪（停用动画与无关 UI 应用，释放后台 RAM）")
+            }
             let actRes = (try? client.shell("am start -n com.tvbox.worker/.LauncherActivity 2>&1")) ?? ""
             tvboxLog("SpiderVM[ADB]: 启动 LauncherActivity: \(actRes.trimmingCharacters(in: .whitespacesAndNewlines))")
             let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService 2>&1 || am startservice -n com.tvbox.worker/.WorkerService 2>&1")
