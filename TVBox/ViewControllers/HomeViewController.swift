@@ -732,6 +732,9 @@ final class HomeViewController: UIViewController {
             if reloadHomeRec { await loadHomeRecommendation(sourceHome: r.homeVideos, epoch: epoch) }
             await MainActor.run { hideStartupLoading() }
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as NSError).code == NSURLErrorCancelled {
+                return
+            }
             guard epoch == sourceEpoch else { return }
             // 拉取失败按 HOME_REC 处理(豆瓣→热播榜,站点推荐→空,历史→观看历史),避免白屏;确保「主页」分类存在
             await MainActor.run {
@@ -758,6 +761,9 @@ final class HomeViewController: UIViewController {
                 hideFailOverlay()
             }
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as NSError).code == NSURLErrorCancelled {
+                return
+            }
             guard epoch == sourceEpoch else { return }
             await MainActor.run {
                 showFailOverlay(message: error.localizedDescription)
