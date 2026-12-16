@@ -501,8 +501,16 @@ final class LiveViewController: UIViewController {
     }
 
     @objc private func closeTapped() {
+        LogManager.action(String(describing: Self.self), "退出直播")
+        hidePanels()
         stopPlayback()
-        navigationController?.popViewController(animated: true)
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else if presentingViewController != nil {
+            dismiss(animated: true)
+        } else if let nav = navigationController {
+            nav.setViewControllers([HomeViewController()], animated: true)
+        }
     }
 
     @objc private func reloadTapped() { reloadData() }
@@ -1127,11 +1135,12 @@ final class LiveViewController: UIViewController {
     /// 选中右列设置组:左列换成该组的取值列表并高亮当前值。
     private func selectSettingGroup(_ position: Int) {
         guard settingGroups.indices.contains(position) else { return }
-        if position == 5 {
+        let name = settingGroups[position].name
+        if name == "直播地址" {
             presentLiveAddressDialog()
             return
         }
-        if position == 6 {
+        if name == "退出直播" {
             closeTapped()
             return
         }
