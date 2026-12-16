@@ -21,7 +21,11 @@ final class DetailViewController: UIViewController {
     /// 一行四个彩色按钮:全屏 / 快速搜索 / 倒序 / 加入收藏。
     private let actionBar = DetailActionBarView()
     private let flagView = FlagSelectorView()
+    private let qualityBar = QualityBarView()
     private let episodeBox = EpisodeBoxView()
+    private var qualityOptions: [(name: String, url: String)] = []
+    private var selectedQualityIdx = 0
+    private var currentPlayHeaders: [String: String] = [:]
     /// 横版下播放器宽度的三条约束(占比 + 上下限),竖版整组停用改成撑满。
     private var playerWideConstraints: [NSLayoutConstraint] = []
     /// 当前是横版还是竖版;nil = 还没决定过。只在真的翻了才动约束,避免布局循环。
@@ -228,6 +232,13 @@ final class DetailViewController: UIViewController {
         flagView.setContentCompressionResistancePriority(.required, for: .vertical)
         contentStack.addArrangedSubview(flagView)
         flagView.onSelect = { [weak self] in self?.selectFlag($0) }
+
+        // 画质行（对齐影视仓：多画质源时在来源行与剧集行之间显示「画质 [清晰 480P] [流畅 360P]」）
+        qualityBar.isHidden = true
+        qualityBar.setContentHuggingPriority(.required, for: .vertical)
+        qualityBar.setContentCompressionResistancePriority(.required, for: .vertical)
+        contentStack.addArrangedSubview(qualityBar)
+        qualityBar.onSelect = { [weak self] idx in self?.selectQuality(idx) }
 
         // Episode grid（独立占满底部剩余高度，仅剧集网格独立上下滚动）
         episodeBox.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -1291,12 +1302,24 @@ final class DetailViewController: UIViewController {
                 await MainActor.run {
                     self.vodPlayerViewController.updateLoadingTip("正在解析播放地址")
                 }
-                // playerContent 返回空 url 时回退到剧集原始 url(网盘直链 quark+/driveUc+
-                // 等源在未授权时 url 为空、真实链接在 id/key 里)。通用兜底,不特判源。
+                // 解析 playerContent 返回的 url（兼容 String 单链与 [String] 多画质成对数组 ["清晰 480P", url1, ...]）
+                let parsedQualities = Self.parsePlayURLOptions(from: result["url"])
+                let header = Self.parsePlayHeaders(from: result["header"])
                 let ustr: String
-                if let u = result["url"] as? String, !u.isEmpty {
-                    ustr = u
+                if let first = parsedQualities.first {
+                    await MainActor.run {
+                        self.qualityOptions = parsedQualities
+                        self.selectedQualityIdx = 0
+                        self.currentPlayHeaders = header
+                        self.qualityBar.setQualities(parsedQualities.map(\.name), selectedIndex: 0)
+                    }
+                    ustr = first.url
                 } else {
+                    await MainActor.run {
+                        self.qualityOptions = []
+                        self.selectedQualityIdx = 0
+                        self.qualityBar.setQualities([], selectedIndex: 0)
+                    }
                     let msg = ((result["msg"] as? String) ?? (result["errMsg"] as? String) ?? (result["error"] as? String) ?? "")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     if msg.contains("扫码") || msg.contains("登录") || msg.lowercased().contains("cookie") {
@@ -1316,9 +1339,6 @@ final class DetailViewController: UIViewController {
                     }
                     ustr = url
                 }
-                // 网盘 CDN 流需要播放响应里的认证 header(Video-Auth cookie + Referer),传给播放器,
-                // 否则拉流 403/412。playerContent 没带 header 的源走默认空 header,行为不变。
-                let header = (result["header"] as? [String: String]) ?? [:]
                 await MainActor.run { self.play(urlStr: ustr, header: header) }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -1364,8 +1384,79 @@ final class DetailViewController: UIViewController {
             selectEpisode(index: targetIdx, resumeAt: resumeSec)
         } else {
             hasStartedPlayback = false
+            qualityOptions = []
+            qualityBar.setQualities([], selectedIndex: 0)
             vodPlayerViewController.reset()
         }
+    }
+
+    private func selectQuality(_ idx: Int) {
+        guard idx >= 0, idx < qualityOptions.count, idx != selectedQualityIdx else { return }
+        selectedQualityIdx = idx
+        qualityBar.setQualities(qualityOptions.map(\.name), selectedIndex: idx)
+        let opt = qualityOptions[idx]
+        LogManager.action(String(describing: Self.self), "切换画质: \(opt.name)")
+        play(urlStr: opt.url, header: currentPlayHeaders)
+    }
+
+    /// 兼容 playerContent.url 的两种格式：
+    /// 1) String 单链接；2) [String] 多画质成对数组 ["清晰 480P", url1, "流畅 360P", url2, ...]。
+    /// 同时把安卓 jar 常见的 `http://127.0.0.1:9978/proxy` 重写为当前 worker 代理地址（如 127.0.0.1:9090）。
+    private static func parsePlayURLOptions(from raw: Any?) -> [(name: String, url: String)] {
+        if let u = raw as? String {
+            let fixed = rewriteLocalProxyURL(u)
+            return fixed.isEmpty ? [] : [("", fixed)]
+        }
+        if let arr = raw as? [Any] {
+            let strs = arr.compactMap { $0 as? String }
+            var out: [(String, String)] = []
+            var i = 0
+            while i + 1 < strs.count {
+                let name = strs[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                let url = rewriteLocalProxyURL(strs[i + 1])
+                if !url.isEmpty {
+                    out.append((name.isEmpty ? "画质\(out.count + 1)" : name, url))
+                }
+                i += 2
+            }
+            if out.isEmpty, let first = strs.first.map(rewriteLocalProxyURL), !first.isEmpty {
+                out.append(("", first))
+            }
+            return out
+        }
+        return []
+    }
+
+    private static func rewriteLocalProxyURL(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        let proxyBase = LocalSpiderVMManager.effectiveSpiderProxyURL
+        for prefix in ["http://127.0.0.1:9978", "http://localhost:9978"] {
+            if s.hasPrefix(prefix) {
+                return proxyBase + s.dropFirst(prefix.count)
+            }
+        }
+        return s
+    }
+
+    /// 兼容 playerContent.header 的两种格式：[String: String] 字典 或 JSON 字符串（如 B 站源）。
+    private static func parsePlayHeaders(from raw: Any?) -> [String: String] {
+        if let dict = raw as? [String: String] {
+            return dict
+        }
+        if let dict = raw as? [String: Any] {
+            var out: [String: String] = [:]
+            for (k, v) in dict { out[k] = "\(v)" }
+            return out
+        }
+        if let str = raw as? String, !str.isEmpty,
+           let data = str.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            var out: [String: String] = [:]
+            for (k, v) in obj { out[k] = "\(v)" }
+            return out
+        }
+        return [:]
     }
 
     // MARK: - History
@@ -1911,6 +2002,81 @@ extension EpisodeBoxView: UICollectionViewDelegate, UICollectionViewDataSource, 
     }
     /// 分组内下标 → 整个剧集列表里的下标。
     private func absoluteIndex(_ item: Int) -> Int { currentGroup * groupSize + item }
+}
+
+/// 画质选择条（对齐影视仓详情页：左侧白字「画质」+ 横向滚动圆角深灰按钮，选中青色文字 #02F8E1）。
+private final class QualityBarView: UIView {
+    var onSelect: ((Int) -> Void)?
+
+    private let titleLabel = UILabel()
+    private let scroll = UIScrollView()
+    private let stack = UIStackView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 36).isActive = true
+
+        titleLabel.text = "画质"
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleLabel)
+
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            scroll.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 10),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: scroll.heightAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setQualities(_ names: [String], selectedIndex: Int) {
+        stack.arrangedSubviews.forEach {
+            stack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        let valid = names.filter { !$0.isEmpty }
+        isHidden = valid.count < 2
+        guard !isHidden else { return }
+
+        for (idx, name) in names.enumerated() {
+            let btn = UIButton(type: .system)
+            btn.tag = idx
+            btn.setTitle(name, for: .normal)
+            let isSel = idx == selectedIndex
+            btn.setTitleColor(isSel ? UIColor(hex: DetailSpec.episodeSelectedHex) : UIColor.white.withAlphaComponent(0.9), for: .normal)
+            btn.titleLabel?.font = .systemFont(ofSize: 13, weight: isSel ? .semibold : .regular)
+            btn.backgroundColor = UIColor(hex: "1C1C1E")
+            btn.layer.cornerRadius = 6
+            btn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+            btn.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(btn)
+        }
+    }
+
+    @objc private func tapped(_ sender: UIButton) {
+        onSelect?(sender.tag)
+    }
 }
 
 /// 左对齐流式布局：当同一行存在不同宽度（或仅 1 个半屏宽长名称剧集）时，保证左侧对齐不漂浮居中。

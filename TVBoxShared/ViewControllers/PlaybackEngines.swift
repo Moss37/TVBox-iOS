@@ -327,13 +327,14 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
         let media = VLCMedia(url: url)
         media.addOption(":network-caching=1000")
         media.addOption(hardwareDecode ? ":avcodec-hw=any" : ":avcodec-hw=none")
-        media.addOption(":http-user-agent=\(playbackBrowserUserAgent)")
+        let ua = headers.first(where: { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame })?.value
+        media.addOption(":http-user-agent=\(ua ?? playbackBrowserUserAgent)")
         // 网盘 CDN(UC/Quark 等)要求带认证 cookie + Referer 才返回 206,缺一即 403/412。
         // VLC option 值遇空格会截断,把 "; " 压缩成 ";"(HTTP cookie 允许无空格分隔)。
-        if let cookie = headers["Cookie"] {
+        if let cookie = headers.first(where: { $0.key.caseInsensitiveCompare("Cookie") == .orderedSame })?.value {
             media.addOption(":http-cookie=\(cookie.replacingOccurrences(of: "; ", with: ";"))")
         }
-        if let referer = headers["Referer"] ?? headers["referer"] {
+        if let referer = headers.first(where: { $0.key.caseInsensitiveCompare("Referer") == .orderedSame })?.value {
             media.addOption(":http-referrer=\(referer)")
         }
         mediaPlayer.media = media
@@ -659,11 +660,17 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return (url, headers)
         }
+        if url.host == "127.0.0.1" || url.host == "localhost" {
+            return (url, headers)
+        }
         let lower = url.absoluteString.lowercased()
-        let isHLS = url.pathExtension.lowercased() == "m3u8"
+        let isManifest = url.pathExtension.lowercased() == "m3u8"
             || url.pathExtension.lowercased() == "m3u"
+            || url.pathExtension.lowercased() == "mpd"
             || lower.contains(".m3u8")
-        if isHLS {
+            || lower.contains(".mpd")
+            || lower.contains("type=mpd")
+        if isManifest {
             return (url, headers)
         }
         let hasCookie = headers.keys.contains { $0.caseInsensitiveCompare("Cookie") == .orderedSame }

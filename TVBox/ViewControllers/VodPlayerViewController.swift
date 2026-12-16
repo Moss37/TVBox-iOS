@@ -227,7 +227,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         let playURL = resolved.url
         let playHeaders = resolved.headers
         currentHeaders = playHeaders
-        ensureEngineForHeaders(playHeaders)
+        ensureEngineForStream(url: playURL, headers: playHeaders)
         pendingURL = playURL
         pendingResumeTime = max(seconds, introSkipSec)
         lastObservedTime = -1
@@ -347,7 +347,16 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     // MARK: - Engine Management
 
-    private func ensureEngineForHeaders(_ headers: [String: String]) {
+    private func ensureEngineForStream(url: URL, headers: [String: String]) {
+        let lower = url.absoluteString.lowercased()
+        let isDash = url.pathExtension.lowercased() == "mpd" || lower.contains(".mpd") || lower.contains("type=mpd")
+        if isDash {
+            // MPEG-DASH (如 B 站音视频分离 mpd) 由 VLC 原生合流支持最好，AVPlayer 与默认 IJK 均不支持
+            if !(engine is VLCPlaybackEngine) {
+                switchEngine(to: .vlc, reloadCurrent: false)
+            }
+            return
+        }
         guard !headers.isEmpty else { return }
         let hasCookie = headers.keys.contains { $0.caseInsensitiveCompare("Cookie") == .orderedSame }
         if hasCookie {
