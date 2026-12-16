@@ -181,16 +181,28 @@ final class SpiderAuthAlert {
         presentFromPresenter(alert)
     }
 
-    /// presenter 可能还在 push 转场中(详情刚加载完就自动弹),窗口没就绪先等一拍再 present。
-    private func presentFromPresenter(_ vc: UIViewController) {
-        guard let presenter, presenter.view.window != nil else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                guard let self, let p = self.presenter, p.view.window != nil else { return }
-                p.present(vc, animated: true)
+    /// presenter 可能还在 push/全屏转场中，或上方已盖有全屏播放器：
+    /// 始终沿着 presentedViewController 链找到最顶层可用宿主弹出；若已离开窗口则必须 teardown 释放 active 锁。
+    private func presentFromPresenter(_ vc: UIViewController, retryCount: Int = 0) {
+        guard let base = presenter else {
+            teardown()
+            return
+        }
+        var top = base
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        if top.view.window == nil || top.isBeingPresented || top.isBeingDismissed || top.presentedViewController != nil {
+            if retryCount < 6 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    self?.presentFromPresenter(vc, retryCount: retryCount + 1)
+                }
+            } else {
+                teardown()
             }
             return
         }
-        presenter.present(vc, animated: true)
+        top.present(vc, animated: true)
     }
 
     /// 取当前输入框内容并缓存(弹窗已被系统 dismiss 后仍可读,供扫码回来 / 失败重弹保留)。

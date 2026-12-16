@@ -1000,7 +1000,12 @@ final class DetailViewController: UIViewController {
                                             guard let self else { return }
                                             self.selectEpisode(index: self.selectedEpisodeIdx)
                                         },
-                                        onCancel: nil)
+                                        onCancel: { [weak self] in
+                                            guard let self else { return }
+                                            self.vodPlayerViewController.showErrorMessage("请先扫码登录网盘账号") { [weak self] in
+                                                self?.presentSpiderAuthOverlay(playUrl: playUrl)
+                                            }
+                                        })
             }
         }
     }
