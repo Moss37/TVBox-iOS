@@ -1259,56 +1259,433 @@ private final class NavChipButton: UIButton {
     }
 }
 
-// MARK: - Spider 动作卡片（我的云盘┃配置）
+// MARK: - Spider 动作卡片（我的云盘┃配置，对齐影视仓全部 7 项功能与弹窗）
 
 extension HomeViewController {
+    private static let panDriveSortOptions: [String] = [
+        "优汐 | 夸父 | 嘟嘟 | 阿狸",
+        "优汐 | 嘟嘟 | 夸父 | 阿狸",
+        "夸父 | 嘟嘟 | 优汐 | 阿狸",
+        "夸父 | 优汐 | 嘟嘟 | 阿狸",
+        "嘟嘟 | 夸父 | 优汐 | 阿狸",
+        "嘟嘟 | 优汐 | 夸父 | 阿狸",
+    ]
+
+    private static let panLineSortOptions: [String] = [
+        "原画or无限 ┃ 智能",
+        "智能 ┃ 原画or无限",
+        "单 原画or无限",
+        "单 智能",
+        "叠加不限速优汐智在前",
+    ]
+
     private func handleSpiderCardAction(_ video: Movie.Video) {
         let act = video.action.trimmingCharacters(in: .whitespacesAndNewlines)
         LogManager.action(String(describing: Self.self), "执行云盘配置动作: \(video.name) (\(act))")
-        let lower = act.lowercased()
-        if lower.contains("clean") {
-            SpiderAuthAlert.clearAllAuthorized()
-            let panDomains = ["quark.cn", "uc.cn", "aliyundrive.com", "alipan.com", "baidu.com"]
-            if let cookies = HTTPCookieStorage.shared.cookies {
-                for c in cookies where panDomains.contains(where: { c.domain.lowercased().contains($0) }) {
-                    HTTPCookieStorage.shared.deleteCookie(c)
-                }
+        switch act {
+        case "LoginShow":
+            presentPanLoginDialog()
+        case "ucClean":
+            cleanSinglePanCookie(drive: "uc", domains: ["uc.cn"], label: "优汐 Cookie")
+        case "quarkClean":
+            cleanSinglePanCookie(drive: "quark", domains: ["quark.cn"], label: "夸父 Cookie")
+        case "BdClean":
+            cleanSinglePanCookie(drive: "baidu", domains: ["baidu.com"], label: "嘟嘟 Cookie")
+        case "aliClean":
+            UserDefaults.standard.removeObject(forKey: HawkConfig.ALI_TOKEN)
+            cleanSinglePanCookie(drive: "ali", domains: ["aliyundrive.com", "alipan.com"], label: "阿狸 Token")
+        case "panSortShow":
+            let curIdx = UserDefaults.standard.integer(forKey: "tvbox_pan_drive_sort")
+            let dlg = PanSingleChoiceDialog(
+                title: "网盘排序",
+                options: Self.panDriveSortOptions,
+                selectedIndex: curIdx
+            ) { [weak self] idx in
+                UserDefaults.standard.set(idx, forKey: "tvbox_pan_drive_sort")
+                self?.showHomeToast("已设置网盘排序：\(Self.panDriveSortOptions[idx])")
             }
-            let endpoint = "\(LocalSpiderVMManager.effectiveSpiderProxyURL)/api/spider/clearCookies"
-            Task {
-                _ = try? await NetworkManager.shared.postJSON(endpoint, body: [:], timeout: 8)
-                await MainActor.run { [weak self] in
-                    self?.showHomeToast("清除成功")
-                }
+            present(dlg, animated: false)
+        case "panSourceSortShow":
+            let curIdx = UserDefaults.standard.integer(forKey: "tvbox_pan_line_sort")
+            let dlg = PanSingleChoiceDialog(
+                title: "网盘线路前后排序",
+                options: Self.panLineSortOptions,
+                selectedIndex: curIdx
+            ) { [weak self] idx in
+                UserDefaults.standard.set(idx, forKey: "tvbox_pan_line_sort")
+                self?.showHomeToast("已设置线路排序：\(Self.panLineSortOptions[idx])")
             }
+            present(dlg, animated: false)
+        default:
+            if act.lowercased().contains("clean") {
+                cleanSinglePanCookie(drive: "all", domains: ["quark.cn", "uc.cn", "aliyundrive.com", "alipan.com", "baidu.com"], label: video.name)
+            } else {
+                showHomeToast("已触发「\(video.name)」")
+            }
+        }
+    }
+
+    private func cleanSinglePanCookie(drive: String, domains: [String], label: String) {
+        SpiderAuthAlert.clearAllAuthorized()
+        if let cookies = HTTPCookieStorage.shared.cookies {
+            for c in cookies where domains.contains(where: { c.domain.lowercased().contains($0) }) {
+                HTTPCookieStorage.shared.deleteCookie(c)
+            }
+        }
+        let endpoint = "\(LocalSpiderVMManager.effectiveSpiderProxyURL)/api/spider/clearCookies"
+        let body: [String: Any] = drive == "all" ? [:] : ["drive": drive]
+        Task {
+            _ = try? await NetworkManager.shared.postJSON(endpoint, body: body, timeout: 8)
+            await MainActor.run { [weak self] in
+                self?.showHomeToast("清除成功")
+                tvboxLog("云盘配置", "已清理 \(label) (drive=\(drive))")
+            }
+        }
+    }
+
+    private func presentPanLoginDialog() {
+        let dlg = PanLoginConfigDialog(
+            onLoginDrive: { [weak self] drive, refresh in
+                self?.triggerPanDriveLogin(drive: drive, completion: refresh)
+            },
+            onToggleToast: { [weak self] msg in
+                self?.showHomeToast(msg)
+            }
+        )
+        present(dlg, animated: false)
+    }
+
+    private func triggerPanDriveLogin(drive: String, completion: @escaping () -> Void) {
+        if drive == "ali" {
+            let alert = UIAlertController(title: "阿里云盘 Token", message: "请输入阿里云盘 refresh_token", preferredStyle: .alert)
+            alert.addTextField { tf in
+                tf.placeholder = "32 位 refresh_token"
+                tf.text = UserDefaults.standard.string(forKey: HawkConfig.ALI_TOKEN) ?? ""
+            }
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+                let token = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                UserDefaults.standard.set(token, forKey: HawkConfig.ALI_TOKEN)
+                self?.showHomeToast(token.isEmpty ? "已清空阿狸 Token" : "阿狸 Token 已保存")
+                completion()
+            })
+            (presentedViewController ?? self).present(alert, animated: true)
             return
         }
-        if lower == "loginshow" {
-            Task { [weak self] in
-                guard let self, let bean = await ApiConfig.shared.homeSourceBean else { return }
-                let jarUrl = await SourceService.shared.spiderJarURL(for: bean)
-                let jarKey = SourceService.md5Hex(jarUrl)
-                let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
-                await MainActor.run {
-                    SpiderAuthAlert.present(
-                        from: self,
-                        proxyUrl: proxyUrl,
-                        jarUrl: jarUrl,
-                        jarKey: jarKey,
-                        sourceKey: bean.key,
-                        api: bean.api,
-                        ext: bean.ext ?? "",
-                        playUrl: "pan.quark.cn",
-                        onDone: { [weak self] in
-                            self?.showHomeToast("网盘登录成功")
-                        },
-                        onCancel: nil
-                    )
-                }
+        if drive == "baidu" {
+            let alert = UIAlertController(title: "百度网盘 Cookie", message: "请输入百度网盘 BDUSS Cookie", preferredStyle: .alert)
+            alert.addTextField { tf in
+                tf.placeholder = "BDUSS=..."
+                tf.text = UserDefaults.standard.string(forKey: "tvbox_baidu_cookie") ?? ""
             }
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+                let ck = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                UserDefaults.standard.set(ck, forKey: "tvbox_baidu_cookie")
+                self?.showHomeToast(ck.isEmpty ? "已清空嘟嘟 Cookie" : "嘟嘟 Cookie 已保存")
+                completion()
+            })
+            (presentedViewController ?? self).present(alert, animated: true)
             return
         }
-        showHomeToast("当前版本暂不支持「\(video.name)」")
+        // 夸父 (quark) / 优汐 (uc) 走通用扫码授权弹窗
+        let playHint = drive == "uc" ? "drive.uc.cn" : "pan.quark.cn"
+        let presenter = presentedViewController ?? self
+        Task { [weak self] in
+            guard let self, let bean = await ApiConfig.shared.homeSourceBean else { return }
+            let jarUrl = await SourceService.shared.spiderJarURL(for: bean)
+            let jarKey = SourceService.md5Hex(jarUrl)
+            let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
+            await MainActor.run {
+                SpiderAuthAlert.present(
+                    from: presenter,
+                    proxyUrl: proxyUrl,
+                    jarUrl: jarUrl,
+                    jarKey: jarKey,
+                    sourceKey: bean.key,
+                    api: bean.api,
+                    ext: bean.ext ?? "",
+                    playUrl: playHint,
+                    onDone: { [weak self] in
+                        self?.showHomeToast(drive == "uc" ? "优汐登录成功" : "夸父登录成功")
+                        completion()
+                    },
+                    onCancel: nil
+                )
+            }
+        }
+    }
+}
+
+// MARK: - 影视仓样式「登入自己网盘」弹窗（对齐实机截图：标题 + 4 行网盘登录态/启停开关 + 取消）
+
+private final class PanLoginConfigDialog: UIViewController {
+    private struct DriveSpec {
+        let key: String
+        let title: String
+    }
+
+    private let drives: [DriveSpec] = [
+        DriveSpec(key: "quark", title: "我的夸父"),
+        DriveSpec(key: "uc", title: "我的优汐"),
+        DriveSpec(key: "baidu", title: "我的嘟嘟"),
+        DriveSpec(key: "ali", title: "我的阿狸"),
+    ]
+
+    private let onLoginDrive: (String, @escaping () -> Void) -> Void
+    private let onToggleToast: (String) -> Void
+
+    private var loginStatus: [String: Bool] = [:]
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private var leftButtons: [UIButton] = []
+    private var rightButtons: [UIButton] = []
+    private let cancelButton = UIButton(type: .system)
+
+    init(onLoginDrive: @escaping (String, @escaping () -> Void) -> Void,
+         onToggleToast: @escaping (String) -> Void) {
+        self.onLoginDrive = onLoginDrive
+        self.onToggleToast = onToggleToast
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 6
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = "已登录+启用中(可进入和搜索自己盘)"
+        titleLabel.textColor = UIColor(hex: "444444")
+        titleLabel.font = .systemFont(ofSize: 17, weight: .medium)
+        titleLabel.textAlignment = .center
+        cardView.addSubview(titleLabel)
+
+        for (idx, _) in drives.enumerated() {
+            let lBtn = UIButton(type: .system)
+            lBtn.tag = idx
+            lBtn.setTitleColor(.white, for: .normal)
+            lBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            lBtn.layer.cornerRadius = 4
+            lBtn.clipsToBounds = true
+            lBtn.addTarget(self, action: #selector(leftTapped(_:)), for: .touchUpInside)
+            cardView.addSubview(lBtn)
+            leftButtons.append(lBtn)
+
+            let rBtn = UIButton(type: .system)
+            rBtn.tag = idx
+            rBtn.setTitleColor(.white, for: .normal)
+            rBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            rBtn.layer.cornerRadius = 4
+            rBtn.clipsToBounds = true
+            rBtn.addTarget(self, action: #selector(rightTapped(_:)), for: .touchUpInside)
+            cardView.addSubview(rBtn)
+            rightButtons.append(rBtn)
+        }
+
+        cancelButton.setTitle("取消", for: .normal)
+        cancelButton.setTitleColor(UIColor(hex: "009688"), for: .normal)
+        cancelButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        cancelButton.addTarget(self, action: #selector(dismissSelf), for: .touchUpInside)
+        cardView.addSubview(cancelButton)
+
+        refreshButtons()
+        fetchPanStatus()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let safe = view.safeAreaInsets
+        let maxW = view.bounds.width - max(safe.left, safe.right) * 2 - 48
+        let cardW = min(max(300, maxW), 560)
+        let rowH: CGFloat = 44
+        let gapY: CGFloat = 10
+        let padX: CGFloat = 14
+        let cardH = 54 + CGFloat(drives.count) * (rowH + gapY) + 46
+        cardView.frame = CGRect(
+            x: floor((view.bounds.width - cardW) / 2),
+            y: floor((view.bounds.height - cardH) / 2),
+            width: cardW,
+            height: cardH
+        )
+        titleLabel.frame = CGRect(x: padX, y: 12, width: cardW - padX * 2, height: 30)
+
+        let innerW = cardW - padX * 2
+        let rightW: CGFloat = 92
+        let leftW = innerW - rightW - 8
+        for idx in drives.indices {
+            let y = 52 + CGFloat(idx) * (rowH + gapY)
+            leftButtons[idx].frame = CGRect(x: padX, y: y, width: leftW, height: rowH)
+            rightButtons[idx].frame = CGRect(x: padX + leftW + 8, y: y, width: rightW, height: rowH)
+        }
+        cancelButton.frame = CGRect(x: cardW - padX - 68, y: cardH - 42, width: 68, height: 34)
+    }
+
+    private func isEnabled(drive: String) -> Bool {
+        UserDefaults.standard.bool(forKey: "tvbox_pan_enabled_\(drive)")
+    }
+
+    private func fetchPanStatus() {
+        let endpoint = "\(LocalSpiderVMManager.effectiveSpiderProxyURL)/api/spider/panStatus"
+        Task {
+            var map: [String: Bool] = [:]
+            if let str = try? await NetworkManager.shared.postJSON(endpoint, body: [:], timeout: 6),
+               let data = str.data(using: .utf8),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                for d in drives {
+                    map[d.key] = (obj[d.key] as? Bool) == true
+                }
+            }
+            if !(UserDefaults.standard.string(forKey: HawkConfig.ALI_TOKEN) ?? "").isEmpty {
+                map["ali"] = true
+            }
+            if !(UserDefaults.standard.string(forKey: "tvbox_baidu_cookie") ?? "").isEmpty {
+                map["baidu"] = true
+            }
+            await MainActor.run { [weak self] in
+                self?.loginStatus = map
+                self?.refreshButtons()
+            }
+        }
+    }
+
+    private func refreshButtons() {
+        for (idx, d) in drives.enumerated() {
+            let loggedIn = loginStatus[d.key] == true
+            let enabled = isEnabled(drive: d.key)
+            leftButtons[idx].setTitle("\(d.title)- \(loggedIn ? "已登录" : "未登录")", for: .normal)
+            leftButtons[idx].backgroundColor = loggedIn ? UIColor(hex: "4CAF50") : UIColor(hex: "E27C74")
+            rightButtons[idx].setTitle(enabled ? "启用中" : "停用中", for: .normal)
+            rightButtons[idx].backgroundColor = enabled ? UIColor(hex: "4CAF50") : UIColor(hex: "E27C74")
+        }
+    }
+
+    @objc private func leftTapped(_ sender: UIButton) {
+        let d = drives[sender.tag]
+        sender.backgroundColor = UIColor(hex: "2484C6")
+        onLoginDrive(d.key) { [weak self] in
+            self?.fetchPanStatus()
+        }
+    }
+
+    @objc private func rightTapped(_ sender: UIButton) {
+        let d = drives[sender.tag]
+        let next = !isEnabled(drive: d.key)
+        UserDefaults.standard.set(next, forKey: "tvbox_pan_enabled_\(d.key)")
+        refreshButtons()
+        onToggleToast("\(d.title)：\(next ? "已启用" : "已停用")")
+    }
+
+    @objc private func dismissSelf() {
+        dismiss(animated: false)
+    }
+}
+
+// MARK: - 影视仓样式白色单选列表弹窗（网盘排序 / 网盘线路前后排序）
+
+private final class PanSingleChoiceDialog: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let dialogTitle: String
+    private let options: [String]
+    private var selectedIndex: Int
+    private let onPick: (Int) -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private let tableView = UITableView(frame: .zero, style: .plain)
+
+    init(title: String, options: [String], selectedIndex: Int, onPick: @escaping (Int) -> Void) {
+        self.dialogTitle = title
+        self.options = options
+        self.selectedIndex = max(0, min(selectedIndex, max(0, options.count - 1)))
+        self.onPick = onPick
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 4
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = dialogTitle
+        titleLabel.textColor = UIColor(hex: "222222")
+        titleLabel.font = .systemFont(ofSize: 18, weight: .medium)
+        cardView.addSubview(titleLabel)
+
+        tableView.backgroundColor = .white
+        tableView.separatorStyle = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.rowHeight = 48
+        cardView.addSubview(tableView)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let safe = view.safeAreaInsets
+        let availW = view.bounds.width - max(safe.left, safe.right) * 2 - 48
+        let availH = view.bounds.height - safe.top - safe.bottom - 40
+        let cardW = min(max(300, availW), 560)
+        let cardH = min(56 + CGFloat(options.count) * 48 + 12, min(availH, 360))
+        cardView.frame = CGRect(
+            x: floor((view.bounds.width - cardW) / 2),
+            y: floor((view.bounds.height - cardH) / 2),
+            width: cardW,
+            height: cardH
+        )
+        titleLabel.frame = CGRect(x: 22, y: 14, width: cardW - 44, height: 32)
+        tableView.frame = CGRect(x: 0, y: 54, width: cardW, height: cardH - 58)
+    }
+
+    @objc private func dismissSelf() {
+        dismiss(animated: false)
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        options.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "opt") ?? UITableViewCell(style: .default, reuseIdentifier: "opt")
+        cell.textLabel?.text = options[indexPath.row]
+        cell.textLabel?.textColor = UIColor(hex: "222222")
+        cell.textLabel?.font = .systemFont(ofSize: 15.5)
+        cell.selectionStyle = .gray
+        cell.backgroundColor = (indexPath.row == selectedIndex) ? UIColor(hex: "ECECEC") : .white
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let idx = indexPath.row
+        dismiss(animated: false) { [onPick] in
+            onPick(idx)
+        }
     }
 }
 

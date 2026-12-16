@@ -341,7 +341,8 @@ final class DetailViewController: UIViewController {
             if let info = try await src.getDetail(bean, vodId: video.id) {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    vodInfo = info; selectedFlag = info.playFlag; selectedEpisodeIdx = info.playIndex
+                    let sortedInfo = Self.applyPanLineSortPreferences(info)
+                    vodInfo = sortedInfo; selectedFlag = sortedInfo.playFlag; selectedEpisodeIdx = sortedInfo.playIndex
                     refreshUI(); hideLoading()
                     // 未播放时在播放器区域展示封面(二维码/海报),对齐 Android
                     coverImageView.loadImage(url: video.pic)
@@ -1013,6 +1014,69 @@ final class DetailViewController: UIViewController {
             guard let self, self.navigationController?.topViewController == self else { return }
             self.navigationController?.popViewController(animated: true)
         }
+    }
+
+    /// 按「我的云盘┃配置」中保存的网盘排序与线路前后排序重排/筛选网盘播放线路。
+    private static func applyPanLineSortPreferences(_ info: VodInfo) -> VodInfo {
+        guard info.playFlags.count > 1 else { return info }
+        func driveOf(_ flag: String) -> String? {
+            if flag.contains("优汐") || flag.lowercased().contains("uc") { return "uc" }
+            if flag.contains("夸父") || flag.contains("夸克") || flag.lowercased().contains("quark") { return "quark" }
+            if flag.contains("嘟嘟") || flag.contains("百度") { return "baidu" }
+            if flag.contains("阿狸") || flag.contains("阿里") { return "ali" }
+            return nil
+        }
+        guard info.playFlags.contains(where: { driveOf($0) != nil }) else { return info }
+
+        let driveOrders: [[String]] = [
+            ["uc", "quark", "baidu", "ali"],
+            ["uc", "baidu", "quark", "ali"],
+            ["quark", "baidu", "uc", "ali"],
+            ["quark", "uc", "baidu", "ali"],
+            ["baidu", "quark", "uc", "ali"],
+            ["baidu", "uc", "quark", "ali"],
+        ]
+        let driveSortIdx = UserDefaults.standard.integer(forKey: "tvbox_pan_drive_sort")
+        let order = driveOrders.indices.contains(driveSortIdx) ? driveOrders[driveSortIdx] : driveOrders[0]
+        let lineSortIdx = UserDefaults.standard.integer(forKey: "tvbox_pan_line_sort")
+
+        var flags = info.playFlags
+        if lineSortIdx == 2 {
+            let filtered = flags.filter { driveOf($0) == nil || !$0.contains("智") }
+            if !filtered.isEmpty { flags = filtered }
+        } else if lineSortIdx == 3 {
+            let filtered = flags.filter { driveOf($0) == nil || $0.contains("智") }
+            if !filtered.isEmpty { flags = filtered }
+        }
+
+        let indexed = flags.enumerated().map { ($0.offset, $0.element) }
+        let sorted = indexed.sorted { a, b in
+            let fa = a.1, fb = b.1
+            if lineSortIdx == 4 {
+                let aTop = (driveOf(fa) == "uc" && fa.contains("智"))
+                let bTop = (driveOf(fb) == "uc" && fb.contains("智"))
+                if aTop != bTop { return aTop }
+            }
+            let da = driveOf(fa), db = driveOf(fb)
+            let ra = da.flatMap { order.firstIndex(of: $0) } ?? 99
+            let rb = db.flatMap { order.firstIndex(of: $0) } ?? 99
+            if ra != rb { return ra < rb }
+            if da != nil && db != nil {
+                let aSmart = fa.contains("智")
+                let bSmart = fb.contains("智")
+                if aSmart != bSmart {
+                    return lineSortIdx == 1 ? aSmart : !aSmart
+                }
+            }
+            return a.0 < b.0
+        }.map(\.1)
+
+        var out = info
+        out.playFlags = sorted
+        if let first = sorted.first, !sorted.contains(out.playFlag) || out.playFlag == info.playFlags.first {
+            out.playFlag = first
+        }
+        return out
     }
 
     /// 详情无内容 / 获取失败时：在 Window 层弹出「当前源失效」Toast 并立即返回上一页（搜索结果页）。
