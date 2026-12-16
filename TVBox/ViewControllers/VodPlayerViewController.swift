@@ -80,6 +80,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     // 播放区 Loading（居中白色大菊花 + 提示文案 + 实时网速）
     private let danmakuView = DanmakuOverlayView()
     private var danmakuTask: Task<Void, Never>?
+    private var dashResolveTask: Task<Void, Never>?
+    private var pendingAudioSlaveURL: URL?
     private let loadingStack = UIStackView()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let loadingTipLabel = UILabel()
@@ -225,22 +227,67 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     func load(url: URL, title: String, subtitle: String, resumeAt seconds: Double = 0, hasNextEpisode: Bool = false, headers: [String: String] = [:], danmakuURL: URL? = nil) {
         loadViewIfNeeded()
+        dashResolveTask?.cancel()
+        dashResolveTask = nil
+        pendingAudioSlaveURL = nil
         engineFallbackUsed = false
         didAutoSkipOutro = false
         userPaused = false
         loadDanmaku(url: danmakuURL, headers: headers)
-        let resolved = LocalMediaStreamProxy.shared.proxiedURLIfNeeded(for: url, headers: headers)
-        let playURL = resolved.url
-        let playHeaders = resolved.headers
-        currentHeaders = playHeaders
-        ensureEngineForStream(url: playURL, headers: playHeaders)
-        pendingURL = playURL
+
+        let lower = url.absoluteString.lowercased()
+        let isDash = url.pathExtension.lowercased() == "mpd" || lower.contains(".mpd") || lower.contains("type=mpd")
+
         pendingResumeTime = max(seconds, introSkipSec)
         lastObservedTime = -1
         stallTickCount = 0
         hasNextEp = hasNextEpisode
         nextBtn.isEnabled = hasNextEp
         nextBtn.alpha = hasNextEp ? 1 : 0.45
+        titleLabel.text = subtitle.isEmpty ? title : "\(title) \(subtitle)"
+        resolutionLabel.text = ""
+        showLoading(tip: "正在缓冲…")
+
+        if isDash {
+            if !(engine is VLCPlaybackEngine) {
+                switchEngine(to: .vlc, reloadCurrent: false)
+            }
+            currentHeaders = headers
+            pendingURL = url
+            retryAction = { [weak self] in
+                guard let self else { return }
+                self.load(url: url, title: title, subtitle: subtitle, resumeAt: self.pendingResumeTime, hasNextEpisode: hasNextEpisode, headers: headers, danmakuURL: danmakuURL)
+            }
+            dashResolveTask = Task { [weak self] in
+                guard let self else { return }
+                let tracks = await LocalMediaStreamProxy.shared.resolveDashTracks(from: url, headers: headers)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let tracks else {
+                        self.showErrorMessage("播放失败，请检查线路或切换播放器内核", retry: self.retryAction)
+                        return
+                    }
+                    self.pendingURL = tracks.video
+                    self.pendingAudioSlaveURL = tracks.audio
+                    self.currentHeaders = [:]
+                    self.applyEngineSettings()
+                    if let vlc = self.engine as? VLCPlaybackEngine {
+                        vlc.load(url: tracks.video, headers: [:], audioSlaveURL: tracks.audio)
+                    } else {
+                        self.engine.load(url: tracks.video, headers: [:])
+                    }
+                    self.engine.play()
+                }
+            }
+            return
+        }
+
+        let resolved = LocalMediaStreamProxy.shared.proxiedURLIfNeeded(for: url, headers: headers)
+        let playURL = resolved.url
+        let playHeaders = resolved.headers
+        currentHeaders = playHeaders
+        ensureEngineForStream(url: playURL, headers: playHeaders)
+        pendingURL = playURL
 
         let reqHeaders = playHeaders
         retryAction = { [weak self] in
@@ -249,9 +296,6 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             self.engine.load(url: url, headers: reqHeaders)
             self.engine.play()
         }
-        titleLabel.text = subtitle.isEmpty ? title : "\(title) \(subtitle)"
-        resolutionLabel.text = ""
-        showLoading(tip: "正在缓冲…")
         applyEngineSettings()
         engine.load(url: playURL, headers: playHeaders)
         engine.play()
@@ -292,6 +336,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         progressTimer?.invalidate()
         progressTimer = nil
         danmakuTask?.cancel()
+        dashResolveTask?.cancel()
+        dashResolveTask = nil
+        pendingAudioSlaveURL = nil
         danmakuView.reset()
         stopLoadingOverlay()
         errorView.isHidden = true
@@ -330,6 +377,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         progressTimer?.invalidate()
         progressTimer = nil
         danmakuTask?.cancel()
+        dashResolveTask?.cancel()
+        dashResolveTask = nil
+        pendingAudioSlaveURL = nil
         danmakuView.reset()
         stopSpeedMonitor()
         pictureInPictureController?.stopPictureInPicture()
@@ -341,6 +391,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     func previewShowFullscreenMenuAndPause(elapsed: Double = 61, total: Double = 2733, resolution: String = "[ 1920 X 800 ]") {
         loadViewIfNeeded()
         danmakuTask?.cancel()
+        dashResolveTask?.cancel()
+        dashResolveTask = nil
+        pendingAudioSlaveURL = nil
         danmakuView.reset()
         stopLoadingOverlay()
         userPaused = true
@@ -870,6 +923,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     private func showError(_ message: String) {
         danmakuTask?.cancel()
+        dashResolveTask?.cancel()
+        dashResolveTask = nil
+        pendingAudioSlaveURL = nil
         danmakuView.reset()
         stopLoadingOverlay()
         errorLabel.text = message
@@ -925,6 +981,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             } else {
                 if stallTickCount > 0 && !loadingStack.isHidden && loadingTipLabel.text == "正在缓冲…" {
                     danmakuTask?.cancel()
+        dashResolveTask?.cancel()
+        dashResolveTask = nil
+        pendingAudioSlaveURL = nil
         danmakuView.reset()
         stopLoadingOverlay()
                 }
@@ -1149,6 +1208,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     private func loadDanmaku(url: URL?, headers: [String: String]) {
         danmakuTask?.cancel()
+        dashResolveTask?.cancel()
+        dashResolveTask = nil
+        pendingAudioSlaveURL = nil
         danmakuView.reset()
         guard let url else { return }
         tvboxLog("弹幕", "开始加载弹幕: \(url.absoluteString.truncated(120))")

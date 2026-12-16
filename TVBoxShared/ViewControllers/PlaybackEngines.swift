@@ -324,14 +324,21 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     }
 
     func load(url: URL, headers: [String: String] = [:]) {
+        load(url: url, headers: headers, audioSlaveURL: nil)
+    }
+
+    func load(url: URL, headers: [String: String] = [:], audioSlaveURL: URL?) {
         didBecomeReady = false
         wantsPlayback = false
         sawLoadingState = false
         mediaPlayer.stop()
-        LogManager.logDebug("[VLC] load url=\(url.absoluteString) hw=\(hardwareDecode) headers=\(Array(headers.keys))")
+        LogManager.logDebug("[VLC] load url=\(url.absoluteString) slave=\(audioSlaveURL?.absoluteString ?? "none") hw=\(hardwareDecode) headers=\(Array(headers.keys))")
         let media = VLCMedia(url: url)
         media.addOption(":network-caching=1000")
         media.addOption(hardwareDecode ? ":avcodec-hw=any" : ":avcodec-hw=none")
+        if let slave = audioSlaveURL {
+            media.addOption(":input-slave=\(slave.absoluteString)")
+        }
         let ua = headers.first(where: { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame })?.value
         media.addOption(":http-user-agent=\(ua ?? playbackBrowserUserAgent)")
         // 网盘 CDN(UC/Quark 等)要求带认证 cookie + Referer 才返回 206,缺一即 403/412。
@@ -361,7 +368,11 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     func mediaPlayerStateChanged(_ aNotification: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            switch self.mediaPlayer.state {
+            let st = self.mediaPlayer.state
+            if st != .buffering || !self.didBecomeReady {
+                LogManager.logDebug("[VLC] state=\(st.rawValue) ready=\(self.didBecomeReady) wants=\(self.wantsPlayback) sawLoad=\(self.sawLoadingState)")
+            }
+            switch st {
             case .opening:
                 self.sawLoadingState = true
             case .playing:
@@ -727,6 +738,73 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
         return (url, headers)
     }
 
+    /// 解析 B 站等单文件 SegmentBase DASH MPD，将其中的视频轨与音频轨 `<BaseURL>` 分别映射为本机 `/s/<token>.m4s` 短链，
+    /// 供 VLC 通过 `:input-slave` 原生合流播放（绕过 MobileVLCKit 3.x adaptive 模块不支持 SegmentBase MPD 的限制）。
+    func resolveDashTracks(from mpdURL: URL, headers: [String: String]) async -> (video: URL, audio: URL?)? {
+        guard ensureStarted(), port > 0 else { return nil }
+        var req = URLRequest(url: mpdURL)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 15
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(code), let xml = String(data: data, encoding: .utf8), !xml.isEmpty else {
+                LogManager.logDebug("[MediaProxy] resolveDashTracks HTTP \(code) bytes=\(data.count)")
+                return nil
+            }
+            var videoRaw: String?
+            var audioRaw: String?
+            let setRegex = try NSRegularExpression(pattern: #"<AdaptationSet\b([^>]*)>([\s\S]*?)</AdaptationSet>"#, options: [.caseInsensitive])
+            let baseRegex = try NSRegularExpression(pattern: #"<BaseURL>([^<]+)</BaseURL>"#, options: [.caseInsensitive])
+            let ns = xml as NSString
+            let sets = setRegex.matches(in: xml, range: NSRange(location: 0, length: ns.length))
+            for m in sets {
+                let attrs = ns.substring(with: m.range(at: 1)).lowercased()
+                let body = ns.substring(with: m.range(at: 2))
+                let bodyNS = body as NSString
+                guard let bm = baseRegex.firstMatch(in: body, range: NSRange(location: 0, length: bodyNS.length)) else { continue }
+                let raw = bodyNS.substring(with: bm.range(at: 1))
+                    .replacingOccurrences(of: "&amp;", with: "&")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty else { continue }
+                if attrs.contains("video") && videoRaw == nil {
+                    videoRaw = raw
+                } else if attrs.contains("audio") && audioRaw == nil {
+                    audioRaw = raw
+                }
+            }
+            // 兜底：若 AdaptationSet 属性未显式标注 video/audio，按所有 BaseURL 顺序取首尾
+            if videoRaw == nil {
+                let allBases = baseRegex.matches(in: xml, range: NSRange(location: 0, length: ns.length)).map {
+                    ns.substring(with: $0.range(at: 1)).replacingOccurrences(of: "&amp;", with: "&").trimmingCharacters(in: .whitespacesAndNewlines)
+                }.filter { $0.hasPrefix("http://") || $0.hasPrefix("https://") }
+                videoRaw = allBases.first
+                if allBases.count > 1 { audioRaw = allBases.last }
+            }
+            guard let vStr = videoRaw, let vOrig = URL(string: vStr) else {
+                LogManager.logDebug("[MediaProxy] resolveDashTracks 未找到视频轨 bytes=\(data.count)")
+                return nil
+            }
+            lock.lock()
+            let p = port
+            lock.unlock()
+            let vToken = registerTarget(url: vOrig, headers: headers)
+            guard let vProxy = URL(string: "http://127.0.0.1:\(p)/s/\(vToken).m4s") else { return nil }
+            var aProxy: URL?
+            if let aStr = audioRaw, let aOrig = URL(string: aStr) {
+                let aToken = registerTarget(url: aOrig, headers: headers)
+                aProxy = URL(string: "http://127.0.0.1:\(p)/s/\(aToken).m4s")
+            }
+            LogManager.logDebug("[MediaProxy] resolveDashTracks 成功 video=\(vProxy.absoluteString) audio=\(aProxy?.absoluteString ?? "none")")
+            return (vProxy, aProxy)
+        } catch {
+            LogManager.logDebug("[MediaProxy] resolveDashTracks 异常: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     private func registerTarget(url: URL, headers: [String: String]) -> String {
         let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
         lock.lock()
@@ -825,6 +903,7 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
         guard parts.count >= 2 else { conn.cancel(); return }
         let method = String(parts[0]).uppercased()
         let path = String(parts[1])
+        LogManager.logDebug("[MediaProxy] REQ \(method) \(path)")
         let isDashManifest = path.hasPrefix("/m/")
         guard isDashManifest || path.hasPrefix("/s/") else {
             sendSimpleError(conn, status: "404 Not Found")
@@ -931,7 +1010,9 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
             let header = "HTTP/1.1 200 OK\r\nContent-Type: application/dash+xml\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             var resp = Data(header.utf8)
             resp.append(body)
-            conn.send(content: resp, completion: .contentProcessed { _ in conn.cancel() })
+            conn.send(content: resp, isComplete: true, completion: .contentProcessed { _ in
+                conn.cancel()
+            })
         }.resume()
     }
 
@@ -964,6 +1045,7 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
             return
         }
         let reason = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+        LogManager.logDebug("[MediaProxy] /s resp status=\(http.statusCode) ct=\(http.value(forHTTPHeaderField: "Content-Type") ?? "-") cr=\(http.value(forHTTPHeaderField: "Content-Range") ?? "-") cl=\(http.value(forHTTPHeaderField: "Content-Length") ?? "-")")
         var headerText = "HTTP/1.1 \(http.statusCode) \(reason)\r\n"
         let passKeys = ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag"]
         for k in passKeys {
