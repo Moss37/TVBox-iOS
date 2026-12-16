@@ -596,6 +596,10 @@ final class DetailViewController: UIViewController {
         // 分享页 host 就是 pan.quark.cn / drive.uc.cn(无子域);CDN 流是 *.drive.uc.cn 带子域。
         if lower.hasPrefix("https://pan.quark.cn/") || lower.hasPrefix("http://pan.quark.cn/")
             || lower.hasPrefix("https://drive.uc.cn/") || lower.hasPrefix("http://drive.uc.cn/") { return true }
+        // 饭太硬等新版网盘源（如 盘她|夸父）：剧集 URL 为含 share_fid_token / 夸父 / 夸克 / 优汐 的 JSON
+        if t.hasPrefix("{") && (t.contains("share_fid_token") || t.contains("夸父") || t.contains("夸克") || t.contains("优汐")) {
+            return true
+        }
         return lower.contains("alipan.com") || lower.contains("aliyundrive.com")
     }
 
@@ -1162,6 +1166,16 @@ final class DetailViewController: UIViewController {
                 if let u = result["url"] as? String, !u.isEmpty {
                     ustr = u
                 } else {
+                    // 若 playerContent 明确返回「未扫码登录」类提示，直接拉起扫码授权弹窗
+                    let msg = (result["msg"] as? String) ?? (result["errMsg"] as? String) ?? ""
+                    if msg.contains("扫码") || msg.contains("登录") || msg.lowercased().contains("cookie") {
+                        await MainActor.run {
+                            self.coverImageView.isHidden = false
+                            self.vodPlayerViewController.reset()
+                            self.presentSpiderAuthOverlay(playUrl: url)
+                        }
+                        return
+                    }
                     ustr = url
                 }
                 // 网盘 CDN 流需要播放响应里的认证 header(Video-Auth cookie + Referer),传给播放器,

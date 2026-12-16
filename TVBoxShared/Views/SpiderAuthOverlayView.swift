@@ -139,7 +139,12 @@ final class SpiderAuthAlert {
         scanButtonTitle = obj["scanButton"] as? String ?? "扫码授权"
         cancelButtonTitle = obj["cancelButton"] as? String ?? "取消"
         okButtonTitle = obj["okButton"] as? String ?? "确定"
-        presentCookieAlert(message: nil)
+        let directScan = (obj["directScan"] as? Bool) == true
+        if directScan && !qrUrl.isEmpty {
+            scanTapped()
+        } else {
+            presentCookieAlert(message: nil)
+        }
     }
 
     // MARK: - 弹窗
