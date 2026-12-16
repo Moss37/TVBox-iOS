@@ -349,7 +349,7 @@ final class LiveViewController: UIViewController {
         if showRes { resolutionLabel.text = resolutionText(engine) }
 
         fpsLabel.isHidden = !showFPS
-        if showFPS { fpsLabel.text = fpsText(engine) }
+        if showFPS { fpsLabel.attributedText = fpsAttributedText(engine) }
 
         timeLabel.isHidden = !showTime
         if showTime { timeLabel.text = timeFormatter.string(from: Date()) }
@@ -363,10 +363,28 @@ final class LiveViewController: UIViewController {
         return "\(Int(size.width))x\(Int(size.height))"
     }
 
-    private func fpsText(_ engine: PlaybackEngine?) -> String {
+    private func fpsAttributedText(_ engine: PlaybackEngine?) -> NSAttributedString {
         let fps = engine?.videoFPS ?? 0
-        guard fps > 0 else { return "" }
-        return String(format: "%.0f FPS", fps)
+        guard fps > 0 else { return NSAttributedString(string: "") }
+        let numColor: UIColor
+        if fps >= 48 {
+            numColor = UIColor(hex: "00E5FF")   // 高帧率 50/60fps：青蓝
+        } else if fps >= 24 {
+            numColor = UIColor(hex: "34C759")   // 正常流畅 24~47fps：亮绿
+        } else if fps >= 15 {
+            numColor = UIColor(hex: "FFD60A")   // 偏低 15~23fps：亮黄
+        } else {
+            numColor = UIColor(hex: "FF453A")   // 卡顿 <15fps：亮红
+        }
+        let result = NSMutableAttributedString(
+            string: String(format: "%.0f", fps),
+            attributes: [.foregroundColor: numColor]
+        )
+        result.append(NSAttributedString(
+            string: " FPS",
+            attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.9)]
+        ))
+        return result
     }
 
     private func speedText(_ engine: PlaybackEngine?) -> String {
