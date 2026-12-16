@@ -159,7 +159,7 @@ final class HomeViewController: UIViewController {
 
         headerBar.backgroundColor = .black
         headerBar.addSubview(sourceBtn)
-        sourceBtn.addTarget(self, action: #selector(switchSource), for: .touchUpInside)
+        sourceBtn.isUserInteractionEnabled = false
         headerBar.addSubview(clockLabel)
         categoryBar.delegate = self; categoryBar.dataSource = self
         collectionView.delegate = self; collectionView.dataSource = self
@@ -637,18 +637,13 @@ final class HomeViewController: UIViewController {
                 present(alert, animated: true)
                 return
             }
-            let alert = UIAlertController(title: "选择数据源", message: nil, preferredStyle: .actionSheet)
-            alert.popoverPresentationController?.sourceView = sourceBtn
-            alert.popoverPresentationController?.sourceRect = sourceBtn.bounds
             let currentKey = await ApiConfig.shared.homeSourceBean?.key
-            for s in sources {
-                let marked = s.key == currentKey ? " ✓" : ""
-                alert.addAction(UIAlertAction(title: "\(s.name) [\(s.typeDesc)]\(marked)", style: .default) { [weak self] _ in
-                    self?.launchHomeLoad(.switchSource(s))
-                })
+            await MainActor.run {
+                let picker = HomeSourcePickerDialog(sources: sources, currentKey: currentKey) { [weak self] selected in
+                    self?.launchHomeLoad(.switchSource(selected))
+                }
+                present(picker, animated: false)
             }
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            present(alert, animated: true)
         }
     }
 
@@ -1129,8 +1124,14 @@ extension HomeViewController: UICollectionViewDelegate, UICollectionViewDataSour
     }
     func collectionView(_ cv: UICollectionView, didSelectItemAt i: IndexPath) {
         if cv == categoryBar {
-            LogManager.action(String(describing: Self.self), "切换分类: \(sorts[i.item].name)")
-            let sort = sorts[i.item]; currentSortId = sort.id
+            let sort = sorts[i.item]
+            // 对齐影视仓：处于「主页」时再次点击「主页」弹出首页数据源选择弹窗
+            if sort.id == "home" && currentSortId == "home" {
+                switchSource()
+                return
+            }
+            LogManager.action(String(describing: Self.self), "切换分类: \(sort.name)")
+            currentSortId = sort.id
             categoryRequestToken += 1
             isLoading = false
             cv.reloadData(); categoryVideos = []; collectionView.reloadData()
@@ -1147,6 +1148,11 @@ extension HomeViewController: UICollectionViewDelegate, UICollectionViewDataSour
         } else {
             let video = videos()[i.item]
             LogManager.action(String(describing: Self.self), "选中: \(video.name)")
+            // Spider 动作卡片（如「我的云盘┃配置」中的清除夸父Cookie / 登入自己网盘等）
+            if !video.action.isEmpty {
+                handleSpiderCardAction(video)
+                return
+            }
             let normalizedID = video.id.trimmingCharacters(in: .whitespacesAndNewlines)
             // 目录型源(folder/cover):点击进入子目录列表
             if video.tag == "folder" || video.tag == "cover" {
@@ -1250,5 +1256,217 @@ private final class NavChipButton: UIButton {
         s.width = max(s.width, 68)
         s.height = 40
         return s
+    }
+}
+
+// MARK: - Spider 动作卡片（我的云盘┃配置）
+
+extension HomeViewController {
+    private func handleSpiderCardAction(_ video: Movie.Video) {
+        let act = video.action.trimmingCharacters(in: .whitespacesAndNewlines)
+        LogManager.action(String(describing: Self.self), "执行云盘配置动作: \(video.name) (\(act))")
+        let lower = act.lowercased()
+        if lower.contains("clean") {
+            SpiderAuthAlert.clearAllAuthorized()
+            let panDomains = ["quark.cn", "uc.cn", "aliyundrive.com", "alipan.com", "baidu.com"]
+            if let cookies = HTTPCookieStorage.shared.cookies {
+                for c in cookies where panDomains.contains(where: { c.domain.lowercased().contains($0) }) {
+                    HTTPCookieStorage.shared.deleteCookie(c)
+                }
+            }
+            let endpoint = "\(LocalSpiderVMManager.effectiveSpiderProxyURL)/api/spider/clearCookies"
+            Task {
+                _ = try? await NetworkManager.shared.postJSON(endpoint, body: [:], timeout: 8)
+                await MainActor.run { [weak self] in
+                    self?.showHomeToast("清除成功")
+                }
+            }
+            return
+        }
+        if lower == "loginshow" {
+            Task { [weak self] in
+                guard let self, let bean = await ApiConfig.shared.homeSourceBean else { return }
+                let jarUrl = await SourceService.shared.spiderJarURL(for: bean)
+                let jarKey = SourceService.md5Hex(jarUrl)
+                let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
+                await MainActor.run {
+                    SpiderAuthAlert.present(
+                        from: self,
+                        proxyUrl: proxyUrl,
+                        jarUrl: jarUrl,
+                        jarKey: jarKey,
+                        sourceKey: bean.key,
+                        api: bean.api,
+                        ext: bean.ext ?? "",
+                        playUrl: "pan.quark.cn",
+                        onDone: { [weak self] in
+                            self?.showHomeToast("网盘登录成功")
+                        },
+                        onCancel: nil
+                    )
+                }
+            }
+            return
+        }
+        showHomeToast("当前版本暂不支持「\(video.name)」")
+    }
+}
+
+// MARK: - 影视仓样式「请选择首页数据源」白色圆角 2 列弹窗
+
+private final class HomeSourcePickerDialog: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout {
+    private let sources: [SourceBean]
+    private let currentKey: String?
+    private let onSelect: (SourceBean) -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private let gridView: UICollectionView = {
+        let layout = UICollectionViewFlowLayout()
+        layout.minimumInteritemSpacing = 10
+        layout.minimumLineSpacing = 10
+        let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        cv.backgroundColor = .clear
+        cv.showsVerticalScrollIndicator = true
+        cv.register(HomeSourceOptionCell.self, forCellWithReuseIdentifier: "cell")
+        return cv
+    }()
+
+    init(sources: [SourceBean], currentKey: String?, onSelect: @escaping (SourceBean) -> Void) {
+        self.sources = sources
+        self.currentKey = currentKey
+        self.onSelect = onSelect
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 18
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = "请选择首页数据源"
+        titleLabel.textColor = UIColor(hex: "222222")
+        titleLabel.font = .systemFont(ofSize: 17, weight: .medium)
+        titleLabel.textAlignment = .center
+        cardView.addSubview(titleLabel)
+
+        gridView.dataSource = self
+        gridView.delegate = self
+        cardView.addSubview(gridView)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let safe = view.safeAreaInsets
+        let availW = view.bounds.width - max(safe.left, safe.right) * 2 - 48
+        let availH = view.bounds.height - safe.top - safe.bottom - 36
+        let cardW = min(max(300, availW), 560)
+        let rows = max(1, (sources.count + 1) / 2)
+        let neededGridH = CGFloat(rows) * 44 + CGFloat(max(0, rows - 1)) * 10
+        let cardH = min(max(140, neededGridH + 74), min(availH, 370))
+        cardView.frame = CGRect(
+            x: floor((view.bounds.width - cardW) / 2),
+            y: floor((view.bounds.height - cardH) / 2),
+            width: cardW,
+            height: cardH
+        )
+        titleLabel.frame = CGRect(x: 16, y: 14, width: cardW - 32, height: 28)
+        gridView.frame = CGRect(x: 14, y: 52, width: cardW - 28, height: cardH - 66)
+        gridView.collectionViewLayout.invalidateLayout()
+    }
+
+    @objc private func dismissSelf() {
+        dismiss(animated: false)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        sources.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "cell", for: indexPath) as! HomeSourceOptionCell
+        let src = sources[indexPath.item]
+        cell.configure(name: src.name, selected: src.key == currentKey)
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        let src = sources[indexPath.item]
+        dismiss(animated: false) { [onSelect] in
+            onSelect(src)
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let w = floor((collectionView.bounds.width - 10) / 2)
+        return CGSize(width: max(100, w), height: 44)
+    }
+}
+
+private final class HomeSourceOptionCell: UICollectionViewCell {
+    private let stack = UIStackView()
+    private let checkIcon = UIImageView()
+    private let titleLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = UIColor(hex: "666B75")
+        contentView.layer.cornerRadius = 6
+        contentView.clipsToBounds = true
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        checkIcon.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg)
+        checkIcon.tintColor = UIColor(hex: "FF6A00")
+        checkIcon.setContentHuggingPriority(.required, for: .horizontal)
+        checkIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 14.5, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.textAlignment = .center
+
+        stack.addArrangedSubview(checkIcon)
+        stack.addArrangedSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -10),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet {
+            contentView.backgroundColor = isHighlighted ? UIColor(hex: "1696FF") : UIColor(hex: "666B75")
+        }
+    }
+
+    func configure(name: String, selected: Bool) {
+        titleLabel.text = name
+        checkIcon.isHidden = !selected
+        contentView.backgroundColor = UIColor(hex: "666B75")
     }
 }

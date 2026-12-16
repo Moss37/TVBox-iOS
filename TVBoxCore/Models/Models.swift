@@ -134,6 +134,8 @@ struct Movie: Codable {
         var tag: String = ""
         /// 目录型源条目的文件大小(字节);0 表示文件夹或未知。
         var size: Int = 0
+        /// Spider 动作卡片标记（如「我的云盘┃配置」中的 quarkClean / ucClean / LoginShow 等）。
+        var action: String = ""
 
         enum CodingKeys: String, CodingKey {
             case id="vod_id", name="vod_name", pic="vod_pic", note="vod_remarks"
@@ -142,6 +144,7 @@ struct Movie: Codable {
             case tid="type_id", last="vod_time", dt="vod_play_from", sourceKey
             case tag="vod_tag"
             case size="vod_size"
+            case action="action"
         }
         init(id: String = UUID().uuidString, name: String = "", pic: String = "", sourceKey: String = "") { self.id = id; self.name = name; self.pic = pic; self.sourceKey = sourceKey }
         init(from decoder: Decoder) throws {
@@ -166,6 +169,7 @@ struct Movie: Codable {
             if let i = try? c.decode(Int.self, forKey: .size) { size = i }
             else if let s = try? c.decode(String.self, forKey: .size) { size = Int(s) ?? 0 }
             else { size = 0 }
+            action = (try? c.decode(String.self, forKey: .action)) ?? ""
         }
     }
 }
