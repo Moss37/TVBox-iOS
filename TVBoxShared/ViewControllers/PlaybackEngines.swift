@@ -473,15 +473,17 @@ final class IJKPlaybackEngine: PlaybackEngine {
         notificationTokens.removeAll()
         guard let player = mediaPlayer else { return }
         mediaPlayer = nil
-        if Thread.isMainThread {
-            player.view.removeFromSuperview()
-        } else {
-            DispatchQueue.main.async { player.view.removeFromSuperview() }
-        }
-        // IJK 的 stop/shutdown 在流连接/缓冲期会阻塞等待底层 ffmpeg 超时，必须放到后台线程避免卡死主线程
-        DispatchQueue.global(qos: .utility).async {
+        // IJKFFMoviePlayerController.stop()/shutdown() 内部会调用 UIApplication.setIdleTimerDisabled
+        // 触发 BSServiceMainRunLoopQueue 主线程断言，必须在主线程执行。
+        let cleanup = {
             player.stop()
             player.shutdown()
+            player.view.removeFromSuperview()
+        }
+        if Thread.isMainThread {
+            cleanup()
+        } else {
+            DispatchQueue.main.async(execute: cleanup)
         }
     }
 
