@@ -612,14 +612,14 @@ final class LocalSpiderVMManager: NSObject {
     static var deviceProfile: DeviceProfile {
         let totalGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
         if totalGB <= 3.5 {
-            // ≤3GB 旧机型（iPhone 8/X/XR 等）：极限压缩 RAM/CPU/数据盘并开启无头进程裁剪防 Jetsam
-            return DeviceProfile(tierName: "旧机型极省", ramMB: 640, cpuCores: 1, dataDiskGiB: 1, lowMemoryTrimEnabled: true)
+            // ≤3GB 旧机型（iPhone 8/X/XR 等）：极限压缩 RAM/CPU 并开启无头进程裁剪防 Jetsam（dataDiskGiB 范围 4..128，APFS 稀疏按需占用）
+            return DeviceProfile(tierName: "旧机型极省", ramMB: 640, cpuCores: 1, dataDiskGiB: 4, lowMemoryTrimEnabled: true)
         } else if totalGB <= 5.5 {
-            // 4GB 内存机型（iPhone 11/12/13/14 等）：768MB + 方案 1 无头省内存裁剪
-            return DeviceProfile(tierName: "4GB省内存", ramMB: 768, cpuCores: 2, dataDiskGiB: 2, lowMemoryTrimEnabled: true)
+            // 4GB 内存机型（iPhone 11/12/13/14/XS Max 等）：768MB + 方案 1 无头省内存裁剪
+            return DeviceProfile(tierName: "4GB省内存", ramMB: 768, cpuCores: 2, dataDiskGiB: 4, lowMemoryTrimEnabled: true)
         } else if totalGB <= 7.5 {
             // 6GB 内存机型（iPhone 13 Pro / 14 Pro / 15 等）：标准均衡模式
-            return DeviceProfile(tierName: "标准均衡", ramMB: 1536, cpuCores: 2, dataDiskGiB: 2, lowMemoryTrimEnabled: false)
+            return DeviceProfile(tierName: "标准均衡", ramMB: 1536, cpuCores: 2, dataDiskGiB: 4, lowMemoryTrimEnabled: false)
         } else {
             // 8GB+ 旗舰机型（iPhone 15 Pro / 16 / iPad Pro 等）
             return DeviceProfile(tierName: "高性能", ramMB: 1536, cpuCores: 2, dataDiskGiB: 0, lowMemoryTrimEnabled: false)
