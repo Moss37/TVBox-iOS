@@ -163,13 +163,10 @@ final class DetailViewController: UIViewController {
         playerContainer.addSubview(vodPlayerViewController.view)
         vodPlayerViewController.didMove(toParent: self)
 
-        // 封面占位盖在播放器上方,未播放时显示海报(如设置Token的二维码);
-        // 开始播放时隐藏,否则会挡住视频画面。点击封面区同样直接起播并进入全屏（对齐影视仓）。
-        coverImageView.contentMode = .scaleAspectFit
-        coverImageView.clipsToBounds = true
+        // 对齐影视仓：详情页播放区保持纯黑底，不覆盖显示封面海报图
+        coverImageView.isHidden = true
         coverImageView.backgroundColor = .black
-        coverImageView.isUserInteractionEnabled = true
-        coverImageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handlePlayerAreaTap)))
+        coverImageView.isUserInteractionEnabled = false
         coverImageView.frame = playerContainer.bounds
         coverImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         playerContainer.addSubview(coverImageView)
@@ -298,7 +295,7 @@ final class DetailViewController: UIViewController {
         self.flagView.isHidden = info.playFlags.count <= 1
         self.episodeBox.setEpisodes(info.currentEpisodes, selectedIndex: 0, reversed: false)
         self.updateActionBar()
-        self.coverImageView.loadImage(url: video.pic)
+        // 对齐影视仓：详情页播放区不展示海报图片
         if autoPlay {
             self.selectEpisode(index: 0)
         }
@@ -344,8 +341,7 @@ final class DetailViewController: UIViewController {
                     let sortedInfo = Self.applyPanLineSortPreferences(info)
                     vodInfo = sortedInfo; selectedFlag = sortedInfo.playFlag; selectedEpisodeIdx = sortedInfo.playIndex
                     refreshUI(); hideLoading()
-                    // 未播放时在播放器区域展示封面(二维码/海报),对齐 Android
-                    coverImageView.loadImage(url: video.pic)
+                    // 对齐影视仓：详情页播放区保持纯黑底，不展示封面图片
                     // 响应级 msg(jar 用它在安卓端 Toast+空详情)→ 功能卡,处理完直接返回
                     guard !handleResponseMsgIfPresent() else { return }
                     // 详情无任何可播放线路/剧集，说明当前源已失效，直接提示并返回上一页（如搜索结果页）
@@ -1205,13 +1201,11 @@ final class DetailViewController: UIViewController {
     private func play(urlStr: String, header: [String: String] = [:]) {
         // 伪视频($play404)点播放只弹提示,不进播放器
         if urlStr.contains("play404") {
-            coverImageView.isHidden = false
             handlePseudoVideo()
             return
         }
         // 下载型伪视频(无真实 vod_id/vod_name 的源里,FongMi 等无 scheme 占位)点播放 → 弹下载确认
         if isDownloadPseudoSource && isDownloadTypeURL(urlStr) {
-            coverImageView.isHidden = false
             presentDownloadConfirm()
             return
         }
@@ -1219,13 +1213,10 @@ final class DetailViewController: UIViewController {
         // → 需要授权推送才能解析,弹授权浮层而非直接报错。
         // 注意:已解析的 CDN 流(如 video-play-c-zb.drive.uc.cn/…)不算,直接进播放器。
         if isCloudDriveURL(urlStr) {
-            coverImageView.isHidden = false
             presentSpiderAuthOverlay(playUrl: urlStr)
             return
         }
         guard let u = URL(string: urlStr) else {
-            // 播放地址无效(如 play404 这类占位提示)恢复封面,避免黑屏
-            coverImageView.isHidden = false
             vodPlayerViewController.showErrorMessage("无效的播放地址")
             return
         }
@@ -1288,7 +1279,6 @@ final class DetailViewController: UIViewController {
             let hb: SourceBean? = ApiConfig.shared.homeSourceBean
             guard let bean = mb ?? hb else {
                 await MainActor.run {
-                    self.coverImageView.isHidden = false   // 找不到数据源恢复封面
                     self.vodPlayerViewController.showErrorMessage("找不到数据源") { [weak self] in
                         self?.selectEpisode(index: index)
                     }
@@ -1312,16 +1302,14 @@ final class DetailViewController: UIViewController {
                     if msg.contains("扫码") || msg.contains("登录") || msg.lowercased().contains("cookie") {
                         // playerContent 明确返回「未扫码登录」类提示，直接拉起扫码授权弹窗
                         await MainActor.run {
-                            self.coverImageView.isHidden = false
                             self.vodPlayerViewController.reset()
                             self.presentSpiderAuthOverlay(playUrl: url)
                         }
                         return
                     }
                     if !msg.isEmpty {
-                        // 非登录类明确业务错误（如：夸克盘容量不足,请购买会员扩容或清理空间），对齐影视仓在播放区居中显示
+                        // 非登录类明确业务错误（如：非会员限速只能播放20G内原画 / 夸克盘容量不足），对齐影视仓在黑底播放区居中显示
                         await MainActor.run {
-                            self.coverImageView.isHidden = true
                             self.vodPlayerViewController.showErrorMessage(msg)
                         }
                         return
@@ -1335,7 +1323,6 @@ final class DetailViewController: UIViewController {
             } catch {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    self.coverImageView.isHidden = false   // 播放加载失败恢复封面
                     self.vodPlayerViewController.showErrorMessage(error.localizedDescription) { [weak self] in
                         self?.selectEpisode(index: index)
                     }
@@ -1378,7 +1365,6 @@ final class DetailViewController: UIViewController {
         } else {
             hasStartedPlayback = false
             vodPlayerViewController.reset()
-            coverImageView.isHidden = false
         }
     }
 

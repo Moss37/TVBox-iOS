@@ -1162,8 +1162,8 @@ final class LocalSpiderVMManager: NSObject {
             let netSetup = (try? client.shell("settings put global captive_portal_detection_enabled 0; settings put global captive_portal_mode 0; ip route replace default via 10.0.2.2 dev eth0 2>/dev/null || ip route replace default via 10.0.2.2 dev wlan0 2>/dev/null || true; ip route | head -n 3")) ?? ""
             tvboxLog("SpiderVM[ADB]: Guest 网络路由就绪: \(netSetup.replacingOccurrences(of: "\n", with: " | "))")
 
-            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=13，通用夸克/UC优汐/百度嘟嘟/阿里四大网盘官方扫码 OAuth）；未安装或旧版本则推送并覆盖安装
-            let expectedVersionCode = "versionCode=13"
+            // 2. 检查是否已安装最新版本的 com.tvbox.worker（versionCode=14，移除硬编码错误提示并优先动态透传 jar / 网盘 API 原始错误）；未安装或旧版本则推送并覆盖安装
+            let expectedVersionCode = "versionCode=14"
             let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
             let verOutput = pkgOutput.contains("package:")
                 ? ((try? client.shell("dumpsys package com.tvbox.worker 2>&1 | grep -m1 versionCode")) ?? "")
