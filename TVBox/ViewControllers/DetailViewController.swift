@@ -1227,10 +1227,13 @@ final class DetailViewController: UIViewController {
             presentSpiderAuthOverlay(playUrl: urlStr)
             return
         }
-        guard let u = URL(string: urlStr) else {
+        guard let u = URL(string: urlStr)
+                ?? urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)) else {
+            tvboxLog("播放失败", "无效的播放地址 raw=\(urlStr.truncated(160))")
             vodPlayerViewController.showErrorMessage("无效的播放地址")
             return
         }
+        tvboxLog("播放", "load url=\(u.absoluteString.truncated(140)) headers=\(Array(header.keys))")
         vodPlayerViewController.load(url: u, title: video.name,
                                      subtitle: "\(selectedFlag) · 第\(selectedEpisodeIdx + 1)集",
                                      resumeAt: resumeSec,
@@ -1431,9 +1434,14 @@ final class DetailViewController: UIViewController {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return "" }
         let proxyBase = LocalSpiderVMManager.effectiveSpiderProxyURL
-        for prefix in ["http://127.0.0.1:9978", "http://localhost:9978"] {
-            if s.hasPrefix(prefix) {
-                return proxyBase + s.dropFirst(prefix.count)
+        if s.hasPrefix("proxy://") {
+            return proxyBase + "/proxy?" + s.dropFirst("proxy://".count)
+        }
+        // 统一改写任意本地/容器/IPv6(%eth0) 代理地址（如 http://127.0.0.1:9978/proxy?...、
+        // http://fe80::...%eth0:9978/proxy?...、http://android-worker:9090/proxy?...）到当前 worker 代理地址
+        for marker in [":9978/proxy?", ":9090/proxy?"] {
+            if let range = s.range(of: marker) {
+                return proxyBase + "/proxy?" + s[range.upperBound...]
             }
         }
         return s
