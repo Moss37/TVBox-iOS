@@ -254,46 +254,43 @@ final class HomeViewController: UIViewController {
         setSwitchOverlay(visible: false)
     }
 
-    /// 首页统一白色带背景 loading 浮层（不拦截顶栏/线路/配置/设置面板操作）。
+    /// 首页统一白色全屏 loading 遮罩（加载动画与文案在全屏正中央居中对齐）。
     private func setSwitchOverlay(visible: Bool, message: String? = nil) {
         if visible {
             armHomeTimeout()
             if switchOverlay == nil {
                 let overlay = UIView()
-                overlay.backgroundColor = .clear
-                overlay.isUserInteractionEnabled = false
+                overlay.backgroundColor = UIColor.black.withAlphaComponent(0.88)
                 overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
-                let card = UIView()
-                card.backgroundColor = UIColor(white: 0.08, alpha: 0.90)
-                card.layer.cornerRadius = 14
-                card.layer.borderWidth = 1
-                card.layer.borderColor = UIColor.white.withAlphaComponent(0.10).cgColor
-                card.translatesAutoresizingMaskIntoConstraints = false
-                overlay.addSubview(card)
+                let stack = UIStackView()
+                stack.axis = .vertical
+                stack.alignment = .center
+                stack.spacing = 12
+                stack.translatesAutoresizingMaskIntoConstraints = false
+                overlay.addSubview(stack)
 
                 let spin = UIActivityIndicatorView(style: .large)
                 spin.color = .white
                 spin.startAnimating()
+
                 let label = UILabel()
                 label.text = message ?? "正在切换配置…"
                 label.textColor = .white
-                label.font = .systemFont(ofSize: 15, weight: .medium)
+                label.font = .systemFont(ofSize: 15.5, weight: .medium)
+                label.textAlignment = .center
                 label.tag = 7
-                card.addSubview(spin); card.addSubview(label)
-                spin.translatesAutoresizingMaskIntoConstraints = false
-                label.translatesAutoresizingMaskIntoConstraints = false
+
+                stack.addArrangedSubview(spin)
+                stack.addArrangedSubview(label)
+
                 NSLayoutConstraint.activate([
-                    card.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-                    card.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
-                    card.widthAnchor.constraint(greaterThanOrEqualToConstant: 148),
-                    spin.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
-                    spin.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-                    label.topAnchor.constraint(equalTo: spin.bottomAnchor, constant: 12),
-                    label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
-                    label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
-                    label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -18),
+                    stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                    stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+                    stack.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 24),
+                    stack.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -24),
                 ])
+
                 overlay.frame = view.bounds
                 view.addSubview(overlay)
                 switchOverlay = overlay
