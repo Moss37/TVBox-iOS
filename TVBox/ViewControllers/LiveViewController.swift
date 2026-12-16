@@ -33,7 +33,7 @@ final class LiveViewController: UIViewController {
     private let timeLabel = UILabel()
     private let netSpeedLabel = UILabel()
     private var overlayTimer: Timer?
-    private var lastInterfaceRxBytes: UInt64 = 0
+    private var lastInterfaceRxMap: [String: UInt32] = [:]
     private var lastInterfaceSampleTime: TimeInterval = 0
     private let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -334,7 +334,7 @@ final class LiveViewController: UIViewController {
 
     private func startOverlayTimer() {
         stopOverlayTimer()
-        lastInterfaceRxBytes = Self.currentInterfaceRxBytes()
+        lastInterfaceRxMap = Self.currentInterfaceRxMap()
         lastInterfaceSampleTime = Date().timeIntervalSinceReferenceDate
         overlayTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             self?.updateOverlay()
@@ -398,44 +398,55 @@ final class LiveViewController: UIViewController {
     }
 
     private func speedText(_ engine: PlaybackEngine?) -> String {
-        // 优先取播放器内部码率；若 AVPlayer/VLC 返回 0，自动回退到系统网卡实时下行吞吐增量
-        var bps = engine?.downloadSpeed ?? 0
+        // 对齐安卓 TrafficStats.getTotalRxBytes()：统一使用系统非回环物理网卡（Wi-Fi en* / 蜂窝 pdp_ip*）
+        // 实时每秒下行字节增量，避免 libVLC inputBitrate 单位偏差导致显示个位数 B/s。
         let now = Date().timeIntervalSinceReferenceDate
-        let curRx = Self.currentInterfaceRxBytes()
+        let curMap = Self.currentInterfaceRxMap()
         let dt = now - lastInterfaceSampleTime
-        let sysBps: Double
-        if dt > 0.2, curRx >= lastInterfaceRxBytes {
-            sysBps = Double(curRx - lastInterfaceRxBytes) / dt
-        } else {
-            sysBps = 0
+        var deltaBytes: UInt64 = 0
+        if dt > 0.2, !lastInterfaceRxMap.isEmpty {
+            for (iface, curVal) in curMap {
+                if let prevVal = lastInterfaceRxMap[iface] {
+                    // if_data.ifi_ibytes 为 UInt32，用 wrapping 减法正确处理 4GB 回绕
+                    deltaBytes &+= UInt64(curVal &- prevVal)
+                }
+            }
         }
-        lastInterfaceRxBytes = curRx
+        lastInterfaceRxMap = curMap
         lastInterfaceSampleTime = now
-        if bps <= 0 { bps = sysBps }
 
+        let bps = dt > 0.2 ? (Double(deltaBytes) / dt) : 0
         if bps >= 1_048_576 { return String(format: "%.1f MB/s", bps / 1_048_576) }
         if bps >= 1024 { return String(format: "%.0f KB/s", bps / 1024) }
         return String(format: "%.0f B/s", bps)
     }
 
-    private static func currentInterfaceRxBytes() -> UInt64 {
+    /// 采集当前活跃物理网卡（Wi-Fi `en*` / 蜂窝 `pdp_ip*`）的累计接收字节数（`UInt32`）。
+    private static func currentInterfaceRxMap() -> [String: UInt32] {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return 0 }
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [:] }
         defer { freeifaddrs(ifaddr) }
-        var total: UInt64 = 0
+        var result: [String: UInt32] = [:]
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let cur = ptr {
             let flags = Int32(cur.pointee.ifa_flags)
             let isUp = (flags & IFF_UP) != 0
             let isLoopback = (flags & IFF_LOOPBACK) != 0
-            if isUp && !isLoopback, let addr = cur.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
+            if isUp && !isLoopback,
+               let addr = cur.pointee.ifa_addr,
+               addr.pointee.sa_family == UInt8(AF_LINK),
+               let namePtr = cur.pointee.ifa_name,
                let data = cur.pointee.ifa_data {
-                let netData = data.assumingMemoryBound(to: if_data.self).pointee
-                total &+= UInt64(netData.ifi_ibytes)
+                let name = String(cString: namePtr)
+                // 仅统计真实物理出口网卡，避免 utun/awdl/llw 与 en0 重复计双倍流量
+                if name.hasPrefix("en") || name.hasPrefix("pdp_ip") {
+                    let netData = data.assumingMemoryBound(to: if_data.self).pointee
+                    result[name] = netData.ifi_ibytes
+                }
             }
             ptr = cur.pointee.ifa_next
         }
-        return total
+        return result
     }
 
     private func setupPanels() {
