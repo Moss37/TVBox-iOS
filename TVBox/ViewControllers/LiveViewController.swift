@@ -138,11 +138,22 @@ final class LiveViewController: UIViewController {
         setupGestures()
         setupNotifications()
         reloadData()
+        updateOverlay()
+        startOverlayTimer()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        rebuildSettingGroups()
+        updateOverlay()
+        startOverlayTimer()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidAppear(animated)
+        startOverlayTimer()
         if engine == nil {
             // 离开直播页(切 tab / 弹窗)回来后引擎已停:重新播放当前频道。
             // gaveUp 时停住,等用户手动选台,避免失败的频道自动重启。
@@ -151,7 +162,6 @@ final class LiveViewController: UIViewController {
         } else {
             engine?.play()
         }
-        startOverlayTimer()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1036,6 +1046,7 @@ final class LiveViewController: UIViewController {
                 if !self.manuallyPaused { self.engine?.play() }
                 self.stopConnectTimer()
                 self.startStallMonitoring()
+                self.updateOverlay()
             }
         }
         engine.onFailure = { [weak self] in
