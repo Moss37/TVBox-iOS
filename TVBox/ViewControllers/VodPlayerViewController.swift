@@ -341,8 +341,17 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     // MARK: - Engine Management
 
     private func ensureEngineForHeaders(_ headers: [String: String]) {
-        guard !headers.isEmpty, engine is SystemPlaybackEngine else { return }
-        switchEngine(to: .vlc, reloadCurrent: false)
+        guard !headers.isEmpty else { return }
+        let hasCookie = headers.keys.contains { $0.caseInsensitiveCompare("Cookie") == .orderedSame }
+        if hasCookie {
+            // 夸克/UC 等网盘流必须携带 Cookie（Video-Auth/__puus），AVPlayer 忽略 Cookie、libvlc 3.x 不支持 :http-cookie，
+            // 统一交由 IJK(ffmpeg) 完整透传 Cookie + Referer + User-Agent。
+            if !(engine is IJKPlaybackEngine) {
+                switchEngine(to: .ijk, reloadCurrent: false)
+            }
+        } else if engine is SystemPlaybackEngine {
+            switchEngine(to: .vlc, reloadCurrent: false)
+        }
     }
 
     private func switchEngine(to targetType: PlayerEngine, reloadCurrent: Bool) {
@@ -832,10 +841,13 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             return
         }
         let target: PlayerEngine
+        let hasCookie = currentHeaders.keys.contains { $0.caseInsensitiveCompare("Cookie") == .orderedSame }
         if engine is IJKPlaybackEngine {
             target = currentHeaders.isEmpty ? .system : .vlc
         } else if engine is SystemPlaybackEngine {
-            target = .vlc
+            target = hasCookie ? .ijk : .vlc
+        } else if hasCookie {
+            target = .ijk
         } else {
             showError("播放失败，请检查线路或切换播放器内核")
             return

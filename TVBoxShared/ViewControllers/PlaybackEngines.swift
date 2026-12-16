@@ -455,11 +455,13 @@ final class IJKPlaybackEngine: PlaybackEngine {
         options?.setFormatOptionIntValue(2, forKey: "reconnect_delay_max")
         options?.setFormatOptionIntValue(10_000_000, forKey: "timeout")
         options?.setFormatOptionValue("crypto,file,http,https,tcp,tls,udp,hls,applehttp", forKey: "protocol_whitelist")
-        // IJK 底层是 ffmpeg,默认发 Lavf/<version> UA,虎牙 CDN 会直接 403 或发几秒后踢流
-        options?.setFormatOptionValue(playbackBrowserUserAgent, forKey: "user-agent")
-        // ffmpeg http protocol 的 headers 选项携带网盘 CDN 认证(形如 "Cookie: x\r\nReferer: y")
-        if !headers.isEmpty {
-            let headerLine = headers.map { "\($0.key): \($0.value)" }.joined(separator: "\r\n")
+        // IJK 底层是 ffmpeg,默认发 Lavf/<version> UA；优先用流指定的 User-Agent，其余 header 拼接并确保以 \r\n 结尾
+        let customUA = headers.first(where: { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame })?.value
+        options?.setFormatOptionValue(customUA ?? playbackBrowserUserAgent, forKey: "user-agent")
+        // ffmpeg http protocol 的 headers 选项携带网盘 CDN 认证(形如 "Cookie: x\r\nReferer: y\r\n")，末尾必须带 \r\n
+        let extraHeaders = headers.filter { $0.key.caseInsensitiveCompare("User-Agent") != .orderedSame }
+        if !extraHeaders.isEmpty {
+            let headerLine = extraHeaders.map { "\($0.key): \($0.value)" }.joined(separator: "\r\n") + "\r\n"
             options?.setFormatOptionValue(headerLine, forKey: "headers")
         }
 
