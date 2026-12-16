@@ -85,6 +85,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     private let errorView = UIView()
     private let errorLabel = UILabel()
     private let retryButton = UIButton(type: .system)
+    private let errorExitButton = UIButton(type: .system)
+    private let errorBackButton = UIButton(type: .system)
 
     // 播放状态与数据上下文
     private var pictureInPictureController: AVPictureInPictureController?
@@ -247,6 +249,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         // 对齐影视仓：详情页小窗预览态不显示播放控制条，点击小窗直接进入全屏；全屏态才展示完整控制条
         controlsView.isHidden = mode == .embedded
         episodePickerOverlay.isHidden = true
+        errorBackButton.isHidden = mode == .embedded
+        errorExitButton.isHidden = mode == .embedded
         if mode == .fullscreen {
             startSpeedMonitor()
             becomeFirstResponder()
@@ -561,18 +565,40 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         // 6. 错误层
         errorView.backgroundColor = UIColor.black.withAlphaComponent(0.78)
         errorView.isHidden = true
+        let errorTap = UITapGestureRecognizer(target: self, action: #selector(handleErrorViewTap))
+        errorTap.cancelsTouchesInView = false
+        errorView.addGestureRecognizer(errorTap)
         view.addSubview(errorView)
+
+        let backCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        errorBackButton.setImage(UIImage(systemName: "chevron.left", withConfiguration: backCfg), for: .normal)
+        errorBackButton.tintColor = .white
+        errorBackButton.backgroundColor = UIColor.white.withAlphaComponent(0.16)
+        errorBackButton.layer.cornerRadius = 18
+        errorBackButton.clipsToBounds = true
+        errorBackButton.isHidden = true
+        errorBackButton.addTarget(self, action: #selector(toggleFullscreen), for: .touchUpInside)
+        errorView.addSubview(errorBackButton)
+
         errorLabel.textColor = .white
         errorLabel.textAlignment = .center
         errorLabel.numberOfLines = 2
-        errorLabel.font = .systemFont(ofSize: 13)
+        errorLabel.font = .systemFont(ofSize: 13.5)
         errorView.addSubview(errorLabel)
         retryButton.setTitle("重试", for: .normal)
         retryButton.setTitleColor(.white, for: .normal)
-        retryButton.backgroundColor = UIColor.white.withAlphaComponent(0.16)
+        retryButton.backgroundColor = UIColor(hex: "007AFF")
         retryButton.layer.cornerRadius = 6
         retryButton.addTarget(self, action: #selector(retry), for: .touchUpInside)
         errorView.addSubview(retryButton)
+
+        errorExitButton.setTitle("退出全屏", for: .normal)
+        errorExitButton.setTitleColor(.white, for: .normal)
+        errorExitButton.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        errorExitButton.layer.cornerRadius = 6
+        errorExitButton.isHidden = true
+        errorExitButton.addTarget(self, action: #selector(toggleFullscreen), for: .touchUpInside)
+        errorView.addSubview(errorExitButton)
 
         applyEngineSettings()
         updateControlState()
@@ -660,8 +686,26 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             height: sliderRowH
         )
 
-        errorLabel.frame = CGRect(x: 24, y: H / 2 - 38, width: W - 48, height: 42)
-        retryButton.frame = CGRect(x: W / 2 - 38, y: H / 2 + 10, width: 76, height: 34)
+        errorBackButton.frame = CGRect(x: side, y: top, width: 36, height: 36)
+        errorLabel.frame = CGRect(x: 24, y: H / 2 - 40, width: W - 48, height: 42)
+        let btnY = H / 2 + 12
+        let isFS = presentationMode == .fullscreen
+        errorBackButton.isHidden = !isFS
+        errorExitButton.isHidden = !isFS
+        if isFS {
+            if retryButton.isHidden {
+                errorExitButton.frame = CGRect(x: W / 2 - 48, y: btnY, width: 96, height: 34)
+            } else {
+                let gap: CGFloat = 14
+                let rw: CGFloat = 76
+                let ew: CGFloat = 96
+                let startX = (W - (rw + gap + ew)) / 2
+                retryButton.frame = CGRect(x: startX, y: btnY, width: rw, height: 34)
+                errorExitButton.frame = CGRect(x: startX + rw + gap, y: btnY, width: ew, height: 34)
+            }
+        } else {
+            retryButton.frame = CGRect(x: W / 2 - 38, y: btnY, width: 76, height: 34)
+        }
     }
 
     private func layoutEpisodePicker() {
@@ -1052,6 +1096,15 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     @objc private func toggleFullscreen() { onToggleFullscreen?() }
     @objc private func retry() { retryAction?() }
+    @objc private func handleErrorViewTap(_ gesture: UITapGestureRecognizer) {
+        let pt = gesture.location(in: errorView)
+        if (!retryButton.isHidden && retryButton.frame.contains(pt))
+            || (!errorExitButton.isHidden && errorExitButton.frame.contains(pt))
+            || (!errorBackButton.isHidden && errorBackButton.frame.contains(pt)) {
+            return
+        }
+        onToggleFullscreen?()
+    }
     @objc private func scrubbingBegan() { isScrubbing = true; hideControlsWorkItem?.cancel() }
     @objc private func scrubbingChanged() {
         let target = engine.duration * Double(progressSlider.value)
