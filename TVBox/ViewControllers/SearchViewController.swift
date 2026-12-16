@@ -15,6 +15,9 @@ final class SearchViewController: UIViewController {
     private var selectedSourceKeys: Set<String>? = SearchSpec.storedSelection()
     private var hotBoards: [(title: String, items: [String])] = []
     private var hotTask: Task<Void, Never>?
+    private var suggestWords: [String] = []
+    private var suggestTask: Task<Void, Never>?
+    private var isShowingSuggestions = false
     private var didAutoPushInitial = false
     private var remoteSearchObserver: NSObjectProtocol?
 
@@ -93,6 +96,7 @@ final class SearchViewController: UIViewController {
         remotePushLease?.invalidate()
         remotePushLease = nil
         hotTask?.cancel()
+        suggestTask?.cancel()
         if let obs = remoteSearchObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
@@ -194,6 +198,7 @@ final class SearchViewController: UIViewController {
         field.leftViewMode = .always
         field.returnKeyType = .search
         field.delegate = self
+        field.addTarget(self, action: #selector(fieldTextChanged), for: .editingChanged)
         view.addSubview(field)
 
         styleDarkButton(searchBtn, "搜索")
@@ -383,6 +388,23 @@ final class SearchViewController: UIViewController {
             hotStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
+        if isShowingSuggestions {
+            // 输入关键词时：对齐影视仓，右侧直接展示流式联想胶囊标签（无分榜标题）
+            let wrap = FlowTagContainerView()
+            wrap.configure(
+                tags: suggestWords,
+                fontSize: m.fontSize,
+                cornerRadius: m.corner,
+                onTap: { [weak self] kw in
+                    self?.field.text = kw
+                    self?.openFastSearch(keyword: kw)
+                }
+            )
+            hotStack.addArrangedSubview(wrap)
+            hotScroll.setContentOffset(.zero, animated: false)
+            view.setNeedsLayout()
+            return
+        }
         for board in hotBoards {
             let title = UILabel()
             title.text = board.title
@@ -403,6 +425,73 @@ final class SearchViewController: UIViewController {
             hotStack.addArrangedSubview(wrap)
         }
         view.setNeedsLayout()
+    }
+
+    @objc private func fieldTextChanged() {
+        onKeywordChanged()
+    }
+
+    private func onKeywordChanged() {
+        suggestTask?.cancel()
+        let kw = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !kw.isEmpty else {
+            if isShowingSuggestions {
+                isShowingSuggestions = false
+                suggestWords = []
+                rebuildHotBoardsUI()
+            }
+            return
+        }
+        suggestTask = Task { [weak self] in
+            // 轻量防抖，避免快速连续按键触发多余请求
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            let words = await Self.fetchSearchSuggestions(keyword: kw)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                let latest = (self.field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard latest == kw else { return }
+                self.isShowingSuggestions = true
+                self.suggestWords = words
+                self.rebuildHotBoardsUI()
+            }
+        }
+    }
+
+    /// 影视仓同款爱奇艺实时搜索联想（支持拼音首字母如 QY 与中文关键词）。
+    private static func fetchSearchSuggestions(keyword: String) async -> [String] {
+        guard let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://suggest.video.iqiyi.com/?if=mobile&rltnum=24&key=\(encoded)") else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let arr = obj["data"] as? [[String: Any]] else {
+                return []
+            }
+            var seen = Set<String>()
+            var out: [String] = []
+            for item in arr {
+                guard let raw = item["name"] as? String else { continue }
+                let cleaned = raw
+                    .replacingOccurrences(of: "<", with: "")
+                    .replacingOccurrences(of: ">", with: "")
+                    .replacingOccurrences(of: "《", with: "")
+                    .replacingOccurrences(of: "》", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty, seen.insert(cleaned).inserted {
+                    out.append(cleaned)
+                }
+            }
+            return out
+        } catch {
+            return []
+        }
     }
 
     // MARK: - 交互
@@ -426,12 +515,14 @@ final class SearchViewController: UIViewController {
 
     @objc private func tapClear() {
         field.text = ""
+        onKeywordChanged()
     }
 
     @objc private func tapDelete() {
         guard var t = field.text, !t.isEmpty else { return }
         t.removeLast()
         field.text = t
+        onKeywordChanged()
     }
 
     @objc private func tapRemote() {
@@ -498,6 +589,7 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
 
     func collectionView(_ cv: UICollectionView, didSelectItemAt i: IndexPath) {
         field.text = (field.text ?? "") + Self.keys[i.item]
+        onKeywordChanged()
     }
 }
 
