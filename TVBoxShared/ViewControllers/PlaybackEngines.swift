@@ -368,8 +368,13 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
             case .error:
                 self.onFailure?()
             case .stopped, .ended:
+                let failedBeforeReady = !self.didBecomeReady && self.wantsPlayback
                 self.wantsPlayback = false
-                self.onBufferingChanged?(false)
+                if failedBeforeReady {
+                    self.onFailure?()
+                } else {
+                    self.onBufferingChanged?(false)
+                }
             default:
                 break
             }

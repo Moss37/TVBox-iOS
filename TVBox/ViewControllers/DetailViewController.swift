@@ -1229,9 +1229,10 @@ final class DetailViewController: UIViewController {
             return
         }
         guard let u = URL(string: urlStr)
-                ?? urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)) else {
+                ?? urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)),
+              let scheme = u.scheme, !scheme.isEmpty else {
             tvboxLog("播放失败", "无效的播放地址 raw=\(urlStr.truncated(160))")
-            vodPlayerViewController.showErrorMessage("无效的播放地址")
+            vodPlayerViewController.showErrorMessage("播放失败，请检查线路或切换播放器内核")
             return
         }
         tvboxLog("播放", "load url=\(u.absoluteString.truncated(140)) headers=\(Array(header.keys)) danmaku=\(currentDanmakuURL?.absoluteString.truncated(80) ?? "none")")

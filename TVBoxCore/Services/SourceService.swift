@@ -349,6 +349,12 @@ actor SourceService {
             let json = try await resolveSpider(source, method: "playerContent", extra: ["flag": flag, "id": url, "vipFlags": [String]()])
             if let data = json.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 playObj = obj
+            } else {
+                // Spider playerContent 返回空或非 JSON：若原始 id 不是完整流 URL，则清空 url 避免误把视频 ID 当播放地址
+                let lower = url.lowercased()
+                let isDirectStream = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+                    || lower.hasPrefix("rtmp://") || lower.hasPrefix("rtsp://") || lower.hasPrefix("file://")
+                playObj = ["parse": 0, "url": isDirectStream ? url : "", "flag": flag]
             }
         }
 
