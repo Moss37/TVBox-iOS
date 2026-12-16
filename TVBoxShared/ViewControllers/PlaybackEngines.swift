@@ -1,5 +1,6 @@
 import AVFoundation
 import MobileVLCKit
+import Network
 import UIKit
 
 /// 直播 CDN(虎牙等)会识别并封杀播放器默认 UA(ffmpeg/Lavf 直接 403、VLC 某些边缘会几秒后踢流)。
@@ -574,6 +575,293 @@ private final class PlayerSurfaceView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+}
+
+// MARK: - 本地短链流转发代理（解决 IJK/ffmpeg >1024B 超长 URL 截断及 AVPlayer/VLC 不支持 Cookie 问题）
+
+final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
+    static let shared = LocalMediaStreamProxy()
+
+    private struct StreamTarget {
+        let url: URL
+        let headers: [String: String]
+    }
+
+    private let queue = DispatchQueue(label: "com.tvbox.localMediaProxy", qos: .userInitiated)
+    private let lock = NSLock()
+    private var listener: NWListener?
+    private var port: UInt16 = 0
+    private var targets: [String: StreamTarget] = [:]
+    private var targetOrder: [String] = []
+    private var activeConnections: [Int: NWConnection] = [:]
+    private var activeTasks: [Int: URLSessionDataTask] = [:]
+    private lazy var session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 3600 * 6
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+    }()
+
+    /// 当直链 URL 超过 900 字节（避开 IJK/ffmpeg 1024B 截断）或携带 Cookie 请求头时，
+    /// 映射为 127.0.0.1 短链，完整透传 Range / Cookie / Referer / User-Agent，使三大内核均可流畅播放。
+    func proxiedURLIfNeeded(for url: URL, headers: [String: String]) -> (url: URL, headers: [String: String]) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return (url, headers)
+        }
+        let lower = url.absoluteString.lowercased()
+        let isHLS = url.pathExtension.lowercased() == "m3u8"
+            || url.pathExtension.lowercased() == "m3u"
+            || lower.contains(".m3u8")
+        if isHLS {
+            return (url, headers)
+        }
+        let hasCookie = headers.keys.contains { $0.caseInsensitiveCompare("Cookie") == .orderedSame }
+        let isLongURL = url.absoluteString.count > 900
+        guard hasCookie || isLongURL else {
+            return (url, headers)
+        }
+        guard ensureStarted(), port > 0 else {
+            return (url, headers)
+        }
+
+        let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
+        let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension
+        lock.lock()
+        targets[token] = StreamTarget(url: url, headers: headers)
+        targetOrder.append(token)
+        if targetOrder.count > 20 {
+            let old = targetOrder.removeFirst()
+            targets.removeValue(forKey: old)
+        }
+        let p = port
+        lock.unlock()
+
+        if let localURL = URL(string: "http://127.0.0.1:\(p)/s/\(token).\(ext)") {
+            LogManager.logDebug("[MediaProxy] 映射短链 \(localURL.absoluteString) <- len=\(url.absoluteString.count) hasCookie=\(hasCookie)")
+            return (localURL, [:])
+        }
+        return (url, headers)
+    }
+
+    private func ensureStarted() -> Bool {
+        lock.lock()
+        if listener != nil && port > 0 {
+            lock.unlock()
+            return true
+        }
+        lock.unlock()
+
+        let sema = DispatchSemaphore(value: 0)
+        var started = false
+        do {
+            let params = NWParameters.tcp
+            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+            let l = try NWListener(using: params)
+            l.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    if let assigned = l.port?.rawValue, assigned > 0 {
+                        self.lock.lock()
+                        self.port = assigned
+                        self.listener = l
+                        self.lock.unlock()
+                        started = true
+                    }
+                    sema.signal()
+                case .failed, .cancelled:
+                    self.lock.lock()
+                    self.port = 0
+                    self.listener = nil
+                    self.lock.unlock()
+                    sema.signal()
+                default:
+                    break
+                }
+            }
+            l.newConnectionHandler = { [weak self] conn in
+                self?.handleConnection(conn)
+            }
+            l.start(queue: queue)
+            _ = sema.wait(timeout: .now() + 2.0)
+        } catch {
+            return false
+        }
+        return started
+    }
+
+    private func handleConnection(_ conn: NWConnection) {
+        conn.start(queue: queue)
+        readHTTPRequest(on: conn, buffer: Data())
+    }
+
+    private func readHTTPRequest(on conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, isComplete, error in
+            guard let self else { conn.cancel(); return }
+            if error != nil {
+                conn.cancel()
+                return
+            }
+            var acc = buffer
+            if let data { acc.append(data) }
+            if let range = acc.range(of: Data("\r\n\r\n".utf8)) {
+                let headerData = acc.subdata(in: 0..<range.lowerBound)
+                self.dispatchRequest(headerData: headerData, on: conn)
+                return
+            }
+            if isComplete || acc.count > 32768 {
+                conn.cancel()
+                return
+            }
+            self.readHTTPRequest(on: conn, buffer: acc)
+        }
+    }
+
+    private func dispatchRequest(headerData: Data, on conn: NWConnection) {
+        guard let reqStr = String(data: headerData, encoding: .utf8) else {
+            conn.cancel()
+            return
+        }
+        let lines = reqStr.components(separatedBy: "\r\n")
+        guard let first = lines.first else { conn.cancel(); return }
+        let parts = first.split(separator: " ")
+        guard parts.count >= 2 else { conn.cancel(); return }
+        let method = String(parts[0]).uppercased()
+        let path = String(parts[1])
+        guard path.hasPrefix("/s/") else {
+            sendSimpleError(conn, status: "404 Not Found")
+            return
+        }
+        let tail = String(path.dropFirst(3))
+        let token = tail.split(separator: ".").first.map(String.init) ?? tail
+
+        lock.lock()
+        let target = targets[token]
+        lock.unlock()
+        guard let target else {
+            sendSimpleError(conn, status: "404 Not Found")
+            return
+        }
+
+        var clientRange: String?
+        for line in lines.dropFirst() {
+            if let idx = line.firstIndex(of: ":") {
+                let key = line[..<idx].trimmingCharacters(in: .whitespaces)
+                if key.caseInsensitiveCompare("Range") == .orderedSame {
+                    clientRange = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
+
+        var upstreamReq = URLRequest(url: target.url)
+        upstreamReq.httpMethod = (method == "HEAD") ? "HEAD" : "GET"
+        upstreamReq.cachePolicy = .reloadIgnoringLocalCacheData
+        var hasUA = false
+        for (k, v) in target.headers {
+            upstreamReq.setValue(v, forHTTPHeaderField: k)
+            if k.caseInsensitiveCompare("User-Agent") == .orderedSame { hasUA = true }
+        }
+        if !hasUA {
+            upstreamReq.setValue(playbackBrowserUserAgent, forHTTPHeaderField: "User-Agent")
+        }
+        if let r = clientRange, !r.isEmpty {
+            upstreamReq.setValue(r, forHTTPHeaderField: "Range")
+        }
+
+        let task = session.dataTask(with: upstreamReq)
+        let tid = task.taskIdentifier
+        lock.lock()
+        activeConnections[tid] = conn
+        activeTasks[tid] = task
+        lock.unlock()
+
+        conn.stateUpdateHandler = { [weak self] st in
+            switch st {
+            case .cancelled, .failed:
+                self?.cleanup(taskId: tid, cancelTask: true, closeConn: false)
+            default:
+                break
+            }
+        }
+        task.resume()
+    }
+
+    private func sendSimpleError(_ conn: NWConnection, status: String) {
+        let resp = "HTTP/1.1 \(status)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
+    }
+
+    private func cleanup(taskId: Int, cancelTask: Bool, closeConn: Bool) {
+        lock.lock()
+        let conn = activeConnections.removeValue(forKey: taskId)
+        let task = activeTasks.removeValue(forKey: taskId)
+        lock.unlock()
+        if cancelTask { task?.cancel() }
+        if closeConn { conn?.cancel() }
+    }
+
+    // MARK: URLSessionDataDelegate
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let tid = dataTask.taskIdentifier
+        lock.lock()
+        let conn = activeConnections[tid]
+        lock.unlock()
+        guard let conn, let http = response as? HTTPURLResponse else {
+            cleanup(taskId: tid, cancelTask: false, closeConn: true)
+            completionHandler(.cancel)
+            return
+        }
+        let reason = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+        var headerText = "HTTP/1.1 \(http.statusCode) \(reason)\r\n"
+        let passKeys = ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag"]
+        for k in passKeys {
+            if let val = http.value(forHTTPHeaderField: k), !val.isEmpty {
+                headerText += "\(k): \(val)\r\n"
+            }
+        }
+        headerText += "Connection: close\r\n\r\n"
+        conn.send(content: Data(headerText.utf8), completion: .contentProcessed { [weak self] err in
+            if err != nil {
+                self?.cleanup(taskId: tid, cancelTask: true, closeConn: true)
+            }
+        })
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let tid = dataTask.taskIdentifier
+        lock.lock()
+        let conn = activeConnections[tid]
+        lock.unlock()
+        guard let conn else {
+            dataTask.cancel()
+            return
+        }
+        conn.send(content: data, completion: .contentProcessed { [weak self] err in
+            if err != nil {
+                self?.cleanup(taskId: tid, cancelTask: true, closeConn: true)
+            }
+        })
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let tid = task.taskIdentifier
+        lock.lock()
+        let conn = activeConnections.removeValue(forKey: tid)
+        activeTasks.removeValue(forKey: tid)
+        lock.unlock()
+        if let conn {
+            conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in
+                conn.cancel()
+            })
+        }
+    }
 }
 
 private extension Double {

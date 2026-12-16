@@ -221,15 +221,18 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         engineFallbackUsed = false
         didAutoSkipOutro = false
         userPaused = false
-        currentHeaders = headers
-        ensureEngineForHeaders(headers)
-        pendingURL = url
+        let resolved = LocalMediaStreamProxy.shared.proxiedURLIfNeeded(for: url, headers: headers)
+        let playURL = resolved.url
+        let playHeaders = resolved.headers
+        currentHeaders = playHeaders
+        ensureEngineForHeaders(playHeaders)
+        pendingURL = playURL
         pendingResumeTime = max(seconds, introSkipSec)
         hasNextEp = hasNextEpisode
         nextBtn.isEnabled = hasNextEp
         nextBtn.alpha = hasNextEp ? 1 : 0.45
 
-        let reqHeaders = headers
+        let reqHeaders = playHeaders
         retryAction = { [weak self] in
             guard let self, let url = self.pendingURL else { return }
             self.showLoading(tip: "正在缓冲…")
@@ -240,7 +243,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         resolutionLabel.text = ""
         showLoading(tip: "正在缓冲…")
         applyEngineSettings()
-        engine.load(url: url, headers: headers)
+        engine.load(url: playURL, headers: playHeaders)
         engine.play()
     }
 
@@ -834,23 +837,14 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             showError("播放失败，请检查线路或切换播放器内核")
             return
         }
-        let path = url.pathExtension.lowercased()
-        let isHLS = path == "m3u8" || path == "m3u" || url.absoluteString.contains(".m3u8")
-        guard isHLS else {
-            showError("播放失败，请检查线路或切换播放器内核")
-            return
-        }
         let target: PlayerEngine
         let hasCookie = currentHeaders.keys.contains { $0.caseInsensitiveCompare("Cookie") == .orderedSame }
         if engine is IJKPlaybackEngine {
             target = currentHeaders.isEmpty ? .system : .vlc
         } else if engine is SystemPlaybackEngine {
             target = hasCookie ? .ijk : .vlc
-        } else if hasCookie {
-            target = .ijk
         } else {
-            showError("播放失败，请检查线路或切换播放器内核")
-            return
+            target = .ijk
         }
         engineFallbackUsed = true
         tvboxLog("播放器兜底切换", "\(type(of: engine)) → \(target) (\(url.lastPathComponent))")
