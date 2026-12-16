@@ -330,9 +330,16 @@ final class DetailViewController: UIViewController {
         let src = SourceService.shared
         let mb: SourceBean? = ApiConfig.shared.getSource(key: video.sourceKey)
         let hb: SourceBean? = ApiConfig.shared.homeSourceBean
-        guard let bean = mb ?? hb else { hideLoading(); return }
+        guard let bean = mb ?? hb else {
+            await MainActor.run {
+                hideLoading()
+                handleInvalidSourceAndReturn()
+            }
+            return
+        }
         do {
             if let info = try await src.getDetail(bean, vodId: video.id) {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     vodInfo = info; selectedFlag = info.playFlag; selectedEpisodeIdx = info.playIndex
                     refreshUI(); hideLoading()
@@ -340,14 +347,32 @@ final class DetailViewController: UIViewController {
                     coverImageView.loadImage(url: video.pic)
                     // 响应级 msg(jar 用它在安卓端 Toast+空详情)→ 功能卡,处理完直接返回
                     guard !handleResponseMsgIfPresent() else { return }
+                    // 详情无任何可播放线路/剧集，说明当前源已失效，直接提示并返回上一页（如搜索结果页）
+                    let hasEpisodes = !info.playFlags.isEmpty && info.playUrlMap.values.contains(where: { !$0.isEmpty })
+                    if !hasEpisodes {
+                        handleInvalidSourceAndReturn()
+                        return
+                    }
                     // 设置Token 等 jar 伪视频($play404)进入详情即按功能卡处理,对齐 Android
                     handlePseudoVideo()
                     // 下载型伪视频(如蜂蜜商店 detail 返回 FongMi$FongMi)进详情弹下载确认;
                     // 功能卡(如 WoGG 云盘配置 Token/Quark/…)按安卓行为给反馈并退出详情
                     checkDownloadType()
                 }
-            } else { await MainActor.run { hideLoading() } }
-        } catch { await MainActor.run { hideLoading() } }
+            } else {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    hideLoading()
+                    handleInvalidSourceAndReturn()
+                }
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                hideLoading()
+                handleInvalidSourceAndReturn()
+            }
+        }
     }
 
     // MARK: - 横竖版切换
@@ -987,6 +1012,58 @@ final class DetailViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             guard let self, self.navigationController?.topViewController == self else { return }
             self.navigationController?.popViewController(animated: true)
+        }
+    }
+
+    /// 详情无内容 / 获取失败时：在 Window 层弹出「当前源失效」Toast 并立即返回上一页（搜索结果页）。
+    private func handleInvalidSourceAndReturn() {
+        guard isViewLoaded, view.window != nil else { return }
+        if let nav = navigationController, nav.topViewController !== self { return }
+        showWindowToast("当前源失效")
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else if presentingViewController != nil {
+            dismiss(animated: true)
+        }
+    }
+
+    private func showWindowToast(_ text: String) {
+        guard let host = view.window ?? navigationController?.view ?? view else { return }
+        let container = UIView()
+        container.backgroundColor = UIColor.black.withAlphaComponent(0.84)
+        container.layer.cornerRadius = 10
+        container.clipsToBounds = true
+        container.isUserInteractionEnabled = false
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let lbl = UILabel()
+        lbl.text = text
+        lbl.textColor = .white
+        lbl.font = .systemFont(ofSize: 14, weight: .medium)
+        lbl.textAlignment = .center
+        lbl.numberOfLines = 0
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(lbl)
+        host.addSubview(container)
+
+        NSLayoutConstraint.activate([
+            lbl.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            lbl.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            lbl.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+            lbl.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            container.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            container.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -48),
+            container.widthAnchor.constraint(lessThanOrEqualToConstant: min(host.bounds.width - 48, 320)),
+        ])
+
+        container.alpha = 0
+        UIView.animate(withDuration: 0.2) { container.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            UIView.animate(withDuration: 0.25) {
+                container.alpha = 0
+            } completion: { _ in
+                container.removeFromSuperview()
+            }
         }
     }
 
