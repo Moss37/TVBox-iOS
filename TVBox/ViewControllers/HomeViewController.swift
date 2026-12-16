@@ -54,7 +54,7 @@ final class HomeViewController: UIViewController {
         l.minimumInteritemSpacing = 4; l.minimumLineSpacing = 4
         l.sectionInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: l)
-        cv.backgroundColor = .black; cv.showsHorizontalScrollIndicator = false
+        cv.backgroundColor = .clear; cv.showsHorizontalScrollIndicator = false
         cv.contentInsetAdjustmentBehavior = .never
         cv.register(CategoryPillCell.self, forCellWithReuseIdentifier: "c")
         return cv
@@ -64,7 +64,7 @@ final class HomeViewController: UIViewController {
     private let navScroll: UIScrollView = {
         let s = UIScrollView()
         s.showsHorizontalScrollIndicator = false
-        s.backgroundColor = .black
+        s.backgroundColor = .clear
         s.contentInsetAdjustmentBehavior = .never
         return s
     }()
@@ -156,8 +156,9 @@ final class HomeViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
 
-        headerBar.backgroundColor = .black
+        headerBar.backgroundColor = .clear
         headerBar.addSubview(sourceBtn)
         sourceBtn.isUserInteractionEnabled = false
         headerBar.addSubview(clockLabel)

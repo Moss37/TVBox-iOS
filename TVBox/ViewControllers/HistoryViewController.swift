@@ -48,6 +48,7 @@ final class HistoryViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
         navigationController?.setNavigationBarHidden(true, animated: false)
 
         titleBtn.setTitle("历史记录", for: .normal)

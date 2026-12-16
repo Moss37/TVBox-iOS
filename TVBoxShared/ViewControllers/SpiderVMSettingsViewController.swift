@@ -26,6 +26,7 @@ final class SpiderVMSettingsViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
         setupUI()
         rebuildItems()
         stateObserver = NotificationCenter.default.addObserver(

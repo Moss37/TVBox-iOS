@@ -53,6 +53,11 @@ class ApiConfig: ObservableObject {
         tvboxLog("lives: \(r.config.lives?.count ?? 0) 个")
         parseSites(r.config); parseParses(r.config)
         wallpaper = r.config.wallpaper ?? ""
+        #if os(iOS) || os(tvOS)
+        if !wallpaper.isEmpty {
+            WallpaperManager.shared.autoLoadIfNeeded(urlString: wallpaper)
+        }
+        #endif
         globalSpiderUrl = r.config.spider ?? ""
         activeRepoUrl = r.loadedFrom
         finalizeMultiRepoList(requested: vod, loadedFrom: r.loadedFrom)

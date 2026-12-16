@@ -112,6 +112,7 @@ final class SearchViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
         navigationController?.setNavigationBarHidden(true, animated: false)
 
         buildLeftHistoryColumn()
@@ -645,6 +646,7 @@ final class FastSearchViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
         navigationController?.setNavigationBarHidden(true, animated: false)
 
         headerLabel.text = "搜索(0/0)"

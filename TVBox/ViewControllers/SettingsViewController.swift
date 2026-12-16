@@ -26,6 +26,7 @@ final class SettingsViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
         setupUI()
         rebuildItems()
         configObserver = NotificationCenter.default.addObserver(
@@ -205,16 +206,19 @@ final class SettingsViewController: UIViewController {
             SettingTile(id: "decode", title: "解码方式", value: decodeMode, valueColor: gray, isWide: false),
             SettingTile(id: "scale", title: "画面缩放", value: scaleMode, valueColor: gray, isWide: false),
 
+            SettingTile(id: "wallpaper_change", title: "换张壁纸", value: "", valueColor: gray, isWide: false),
+            SettingTile(id: "wallpaper_reset", title: "重置壁纸", value: "", valueColor: gray, isWide: false),
+            SettingTile(id: "dns", title: "安全DNS", value: dnsText, valueColor: gray, isWide: false),
+            SettingTile(id: "history_num", title: "历史记录", value: historyKeep, valueColor: gray, isWide: false),
+
             SettingTile(id: "step", title: "快进步长", value: stepText, valueColor: gray, isWide: false),
             SettingTile(id: "timeout", title: "超时换源", value: timeoutText, valueColor: gray, isWide: false),
-            SettingTile(id: "dns", title: "安全DNS", value: dnsText, valueColor: gray, isWide: false),
             SettingTile(id: "ali_token", title: "阿里云盘", value: aliText, valueColor: aliToken.isEmpty ? gray : UIColor(hex: "4CD964"), isWide: false),
+            SettingTile(id: "danmaku", title: "弹幕", value: DanmakuConfig.isEnabled ? "开" : "关", valueColor: DanmakuConfig.isEnabled ? UIColor(hex: "4CD964") : gray, isWide: false),
 
-            SettingTile(id: "history_num", title: "历史记录", value: historyKeep, valueColor: gray, isWide: false),
             SettingTile(id: "clear_history", title: "清空历史", value: "", valueColor: gray, isWide: false),
             SettingTile(id: "clear_cache", title: "清空缓存", value: cacheSize, valueColor: gray, isWide: false),
             SettingTile(id: "clear_pan_cookie", title: "清理网盘Cookie", value: "", valueColor: gray, isWide: false),
-            SettingTile(id: "danmaku", title: "弹幕", value: DanmakuConfig.isEnabled ? "开" : "关", valueColor: DanmakuConfig.isEnabled ? UIColor(hex: "4CD964") : gray, isWide: false),
             SettingTile(id: "logs", title: "运行日志", value: "v\(version)", valueColor: gray, isWide: false),
         ]
 
@@ -278,6 +282,12 @@ final class SettingsViewController: UIViewController {
             showPicker("画面缩放", opts: ["默认", "16:9", "4:3", "填充", "原始", "裁剪"]) { [weak self] s in
                 self?.setInt(s, key: HawkConfig.LIVE_SCALE)
             }
+        case "wallpaper_change":
+            changeWallpaperTapped()
+        case "wallpaper_reset":
+            WallpaperManager.shared.resetWallpaper()
+            LogManager.action(String(describing: Self.self), "重置壁纸")
+            showToast("已重置默认壁纸")
         case "step":
             showPicker("快进步长", opts: ["5 秒", "10 秒", "15 秒", "30 秒", "60 秒"]) { [weak self] s in
                 self?.setInt([5, 10, 15, 30, 60][s], key: HawkConfig.PLAY_TIME_STEP)
@@ -344,6 +354,30 @@ final class SettingsViewController: UIViewController {
     private func setInt(_ v: Int, key: String) {
         defaults.set(v, forKey: key)
         rebuildItems()
+    }
+
+    private func changeWallpaperTapped() {
+        let wpURL = ApiConfig.shared.wallpaper.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wpURL.isEmpty else {
+            showToast("当前线路未配置壁纸地址")
+            return
+        }
+        LogManager.action(String(describing: Self.self), "换张壁纸: \(wpURL)")
+        showLoadingHUD("正在获取新壁纸…")
+        Task {
+            do {
+                _ = try await WallpaperManager.shared.refreshWallpaper(from: wpURL)
+                await MainActor.run { [weak self] in
+                    self?.hideLoadingHUD()
+                    self?.showToast("壁纸已更新")
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.hideLoadingHUD()
+                    self?.showToast("壁纸加载失败：\(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     private func clearPanCookies() {

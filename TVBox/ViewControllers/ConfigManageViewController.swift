@@ -594,6 +594,7 @@ final class DriveViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
         navigationController?.setNavigationBarHidden(true, animated: false)
 
         accentBar.backgroundColor = UIColor(hex: "1890FF")
@@ -1023,6 +1024,7 @@ final class PushViewController: UIViewController, UITextViewDelegate {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = .black
+        installWallpaperBackground()
         navigationController?.setNavigationBarHidden(true, animated: false)
 
         pushLease = RemotePushServer.shared.acquire(owner: "PushPage")

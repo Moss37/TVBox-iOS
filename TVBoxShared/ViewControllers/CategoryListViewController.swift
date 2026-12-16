@@ -53,6 +53,7 @@ final class CategoryListViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
         view.backgroundColor = UIColor(hex: "0d0d1a")
+        installWallpaperBackground()
         navigationController?.setNavigationBarHidden(true, animated: false)
         setupNavBar()
 
