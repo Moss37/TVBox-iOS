@@ -887,6 +887,7 @@ extension Notification.Name {
     static let remotePushSearchReceived = Notification.Name("TVBoxRemotePushSearchReceived")
     /// 收到局域网远程推送视频链接：`userInfo["url"]`
     static let remotePushVideoReceived = Notification.Name("TVBoxRemotePushVideoReceived")
+    static let remotePushLiveReceived = Notification.Name("TVBoxRemotePushLiveReceived")
 }
 
 /// 轻量级局域网 HTTP 推送服务（默认监听 `0.0.0.0:9978`，端口被占时自动顺延）：
@@ -1123,6 +1124,23 @@ final class RemotePushServer {
                 sendHTTP(fd: fd, status: "200 OK", contentType: "text/plain; charset=utf-8", body: "ok")
                 return
 
+            case "live":
+                let url = (params["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = (params["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !url.isEmpty else {
+                    sendHTTP(fd: fd, status: "400 Bad Request", contentType: "application/json; charset=utf-8",
+                             body: "{\"ok\":false,\"msg\":\"直播源链接不能为空\"}")
+                    return
+                }
+                tvboxLog("RemotePush: 收到远程直播源推送 name=\(name) url=\(url)")
+                DispatchQueue.main.async {
+                    var info: [String: String] = ["url": url]
+                    if !name.isEmpty { info["name"] = name }
+                    NotificationCenter.default.post(name: .remotePushLiveReceived, object: nil, userInfo: info)
+                }
+                sendHTTP(fd: fd, status: "200 OK", contentType: "text/plain; charset=utf-8", body: "ok")
+                return
+
             case "push":
                 let url = (params["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !url.isEmpty else {
@@ -1236,32 +1254,71 @@ final class RemotePushServer {
         body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#111318;color:#fff;padding:24px 16px;min-height:100vh}
         .card{max-width:480px;margin:0 auto;background:#1c1f26;border-radius:14px;padding:20px;box-shadow:0 8px 28px rgba(0,0,0,.4)}
         h1{font-size:19px;margin-bottom:6px}
-        .sub{font-size:13px;color:#8e95a3;margin-bottom:18px}
+        .sub{font-size:13px;color:#8e95a3;margin-bottom:16px}
+        .tabs{display:flex;gap:8px;margin-bottom:16px}
+        .tab{flex:1;padding:9px 6px;border:none;border-radius:8px;background:#262b36;color:#cfd5e1;font-size:13.5px;font-weight:600;cursor:pointer;margin-top:0}
+        .tab.active{background:#1890ff;color:#fff}
+        .pane{display:none}
+        .pane.active{display:block}
         label{display:block;font-size:13px;color:#cfd5e1;margin:12px 0 6px}
         input,textarea{width:100%;background:#12141a;border:1px solid #303642;border-radius:8px;color:#fff;padding:11px 12px;font-size:14px;outline:none}
         input:focus,textarea:focus{border-color:#1890ff}
-        button{width:100%;margin-top:14px;padding:12px;border:none;border-radius:8px;background:#1890ff;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
-        button.sec{background:#2d333f}
-        .divider{height:1px;background:#2a2f3a;margin:22px 0}
+        button.primary{width:100%;margin-top:14px;padding:12px;border:none;border-radius:8px;background:#1890ff;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+        button.sec{width:100%;margin-top:12px;padding:11px;border:none;border-radius:8px;background:#2d333f;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+        .divider{height:1px;background:#2a2f3a;margin:18px 0}
         #msg{margin-top:14px;font-size:13px;text-align:center;min-height:20px;color:#52c41a}
       </style>
     </head>
     <body>
       <div class="card">
         <h1>TVBox 扫码远程推送</h1>
-        <div class="sub">推送后 App 将立即保存并加载对应仓库配置</div>
-        <label>仓库名称（可选）</label>
-        <input id="name" placeholder="例如：自用仓库0">
-        <label>配置 / 仓库链接</label>
-        <textarea id="url" rows="3" placeholder="请输入 http:// 或 https:// 接口地址"></textarea>
-        <button onclick="pushApi()">推送配置到设备</button>
-        <div class="divider"></div>
-        <label>远程搜索片名</label>
-        <input id="word" placeholder="输入片名，例如：三国演义">
-        <button class="sec" onclick="pushSearch()">推送搜索关键词</button>
+        <div class="sub">支持推送点播配置仓库、添加直播源、推送播放链接与远程搜索</div>
+        <div class="tabs">
+          <button id="tab-api" class="tab active" onclick="switchTab('api')">点播配置</button>
+          <button id="tab-live" class="tab" onclick="switchTab('live')">添加直播源</button>
+          <button id="tab-push" class="tab" onclick="switchTab('push')">推送/搜索</button>
+        </div>
+
+        <div id="pane-api" class="pane active">
+          <label>仓库名称（可选）</label>
+          <input id="name" placeholder="例如：自用仓库0">
+          <label>配置 / 仓库链接</label>
+          <textarea id="url" rows="3" placeholder="请输入 http:// 或 https:// 接口地址"></textarea>
+          <button class="primary" onclick="pushApi()">推送配置到设备</button>
+        </div>
+
+        <div id="pane-live" class="pane">
+          <label>直播源名称（可选）</label>
+          <input id="liveName" placeholder="例如：综合直播">
+          <label>直播源地址（M3U / TXT）</label>
+          <textarea id="liveUrl" rows="3" placeholder="请输入 http:// 或 https:// 直播源订阅链接"></textarea>
+          <button class="primary" onclick="pushLive()">添加直播源到设备</button>
+        </div>
+
+        <div id="pane-push" class="pane">
+          <label>播放链接推送</label>
+          <textarea id="videoUrl" rows="2" placeholder="输入视频直链或网页播放链接"></textarea>
+          <button class="primary" onclick="pushVideo()">推送播放链接</button>
+          <div class="divider"></div>
+          <label>远程搜索片名</label>
+          <input id="word" placeholder="输入片名，例如：三国演义">
+          <button class="sec" onclick="pushSearch()">推送搜索关键词</button>
+        </div>
+
         <div id="msg"></div>
       </div>
       <script>
+        function switchTab(t){
+          ['api','live','push'].forEach(k=>{
+            document.getElementById('tab-'+k).classList.toggle('active', k===t);
+            document.getElementById('pane-'+k).classList.toggle('active', k===t);
+          });
+          document.getElementById('msg').textContent='';
+        }
+        (function(){
+          const q = new URLSearchParams(location.search).get('tab');
+          if(q && ['api','live','push'].includes(q)) switchTab(q);
+        })();
         async function postAction(body){
           const r = await fetch('/action',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
           return r.ok;
@@ -1274,6 +1331,23 @@ final class RemotePushServer {
           const ok=await postAction({do:'api',url,name});
           msg.style.color=ok?'#52c41a':'#ff4d4f';
           msg.textContent=ok?'推送成功！设备已开始加载配置':'推送失败，请重试';
+        }
+        async function pushLive(){
+          const url=document.getElementById('liveUrl').value.trim();
+          const name=document.getElementById('liveName').value.trim();
+          const msg=document.getElementById('msg');
+          if(!url){msg.style.color='#ff4d4f';msg.textContent='请先输入直播源链接';return;}
+          const ok=await postAction({do:'live',url,name});
+          msg.style.color=ok?'#52c41a':'#ff4d4f';
+          msg.textContent=ok?'添加成功！设备已开始加载该直播源':'推送失败，请重试';
+        }
+        async function pushVideo(){
+          const url=document.getElementById('videoUrl').value.trim();
+          const msg=document.getElementById('msg');
+          if(!url){msg.style.color='#ff4d4f';msg.textContent='请先输入播放链接';return;}
+          const ok=await postAction({do:'push',url});
+          msg.style.color=ok?'#52c41a':'#ff4d4f';
+          msg.textContent=ok?'已推送播放链接到设备':'推送失败，请重试';
         }
         async function pushSearch(){
           const word=document.getElementById('word').value.trim();

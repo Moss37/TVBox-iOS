@@ -1881,6 +1881,7 @@ private final class LiveAddressDialog: UIViewController, UITableViewDataSource, 
                 self.confirmTapped()
             }
         }
+        pushObservers.append(NotificationCenter.default.addObserver(forName: .remotePushLiveReceived, object: nil, queue: .main, using: handler))
         pushObservers.append(NotificationCenter.default.addObserver(forName: .remotePushVideoReceived, object: nil, queue: .main, using: handler))
     }
 
@@ -2037,7 +2038,7 @@ private final class LiveAddressDialog: UIViewController, UITableViewDataSource, 
     }
 
     private func refreshQRCode() {
-        let url = RemotePushServer.shared.baseURLString
+        let url = RemotePushServer.shared.baseURLString + "?tab=live"
         if let filter = CIFilter(name: "CIQRCodeGenerator") {
             filter.setValue(url.data(using: .utf8), forKey: "inputMessage")
             filter.setValue("M", forKey: "inputCorrectionLevel")
