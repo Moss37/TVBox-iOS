@@ -21,8 +21,9 @@ struct HawkConfig {
     static let LIVE_CHANNEL_REVERSE = "live_channel_reverse"
     /// 跨选分类:换台越过分组边界时跳下一/上一分类(对齐安卓 LIVE_CROSS_GROUP)。
     static let LIVE_CROSS_GROUP = "live_cross_group"
-    /// 直播悬浮信息开关:左上角分辨率 / 右上角时间 / 右下角网速(对齐安卓 LIVE_SHOW_TIME / LIVE_SHOW_NET_SPEED)。
+    /// 直播悬浮信息开关:左上角分辨率 / 左下角FPS / 右上角时间 / 右下角网速(对齐安卓 LIVE_SHOW_TIME / LIVE_SHOW_NET_SPEED)。
     static let LIVE_SHOW_RESOLUTION = "live_show_resolution"
+    static let LIVE_SHOW_FPS = "live_show_fps"
     static let LIVE_SHOW_TIME = "live_show_time"
     static let LIVE_SHOW_NET_SPEED = "live_show_net_speed"
     static let PLAY_DECODE_MODE = "play_decode_mode"

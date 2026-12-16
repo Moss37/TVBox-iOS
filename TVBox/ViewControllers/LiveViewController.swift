@@ -1,4 +1,5 @@
 import AVKit
+import Darwin
 import UIKit
 
 /// 直播页:直接是全屏直播播放器 + 左右侧可唤出面板(对齐安卓 TVBoxOS LivePlayActivity)。
@@ -26,14 +27,17 @@ final class LiveViewController: UIViewController {
     private let emptyLabel = UILabel()
     private let emptyRefreshButton = UIButton(type: .system)
 
-    // MARK: 悬浮信息(对齐安卓:左上角分辨率 / 右上角时间 / 右下角网速;开关在「偏好设置」)
+    // MARK: 悬浮信息(四角无背景大号白字:左上角分辨率 / 左下角FPS / 右上角时间 / 右下角网速;开关在「偏好设置」)
     private let resolutionLabel = UILabel()
+    private let fpsLabel = UILabel()
     private let timeLabel = UILabel()
     private let netSpeedLabel = UILabel()
     private var overlayTimer: Timer?
+    private var lastInterfaceRxBytes: UInt64 = 0
+    private var lastInterfaceSampleTime: TimeInterval = 0
     private let timeFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.dateFormat = "hh:mm a"   // 对齐安卓 mUpdateTimeRun
+        f.dateFormat = "HH:mm:ss"
         return f
     }()
 
@@ -227,11 +231,16 @@ final class LiveViewController: UIViewController {
         let bannerH: CGFloat = 78
         channelBanner.frame = CGRect(x: (w - bannerW) / 2, y: h - bannerH - max(14, view.safeAreaInsets.bottom + 8), width: bannerW, height: bannerH)
 
-        // 悬浮信息(开关在「偏好设置」):分辨率左上 / 时间右上 / 网速右下（避开横屏安全区）
+        // 四角悬浮信息(开关在「偏好设置」):左上分辨率 / 左下FPS / 右上时间 / 右下网速（避开横屏安全区）
         let safeB = view.safeAreaInsets.bottom
-        resolutionLabel.frame = CGRect(x: max(14, safeL + 8), y: top + 10, width: 130, height: 24)
-        timeLabel.frame = CGRect(x: w - max(14, safeR + 8) - 110, y: top + 10, width: 110, height: 24)
-        netSpeedLabel.frame = CGRect(x: w - max(14, safeR + 8) - 110, y: h - max(14, safeB + 8) - 24, width: 110, height: 24)
+        let leftX = max(18, safeL + 10)
+        let rightMargin = max(18, safeR + 10)
+        let topY = max(12, top + 10)
+        let bottomY = h - max(14, safeB + 10) - 28
+        resolutionLabel.frame = CGRect(x: leftX, y: topY, width: 180, height: 28)
+        fpsLabel.frame = CGRect(x: leftX, y: bottomY, width: 140, height: 28)
+        timeLabel.frame = CGRect(x: w - rightMargin - 160, y: topY, width: 160, height: 28)
+        netSpeedLabel.frame = CGRect(x: w - rightMargin - 160, y: bottomY, width: 160, height: 28)
     }
 
     deinit {
@@ -276,12 +285,8 @@ final class LiveViewController: UIViewController {
         interactionView.isUserInteractionEnabled = true
         view.addSubview(interactionView)
 
-        closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        closeButton.tintColor = UIColor.white.withAlphaComponent(0.9)
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        // iPhone 上直播是 tab 根控制器(没有可 pop 的上级),关掉按钮用 tab 栏切走
-        closeButton.isHidden = (navigationController?.viewControllers.count ?? 0) <= 1
-        view.addSubview(closeButton)
+        // 直播页去掉左上角关闭按钮（通过右侧控制菜单「退出直播」或手势返回）
+        closeButton.isHidden = true
 
         emptyLabel.textColor = .gray
         emptyLabel.font = .systemFont(ofSize: 15)
@@ -297,24 +302,30 @@ final class LiveViewController: UIViewController {
         view.addSubview(emptyRefreshButton)
     }
 
-    /// 三个悬浮信息 label:在 interactionView 之前 add,落在手势层下面(不挡手势、面板盖上)。
+    /// 四个角落悬浮信息 label:纯白色大号文案、无半透明背景（带轻阴影保证亮画面可读），落在手势层下面不挡交互。
     private func setupOverlayLabels() {
-        for label in [resolutionLabel, timeLabel, netSpeedLabel] {
+        for label in [resolutionLabel, fpsLabel, timeLabel, netSpeedLabel] {
             label.isHidden = true
-            label.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
+            label.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
             label.textColor = .white
-            label.textAlignment = .center
-            label.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-            label.layer.cornerRadius = 6
-            label.clipsToBounds = true
+            label.backgroundColor = .clear
+            label.shadowColor = UIColor.black.withAlphaComponent(0.75)
+            label.shadowOffset = CGSize(width: 0, height: 1)
+            label.isUserInteractionEnabled = false
             view.addSubview(label)
         }
+        resolutionLabel.textAlignment = .left
+        fpsLabel.textAlignment = .left
+        timeLabel.textAlignment = .right
+        netSpeedLabel.textAlignment = .right
     }
 
-    // MARK: 悬浮信息更新(每秒:分辨率 / 时间 / 网速)
+    // MARK: 悬浮信息更新(每秒:分辨率 / FPS / 时间 / 网速)
 
     private func startOverlayTimer() {
         stopOverlayTimer()
+        lastInterfaceRxBytes = Self.currentInterfaceRxBytes()
+        lastInterfaceSampleTime = Date().timeIntervalSinceReferenceDate
         overlayTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             self?.updateOverlay()
         }
@@ -329,24 +340,74 @@ final class LiveViewController: UIViewController {
 
     private func updateOverlay() {
         let defaults = UserDefaults.standard
-        resolutionLabel.text = resolutionText(engine)
-        resolutionLabel.isHidden = !defaults.bool(forKey: HawkConfig.LIVE_SHOW_RESOLUTION)
-        timeLabel.text = timeFormatter.string(from: Date())
-        timeLabel.isHidden = !defaults.bool(forKey: HawkConfig.LIVE_SHOW_TIME)
-        netSpeedLabel.text = speedText(engine)
-        netSpeedLabel.isHidden = !defaults.bool(forKey: HawkConfig.LIVE_SHOW_NET_SPEED)
+        let showRes = defaults.bool(forKey: HawkConfig.LIVE_SHOW_RESOLUTION)
+        let showFPS = defaults.bool(forKey: HawkConfig.LIVE_SHOW_FPS)
+        let showTime = defaults.bool(forKey: HawkConfig.LIVE_SHOW_TIME)
+        let showSpeed = defaults.bool(forKey: HawkConfig.LIVE_SHOW_NET_SPEED)
+
+        resolutionLabel.isHidden = !showRes
+        if showRes { resolutionLabel.text = resolutionText(engine) }
+
+        fpsLabel.isHidden = !showFPS
+        if showFPS { fpsLabel.text = fpsText(engine) }
+
+        timeLabel.isHidden = !showTime
+        if showTime { timeLabel.text = timeFormatter.string(from: Date()) }
+
+        netSpeedLabel.isHidden = !showSpeed
+        if showSpeed { netSpeedLabel.text = speedText(engine) }
     }
 
     private func resolutionText(_ engine: PlaybackEngine?) -> String {
-        guard let size = engine?.videoSize, size.width > 0, size.height > 0 else { return "-" }
+        guard let size = engine?.videoSize, size.width > 0, size.height > 0 else { return "" }
         return "\(Int(size.width))x\(Int(size.height))"
     }
 
+    private func fpsText(_ engine: PlaybackEngine?) -> String {
+        let fps = engine?.videoFPS ?? 0
+        guard fps > 0 else { return "" }
+        return String(format: "%.0f FPS", fps)
+    }
+
     private func speedText(_ engine: PlaybackEngine?) -> String {
-        let bps = engine?.downloadSpeed ?? 0
+        // 优先取播放器内部码率；若 AVPlayer/VLC 返回 0，自动回退到系统网卡实时下行吞吐增量
+        var bps = engine?.downloadSpeed ?? 0
+        let now = Date().timeIntervalSinceReferenceDate
+        let curRx = Self.currentInterfaceRxBytes()
+        let dt = now - lastInterfaceSampleTime
+        let sysBps: Double
+        if dt > 0.2, curRx >= lastInterfaceRxBytes {
+            sysBps = Double(curRx - lastInterfaceRxBytes) / dt
+        } else {
+            sysBps = 0
+        }
+        lastInterfaceRxBytes = curRx
+        lastInterfaceSampleTime = now
+        if bps <= 0 { bps = sysBps }
+
         if bps >= 1_048_576 { return String(format: "%.1f MB/s", bps / 1_048_576) }
         if bps >= 1024 { return String(format: "%.0f KB/s", bps / 1024) }
         return String(format: "%.0f B/s", bps)
+    }
+
+    private static func currentInterfaceRxBytes() -> UInt64 {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return 0 }
+        defer { freeifaddrs(ifaddr) }
+        var total: UInt64 = 0
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let cur = ptr {
+            let flags = Int32(cur.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp && !isLoopback, let addr = cur.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
+               let data = cur.pointee.ifa_data {
+                let netData = data.assumingMemoryBound(to: if_data.self).pointee
+                total &+= UInt64(netData.ifi_ibytes)
+            }
+            ptr = cur.pointee.ifa_next
+        }
+        return total
     }
 
     private func setupPanels() {
@@ -1104,10 +1165,12 @@ final class LiveViewController: UIViewController {
         // 4. 超时换源（含 60s）
         let timeoutIndex = connectTimeoutIndex(defaults)
 
-        // 5. 偏好设置（对齐影视仓 4 项：亮蓝字开启 / 白字关闭）
+        // 5. 偏好设置（6 项：亮蓝字开启 / 白字关闭）
         let prefFlags: [Bool] = [
             defaults.bool(forKey: HawkConfig.LIVE_SHOW_TIME),
             defaults.bool(forKey: HawkConfig.LIVE_SHOW_NET_SPEED),
+            defaults.bool(forKey: HawkConfig.LIVE_SHOW_RESOLUTION),
+            defaults.bool(forKey: HawkConfig.LIVE_SHOW_FPS),
             defaults.bool(forKey: HawkConfig.LIVE_CHANNEL_REVERSE),
             defaults.bool(forKey: HawkConfig.LIVE_CROSS_GROUP),
         ]
@@ -1118,7 +1181,7 @@ final class LiveViewController: UIViewController {
             SettingGroup(name: "画面比例", items: scales, activeIndices: [scaleIndex]),
             SettingGroup(name: "播放解码", items: Self.decodeOptions.map(\.title), activeIndices: [decodeIndex]),
             SettingGroup(name: "超时换源", items: timeouts, activeIndices: [timeoutIndex]),
-            SettingGroup(name: "偏好设置", items: ["显示时间", "显示网速", "换台反转", "跨选分类"], activeIndices: prefActive),
+            SettingGroup(name: "偏好设置", items: ["显示时间", "显示网速", "分辨率显示", "FPS显示", "换台反转", "跨选分类"], activeIndices: prefActive),
             SettingGroup(name: "直播地址", items: [], activeIndices: []),
             SettingGroup(name: "退出直播", items: [], activeIndices: []),
         ]
@@ -1219,10 +1282,18 @@ final class LiveViewController: UIViewController {
             defaults.set(next, forKey: HawkConfig.LIVE_SHOW_NET_SPEED)
             showToast(next ? "已开启显示网速" : "已关闭显示网速")
         case 2:
+            let next = !defaults.bool(forKey: HawkConfig.LIVE_SHOW_RESOLUTION)
+            defaults.set(next, forKey: HawkConfig.LIVE_SHOW_RESOLUTION)
+            showToast(next ? "已开启分辨率显示" : "已关闭分辨率显示")
+        case 3:
+            let next = !defaults.bool(forKey: HawkConfig.LIVE_SHOW_FPS)
+            defaults.set(next, forKey: HawkConfig.LIVE_SHOW_FPS)
+            showToast(next ? "已开启FPS显示" : "已关闭FPS显示")
+        case 4:
             let next = !defaults.bool(forKey: HawkConfig.LIVE_CHANNEL_REVERSE)
             defaults.set(next, forKey: HawkConfig.LIVE_CHANNEL_REVERSE)
             showToast(next ? "已开启换台反转" : "已关闭换台反转")
-        case 3:
+        case 5:
             let next = !defaults.bool(forKey: HawkConfig.LIVE_CROSS_GROUP)
             defaults.set(next, forKey: HawkConfig.LIVE_CROSS_GROUP)
             showToast(next ? "已开启跨选分类" : "已关闭跨选分类")

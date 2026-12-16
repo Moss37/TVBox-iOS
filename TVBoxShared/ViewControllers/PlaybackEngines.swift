@@ -22,6 +22,8 @@ protocol PlaybackEngine: AnyObject {
     var playbackRate: Float { get set }
     /// 当前视频画面尺寸(点);未知为 .zero。用于直播左上角分辨率显示。
     var videoSize: CGSize { get }
+    /// 当前视频帧率(FPS);未知为 0。用于直播左下角 FPS 显示。
+    var videoFPS: Double { get }
     /// 当前下载速度(字节/秒);未知为 0。用于直播右下角网速显示。
     var downloadSpeed: Double { get }
     var onReady: (() -> Void)? { get set }
@@ -73,6 +75,12 @@ final class SystemPlaybackEngine: PlaybackEngine {
 
     /// AVPlayerItem.presentationSize:视频当前渲染尺寸(HLS 随档位变化),未知时为 .zero。
     var videoSize: CGSize { player?.currentItem?.presentationSize ?? .zero }
+    var videoFPS: Double {
+        guard let track = player?.currentItem?.tracks.first(where: { $0.assetTrack?.mediaType == .video }) else { return 0 }
+        let cur = Double(track.currentVideoFrameRate)
+        if cur > 0 { return cur }
+        return Double(track.assetTrack?.nominalFrameRate ?? 0)
+    }
     /// 最近一次 access log 的 observedBitrate(bits/s)→ 字节/s;未知为 0。
     var downloadSpeed: Double {
         guard let event = player?.currentItem?.accessLog()?.events.last else { return 0 }
@@ -199,6 +207,20 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     var pictureInPictureLayer: AVPlayerLayer? { nil }
 
     var videoSize: CGSize { mediaPlayer.videoSize }
+    var videoFPS: Double {
+        guard let tracks = mediaPlayer.media?.tracksInformation as? [[String: Any]] else { return 0 }
+        for info in tracks {
+            if (info[VLCMediaTracksInformationType] as? String) == VLCMediaTracksInformationTypeVideo {
+                let num = (info[VLCMediaTracksInformationFrameRate] as? NSNumber)?.doubleValue ?? 0
+                let den = (info[VLCMediaTracksInformationFrameRateDenominator] as? NSNumber)?.doubleValue ?? 1
+                if num > 0 && den > 0 {
+                    let fps = num / den
+                    if fps > 0 && fps < 240 { return fps }
+                }
+            }
+        }
+        return 0
+    }
     /// libVLC 输入当前比特率(bits/s)→ 字节/s;缓冲满时可能为 0。
     var downloadSpeed: Double {
         let bps = mediaPlayer.media?.statistics.inputBitrate ?? 0
@@ -369,6 +391,11 @@ final class IJKPlaybackEngine: PlaybackEngine {
     var pictureInPictureLayer: AVPlayerLayer? { nil }
 
     var videoSize: CGSize { mediaPlayer?.naturalSize ?? .zero }
+    var videoFPS: Double {
+        let outFps = Double(mediaPlayer?.fpsAtOutput ?? 0)
+        if outFps > 0 { return outFps }
+        return Double(mediaPlayer?.fpsInMeta ?? 0)
+    }
     /// numberOfBytesTransferred 是累计字节,用相邻两次取样的差值 / 时间差估速(秒级轮询)。
     private var lastBytes: Int64 = 0
     private var lastSampleTime: TimeInterval = 0
