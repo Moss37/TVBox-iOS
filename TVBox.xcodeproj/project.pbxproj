@@ -125,14 +125,14 @@
 		A1B2C3D4E5F6012345678902 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
 		A1B2C3D4E5F6012345678903 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
 		A1B2C3D4E5F6012345678904 /* LocalSpiderVMManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */; };
+		A1B2C3D4E5F6012345678911 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
+		A1B2C3D4E5F6012345678912 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
 		A1B2C3D4E5F6012345678931 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
 		A1B2C3D4E5F6012345678932 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
 		A1B2C3D4E5F6012345678933 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
 		A1B2C3D4E5F6012345678934 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
 		A1B2C3D4E5F6012345678941 /* tvbox-worker.apk in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */; };
 		A1B2C3D4E5F6012345678942 /* tvbox-worker.apk in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */; };
-		A1B2C3D4E5F6012345678911 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
-		A1B2C3D4E5F6012345678912 /* SpiderVMSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */; };
 		A56E4D62A35EC3FCD40A3098 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF92C8A4C19C4A2ED8D83F3C /* AppDelegate.swift */; };
 		A5AAB7BB3DAF0DEFBE58CAD2 /* MacLivePlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25110E0B682A4C04B5AF7B3E /* MacLivePlayerViewController.swift */; };
 		A7AE2EDCB80340032F67264C /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F9A6E6EE283567822A1252 /* Models.swift */; };
@@ -284,9 +284,9 @@
 		9F45DF94360E4D3E7D2F41DA /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
 		A138B5BBC7132790E5E791FC /* InitialConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InitialConfigViewController.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSpiderVMManager.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMSettingsViewController.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMAdbClient.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */ = {isa = PBXFileReference; lastKnownFileType = file; path = "tvbox-worker.apk"; sourceTree = "<group>"; };
-		A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMSettingsViewController.swift; sourceTree = "<group>"; };
 		A1C80E4798F8B8C3F22FAD7F /* TVBox.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TVBox.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2DA1AE8184DF8DB0F55B2A6 /* TVGhostButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVGhostButton.swift; sourceTree = "<group>"; };
 		A32569C56BB8412B57ABD4B4 /* TVSettingsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsCard.swift; sourceTree = "<group>"; };
@@ -1056,13 +1056,9 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			inputPaths = (
-			);
 			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -1077,13 +1073,9 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBox/Pods-TVBox-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			inputPaths = (
-			);
 			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBox/Pods-TVBox-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -1098,13 +1090,9 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			inputPaths = (
-			);
 			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -1149,13 +1137,9 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			inputPaths = (
-			);
 			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -1541,7 +1525,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -1567,7 +1551,7 @@
 				DEVELOPMENT_TEAM = 963A4BB2GY;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBox/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1595,7 +1579,7 @@
 				DEVELOPMENT_TEAM = 963A4BB2GY;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBoxPad/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1622,7 +1606,7 @@
 				DEVELOPMENT_TEAM = 963A4BB2GY;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBox/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1737,7 +1721,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -1762,7 +1746,7 @@
 				DEVELOPMENT_TEAM = 963A4BB2GY;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TVBoxPad/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

@@ -317,6 +317,15 @@ final class HomeViewController: UIViewController {
     /// 叠起来能等一两分钟;而且启动时若配置迟迟不出结果,首页是在等 `configDidReload` 通知,
     /// 压根没有任务在跑 —— 这种「转着圈但没人负责收场」的情况只有看门狗能兜住。
     private static let homeLoadBudget: TimeInterval = 60
+    private static let vmBootHomeLoadBudget: TimeInterval = 240
+
+    private var activeHomeLoadBudget: TimeInterval {
+        if LocalSpiderVMManager.currentMode == .embeddedVM,
+           !LocalSpiderVMManager.shared.state.isRunning {
+            return Self.vmBootHomeLoadBudget
+        }
+        return Self.homeLoadBudget
+    }
 
     /// 一轮首页加载要跑的流程。集中成枚举、而不是各处 `Task { await … }`:
     /// 这样每条加载路径都必然经过 `launchHomeLoad`,不会漏挂上限。
@@ -367,12 +376,13 @@ final class HomeViewController: UIViewController {
     private func armHomeTimeout() {
         homeTimeoutToken += 1
         let token = homeTimeoutToken
-        let ns = UInt64(Self.homeLoadBudget * 1_000_000_000)
+        let budget = activeHomeLoadBudget
+        let ns = UInt64(budget * 1_000_000_000)
         homeTimeoutWatchdog?.cancel()
         homeTimeoutWatchdog = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: ns)
             guard !Task.isCancelled, let self, token == self.homeTimeoutToken else { return }
-            self.homeLoadDidTimeout()
+            self.homeLoadDidTimeout(budget: budget)
         }
     }
 
@@ -390,8 +400,8 @@ final class HomeViewController: UIViewController {
     /// ② 取消这一轮任务 —— `URLSession` 响应任务取消,底层请求随即断开,不在后台继续占连接;
     /// ③ 收起全屏 loading / 停小转圈 / 解开分页锁,界面回到可操作状态;
     /// ④ 改挂「首页加载超时」失败页,留「重新加载 / 取消」两个出口(取消后已有列表照旧可用)。
-    private func homeLoadDidTimeout() {
-        let sec = Int(Self.homeLoadBudget)
+    private func homeLoadDidTimeout(budget: TimeInterval = homeLoadBudget) {
+        let sec = Int(budget)
         tvboxLog("首页加载超时", "\(sec) 秒未完成,已停止本次加载")
         Task { await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "首页超时") }
         sourceEpoch += 1

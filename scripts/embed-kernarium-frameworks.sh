@@ -51,6 +51,6 @@ for fw in "${FRAMEWORKS[@]}"; do
   cp -R "$fw" "$FW_DST/$name"
 
   if [[ "${CODE_SIGNING_ALLOWED:-NO}" == "YES" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" && "${EXPANDED_CODE_SIGN_IDENTITY}" != "-" ]]; then
-    codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --preserve-metadata=identifier,entitlements --timestamp=none "$FW_DST/$name"
+    codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp=none "$FW_DST/$name"
   fi
 done

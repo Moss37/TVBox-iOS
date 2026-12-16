@@ -6,6 +6,8 @@ actor SourceService {
     private let net = NetworkManager.shared
     /// 首页数据源切换/加载总超时(秒):超时直接抛失败,防止源或网关卡死时无限等待。
     private static let homeLoadTimeout: TimeInterval = 60
+    /// 内置 Android 虚拟机冷启动期间的首页加载超时（需覆盖 VM 首次启动耗时）。
+    private static let vmBootHomeLoadTimeout: TimeInterval = 240
 
     private static func fmt(_ t: TimeInterval) -> String { String(format: "%.2f", t) }
 
@@ -13,7 +15,10 @@ actor SourceService {
 
     /// 首页数据源加载(带统一超时):切源/首载共用,超时由调用方 catch 直接报失败。
     func getSort(_ source: SourceBean) async throws -> (sorts: [MovieSort.SortData], homeVideos: [Movie.Video]) {
-        try await withTimeout(Self.homeLoadTimeout) {
+        let timeout = (LocalSpiderVMManager.currentMode == .embeddedVM && !LocalSpiderVMManager.shared.state.isRunning)
+            ? Self.vmBootHomeLoadTimeout
+            : Self.homeLoadTimeout
+        return try await withTimeout(timeout) {
             try await self.loadSort(source)
         }
     }
@@ -578,7 +583,15 @@ actor SourceService {
         let endpoint = "\(proxyUrl)/api/spider/\(method)"
         tvboxLog("Spider代理请求: \(method) -> \(endpoint)")
         tvboxLog("  参数: sourceKey=\(source.key), api=\(spiderApi.truncated(80)), ext=\(spiderExt.truncated(80))")
-        let resp = try await net.postJSON(endpoint, body: body)
+        let resp: String
+        do {
+            resp = try await net.postJSON(endpoint, body: body)
+        } catch {
+            if LocalSpiderVMManager.currentMode == .embeddedVM {
+                await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "\(method)-err")
+            }
+            throw error
+        }
         if resp.isEmpty && method == "homeContent" && LocalSpiderVMManager.currentMode == .embeddedVM {
             await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "homeContent=0B")
         }

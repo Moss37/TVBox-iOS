@@ -1,6 +1,6 @@
 source 'https://cdn.cocoapods.org/'
 
-platform :ios, '16.0'
+platform :ios, '15.0'
 
 # iOS 端共享的 pods(TVBox / TVBoxPad 都引)
 def ios_pods
@@ -47,7 +47,7 @@ post_install do |installer|
         config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
       elsif config.build_settings.key?('IPHONEOS_DEPLOYMENT_TARGET')
         # iOS pod:统一部署目标,关闭签名(与 app target 一致,模拟器构建)
-        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '16.0'
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
         config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
       else
         # macOS pod(VLCKit):保留签名,ad-hoc

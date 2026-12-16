@@ -483,10 +483,15 @@ final class LivePlayerViewController: UIViewController, AVPictureInPictureContro
     }
 
     private func requestOrientation(_ orientation: UIInterfaceOrientation) {
-        guard let scene = view.window?.windowScene else { return }
-        let mask: UIInterfaceOrientationMask = orientation.isLandscape ? .landscape : .portrait
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
-        setNeedsUpdateOfSupportedInterfaceOrientations()
+        if #available(iOS 16.0, *) {
+            guard let scene = view.window?.windowScene else { return }
+            let mask: UIInterfaceOrientationMask = orientation.isLandscape ? .landscape : .portrait
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+        } else {
+            UIDevice.current.setValue(orientation.rawValue, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
     }
 }
 

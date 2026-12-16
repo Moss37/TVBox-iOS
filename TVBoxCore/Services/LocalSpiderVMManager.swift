@@ -615,18 +615,36 @@ final class LocalSpiderVMManager: NSObject {
             // ≤3GB 旧机型（iPhone 8/X/XR 等）：极限压缩 RAM/CPU 并开启无头进程裁剪防 Jetsam（dataDiskGiB 范围 4..128，APFS 稀疏按需占用）
             return DeviceProfile(tierName: "旧机型极省", ramMB: 640, cpuCores: 1, dataDiskGiB: 4, lowMemoryTrimEnabled: true)
         } else if totalGB <= 5.5 {
-            // 4GB 内存机型（iPhone 11/12/13/14/XS Max 等）：768MB + 方案 1 无头省内存裁剪
-            return DeviceProfile(tierName: "4GB省内存", ramMB: 768, cpuCores: 2, dataDiskGiB: 4, lowMemoryTrimEnabled: true)
+            // 4GB 内存机型（iPhone 11/12/13/14/XS Max 等）：704MB + 2 vCPU + 方案 1 无头省内存裁剪（兼顾 Android 17 启动与 Jetsam 安全余量）
+            return DeviceProfile(tierName: "4GB省内存", ramMB: 704, cpuCores: 2, dataDiskGiB: 4, lowMemoryTrimEnabled: true)
         } else if totalGB <= 7.5 {
-            // 6GB 内存机型（iPhone 13 Pro / 14 Pro / 15 等）：标准均衡模式
-            return DeviceProfile(tierName: "标准均衡", ramMB: 1536, cpuCores: 2, dataDiskGiB: 4, lowMemoryTrimEnabled: false)
+            // 6GB 内存机型（iPhone 13 Pro / 14 Pro / 15 等）：768MB + 无头省内存裁剪，远离 3.2GB Jetsam 红线
+            return DeviceProfile(tierName: "标准均衡", ramMB: 768, cpuCores: 2, dataDiskGiB: 4, lowMemoryTrimEnabled: true)
         } else {
             // 8GB+ 旗舰机型（iPhone 15 Pro / 16 / iPad Pro 等）
-            return DeviceProfile(tierName: "高性能", ramMB: 1536, cpuCores: 2, dataDiskGiB: 0, lowMemoryTrimEnabled: false)
+            return DeviceProfile(tierName: "高性能", ramMB: 1280, cpuCores: 2, dataDiskGiB: 0, lowMemoryTrimEnabled: false)
         }
     }
 
     /// 按设备物理内存自动计算安全的 RAM 预算（满足 Kernarium 64 MiB 步长对齐规则）。
+    private static func currentHostMemorySummary() -> String {
+        #if os(iOS)
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+            }
+        }
+        if kr == KERN_SUCCESS {
+            let fpMiB = info.phys_footprint / (1024 * 1024)
+            let remMiB = info.limit_bytes_remaining / (1024 * 1024)
+            return "footprint=\(fpMiB)MiB, remaining=\(remMiB)MiB"
+        }
+        #endif
+        return "unavailable"
+    }
+
     static var recommendedRAMMB: Int {
         deviceProfile.ramMB
     }
@@ -1117,7 +1135,7 @@ final class LocalSpiderVMManager: NSObject {
         }
 
         let startTime = Date()
-        let deadline = startTime.addingTimeInterval(max(timeout, 90))
+        let deadline = startTime.addingTimeInterval(max(timeout, 210))
         var workerProvisioningStarted = false
         var tickCount = 0
 
@@ -1140,6 +1158,9 @@ final class LocalSpiderVMManager: NSObject {
             }
             if tickCount % 10 == 0 {
                 _ = backend.checkPortForwardsSummary()
+            }
+            if tickCount % 6 == 0 {
+                tvboxLog("SpiderVM[Mem]: \(Self.currentHostMemorySummary())")
             }
             if await probeHealth(timeout: 1.5) {
                 updateState(.running)
@@ -1175,8 +1196,7 @@ final class LocalSpiderVMManager: NSObject {
         throw timeoutErr
     }
 
-    /// 通过 Kernarium vsock:5555 ADB 自动静默部署内置 `tvbox-worker.apk` 并用原生 ART (`app_process64`) 秒级无头启动。
-    /// 无需等待 `SurfaceFlinger` / `system_server` / `zygote`，开机 ~10 秒即就绪且内存占用大幅降低。
+    /// 通过 Kernarium vsock:5555 ADB 自动静默安装内置 `tvbox-worker.apk` 并拉起 `WorkerService`（完整 Android 17 系统模式）。
     private func provisionAndStartWorker(initialFD: Int32, keyPair: SpiderVMAdbKeyPair) {
         let client = SpiderVMAdbClient(fd: initialFD, keyPair: keyPair)
         defer { client.closeConnection() }
@@ -1184,72 +1204,93 @@ final class LocalSpiderVMManager: NSObject {
             try client.connect()
             tvboxLog("SpiderVM[ADB]: 静默密钥认证成功")
 
-            // 1. 停掉无头模式下不需要且占内存的图形与 Zygote 服务，同时补全 libslirp 默认路由 (10.0.2.2)
-            let initShell = """
-            stop surfaceflinger 2>/dev/null; \
-            stop zygote 2>/dev/null; \
-            stop zygote_secondary 2>/dev/null; \
-            stop bootanim 2>/dev/null; \
-            ip route replace default via 10.0.2.2 dev eth0 2>/dev/null || ip route replace default via 10.0.2.2 dev wlan0 2>/dev/null || true; \
-            ip route | head -n 3
-            """
-            let netSetup = (try? client.shell(initShell)) ?? ""
-            tvboxLog("SpiderVM[ADB]: Guest 无头裁剪与路由就绪: \(netSetup.replacingOccurrences(of: "\n", with: " | "))")
+            // 1. 等待 Android 完成启动 (sys.boot_completed == 1)，避免 pm install 报 "Error: device is still booting."
+            var bootCompleted = false
+            for i in 0..<180 {
+                let prop = ((try? client.shell("getprop sys.boot_completed")) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if prop == "1" {
+                    bootCompleted = true
+                    tvboxLog("SpiderVM[ADB]: Android sys.boot_completed=1 (等待 \(i)s)")
+                    break
+                }
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+            if !bootCompleted {
+                tvboxLog("SpiderVM[ADB]: 等待 sys.boot_completed 超时，尝试继续安装")
+            }
 
-            // 2. 检查是否已推送最新版本 tvbox-worker.apk (versionCode=16，支持 app_process64 独立无头启动)
-            let expectedVersion = "16"
-            let remoteAPK = "/data/local/tmp/tvbox-worker.apk"
-            let remoteVer = "/data/local/tmp/tvbox-worker.ver"
-            let remoteData = "/data/local/tmp/tvbox-worker-data"
-            let currentVer = ((try? client.shell("cat \(remoteVer) 2>/dev/null")) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let apkExists = ((try? client.shell("[ -f \(remoteAPK) ] && echo YES || echo NO")) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // 1.5 确保 Android 17 VM 内默认路由与网络可用（关闭 Google Captive Portal 检测 + 补全 libslirp 默认网关 10.0.2.2）
+            let netSetup = (try? client.shell("settings put global captive_portal_detection_enabled 0; settings put global captive_portal_mode 0; ip route replace default via 10.0.2.2 dev eth0 2>/dev/null || ip route replace default via 10.0.2.2 dev wlan0 2>/dev/null || true; ip route | head -n 3")) ?? ""
+            tvboxLog("SpiderVM[ADB]: Guest 网络路由就绪: \(netSetup.replacingOccurrences(of: "\n", with: " | "))")
 
-            if currentVer != expectedVersion || apkExists != "YES" {
-                guard let apkURL = Bundle.main.url(forResource: "tvbox-worker", withExtension: "apk") else {
+            // 2. 检查是否已安装最新版本的 com.tvbox.worker；未安装或旧版本则推送并覆盖安装
+            let expectedVersionCode = "versionCode=20"
+            let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
+            let verOutput = pkgOutput.contains("package:")
+                ? ((try? client.shell("dumpsys package com.tvbox.worker 2>&1 | grep -m1 versionCode")) ?? "")
+                : ""
+            let needsInstall = !pkgOutput.contains("package:") || !verOutput.contains(expectedVersionCode)
+            if needsInstall {
+                if let apkURL = Bundle.main.url(forResource: "tvbox-worker", withExtension: "apk") {
+                    let remoteAPK = "/data/local/tmp/tvbox-worker.apk"
+                    tvboxLog("SpiderVM[ADB]: 正在推送内置 tvbox-worker.apk (\(expectedVersionCode)) -> \(remoteAPK)")
+                    try client.push(localURL: apkURL, remotePath: remoteAPK)
+                    var installed = false
+                    for attempt in 1...20 {
+                        let installRes = (try? client.shell("pm install -r -t \(remoteAPK) 2>&1")) ?? ""
+                        let trimmed = installRes.trimmingCharacters(in: .whitespacesAndNewlines)
+                        tvboxLog("SpiderVM[ADB]: pm install (attempt \(attempt)): \(trimmed)")
+                        if trimmed.contains("Success") {
+                            installed = true
+                            _ = try? client.shell("rm -f \(remoteAPK)")
+                            break
+                        }
+                        Thread.sleep(forTimeInterval: 3.0)
+                    }
+                    if !installed {
+                        tvboxLog("SpiderVM[ADB]: pm install 多次重试后仍未成功")
+                        return
+                    }
+                } else {
                     tvboxLog("SpiderVM[ADB]: 未在 App Bundle 中找到 tvbox-worker.apk")
                     return
                 }
-                // 先停止旧的独立 worker 进程，防止占用旧 APK
-                _ = try? client.shell("pkill -f 'com.tvbox.worker.StandaloneMain' 2>/dev/null || true; rm -f \(remoteAPK)")
-                tvboxLog("SpiderVM[ADB]: 正在推送内置 tvbox-worker.apk (versionCode=\(expectedVersion)) -> \(remoteAPK)")
-                try client.push(localURL: apkURL, remotePath: remoteAPK)
-                _ = try? client.shell("chmod 444 \(remoteAPK); mkdir -p \(remoteData)/lib; echo \(expectedVersion) > \(remoteVer)")
             } else {
-                tvboxLog("SpiderVM[ADB]: 检测到已是最新 tvbox-worker.apk (versionCode=\(expectedVersion))，跳过推送")
+                tvboxLog("SpiderVM[ADB]: 检测到已安装最新 com.tvbox.worker (\(expectedVersionCode))，跳过安装")
             }
 
-            // 3. 若 9090 尚未监听，通过 app_process64 后台拉起 StandaloneMain
-            let tcpCheck = ((try? client.shell("grep -i 2382 /proc/net/tcp /proc/net/tcp6 2>/dev/null")) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if tcpCheck.isEmpty {
-                // 注意：不能与后续启动命令写在同一条 sh -c 中用 pkill -f，否则会误杀自身 shell 进程
-                _ = try? client.shell("pkill -f '[c]om.tvbox.worker.StandaloneMain' 2>/dev/null || true")
-                _ = try? client.shell("mkdir -p \(remoteData)/lib; chmod 444 \(remoteAPK) 2>/dev/null || true; rm -f /data/local/tmp/worker.log")
-                // 必须使用 setsid + trap '' HUP 脱离 ADB PTY 会话，避免 shell 关闭时 adbd 发送 SIGHUP 杀掉子进程
-                let launchCmd = "trap '' HUP; CLASSPATH=\(remoteAPK) setsid /system/bin/app_process64 -Djava.class.path=\(remoteAPK) -Djava.library.path=\(remoteData)/lib /data/local/tmp com.tvbox.worker.StandaloneMain \(remoteAPK) \(remoteData) >/data/local/tmp/worker.log 2>&1 </dev/null & echo LAUNCH_PID=$!"
-                let launchOut = ((try? client.shell(launchCmd)) ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                tvboxLog("SpiderVM[ADB]: 已通过 app_process64 启动无头 tvbox-worker (\(launchOut))")
-            }
+            // 3. 禁止 Android Guest 自动息屏/Doze 休眠并停用无关内置 UI 应用（并发执行，避免串行 20+ 次 am/settings 拖慢 30 秒启动）
+            let trimList = Self.shouldApplyLowMemoryTrim
+                ? "settings put global activity_manager_constants max_cached_processes=4 2>/dev/null & "
+                : ""
+            let prepCmd = """
+            (svc power stayon true; settings put system screen_off_timeout 2147483647; dumpsys deviceidle disable; dumpsys deviceidle whitelist +com.tvbox.worker; cmd appops set com.tvbox.worker RUN_IN_BACKGROUND allow; cmd appops set com.tvbox.worker RUN_ANY_IN_BACKGROUND allow; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0) >/dev/null 2>&1 & \
+            \(trimList)\
+            for pkg in com.android.launcher3 com.android.gallery3d com.android.documentsui com.android.calendar com.android.deskclock com.android.contacts com.android.messaging com.android.dialer com.android.camera2 org.lineageos.jelly org.lineageos.aperture org.lineageos.eleven com.android.inputmethod.latin; do \
+              am force-stop "$pkg" >/dev/null 2>&1 & \
+            done
+            """
+            _ = try? client.shell(prepCmd)
+            tvboxLog("SpiderVM[ADB]: 已后台下发省电白名单与无头 UI 裁剪 (lowMemTrim=\(Self.shouldApplyLowMemoryTrim))")
 
-            // 4. 短暂等待 9090 端口监听就绪并输出诊断
-            var tcpOut = ""
-            for _ in 0..<12 {
-                tcpOut = ((try? client.shell("grep -i 2382 /proc/net/tcp /proc/net/tcp6 2>/dev/null")) ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !tcpOut.isEmpty { break }
-                Thread.sleep(forTimeInterval: 0.5)
-            }
-            let pidOut = ((try? client.shell("ps -A | grep app_process | grep -v grep | head -n 2")) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // 4. 拉起 LauncherActivity + WorkerService
+            let actRes = (try? client.shell("am start -n com.tvbox.worker/.LauncherActivity 2>&1")) ?? ""
+            tvboxLog("SpiderVM[ADB]: 启动 LauncherActivity: \(actRes.trimmingCharacters(in: .whitespacesAndNewlines))")
+            let startRes = try client.shell("am start-foreground-service -n com.tvbox.worker/.WorkerService 2>&1 || am startservice -n com.tvbox.worker/.WorkerService 2>&1")
+            tvboxLog("SpiderVM[ADB]: 启动 WorkerService: \(startRes.trimmingCharacters(in: .whitespacesAndNewlines))")
+
+            Thread.sleep(forTimeInterval: 2.0)
+            let pidOut = ((try? client.shell("pidof com.tvbox.worker 2>&1")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let tcpOut = ((try? client.shell("grep -i 2382 /proc/net/tcp /proc/net/tcp6 2>&1")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let pfSummary = backend.checkPortForwardsSummary()
-            tvboxLog("SpiderVM[ADB]: 无头诊断 proc=[\(pidOut.isEmpty ? "无" : pidOut)] | tcp9090=\(tcpOut.isEmpty ? "未监听" : "已监听") | hostPF=[\(pfSummary)]")
-            if tcpOut.isEmpty {
-                let wlog = ((try? client.shell("cat /data/local/tmp/worker.log 2>&1 | tail -n 30; echo '===LC==='; logcat -d -t 40 2>&1 | grep -iE 'StandaloneMain|app_process|AndroidRuntime|RemoteServer|FATAL|art' | tail -n 15")) ?? "")
+            tvboxLog("SpiderVM[ADB]: 诊断 pid=\(pidOut.isEmpty ? "无" : pidOut) | tcp9090=\(tcpOut.isEmpty ? "未监听" : "已监听") | hostPF=[\(pfSummary)]")
+            if pidOut.isEmpty || tcpOut.isEmpty {
+                let lc = ((try? client.shell("logcat -d -t 40 2>&1 | grep -iE 'tvbox|RemoteServer|AndroidRuntime|WorkerService|NanoHTTPD' | tail -n 15")) ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                tvboxLog("SpiderVM[ADB][worker.log]:\n\(wlog.isEmpty ? "(空)" : wlog)")
+                if !lc.isEmpty {
+                    tvboxLog("SpiderVM[ADB][logcat]: \(lc)")
+                }
             }
         } catch {
             tvboxLog("SpiderVM[ADB]: 自动部署 worker-android 失败: \(error.localizedDescription)")
@@ -1358,7 +1399,7 @@ final class LocalSpiderVMManager: NSObject {
                 defer { client.closeConnection(); cont.resume() }
                 do {
                     try client.connect()
-                    let cmd = "ip route 2>&1 | head -n 5; logcat -d -s System.err:V 2>&1 | grep -E 'Exception|Error|Caused by' | grep -v 'NullPointerException' | tail -n 12"
+                    let cmd = "ps -A | grep app_process | grep -v grep | head -n 2; echo '---worker.log---'; tail -n 20 /data/local/tmp/worker.log 2>&1; echo '---crash---'; logcat -d -b crash -t 60 2>&1 | grep -E 'signal |Abort message|Cause:|#0[0-9] pc|#1[0-9] pc|#2[0-4] pc' | tail -n 30"
                     let out = try client.shell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
                     if out.isEmpty {
                         tvboxLog("SpiderVM[GuestLog:\(reason)]: (无匹配异常行)")
