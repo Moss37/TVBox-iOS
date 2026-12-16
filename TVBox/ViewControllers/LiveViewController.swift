@@ -659,6 +659,7 @@ final class LiveViewController: UIViewController {
 
     private func reloadData() {
         let oldName = currentChannel?.channelName
+        let oldGroup = groups.indices.contains(currentGroupIndex) ? groups[currentGroupIndex].groupName : nil
         groups = buildGroupsWithFavorites(from: ApiConfig.shared.liveChannelGroupList)
         groupTable.reloadData()
         channelTable.reloadData()
@@ -672,7 +673,7 @@ final class LiveViewController: UIViewController {
             stopPlayback()
             return
         }
-        if let oldName, let found = findChannel(named: oldName) {
+        if let oldName, let found = findChannel(named: oldName, preferredGroup: oldGroup) {
             play(groupIndex: found.g, channelIndex: found.c)
         } else {
             restoreOrPlayFirst()
@@ -865,13 +866,16 @@ final class LiveViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
     }
 
+    private static let lastGroupDefaultsKey = "tvbox_live_last_group_name"
+
     private func restoreOrPlayFirst() {
         guard groups.contains(where: { !$0.channels.isEmpty }) else {
             stopPlayback()
             return
         }
         let last = UserDefaults.standard.string(forKey: HawkConfig.LIVE_CHANNEL) ?? ""
-        if !last.isEmpty, let found = findChannel(named: last) {
+        let lastGroup = UserDefaults.standard.string(forKey: Self.lastGroupDefaultsKey)
+        if !last.isEmpty, let found = findChannel(named: last, preferredGroup: lastGroup) {
             play(groupIndex: found.g, channelIndex: found.c)
             return
         }
@@ -885,9 +889,23 @@ final class LiveViewController: UIViewController {
         }
     }
 
-    private func findChannel(named name: String) -> (g: Int, c: Int)? {
+    private func findChannel(named name: String, preferredGroup: String? = nil) -> (g: Int, c: Int)? {
+        // 1. 优先匹配上次播放的分组 + 频道名，避免被前面分组的同名频道抢占
+        if let preferredGroup, !preferredGroup.isEmpty {
+            for (gi, g) in groups.enumerated() where g.groupName == preferredGroup {
+                if let ci = g.channels.firstIndex(where: { $0.channelName == name }) {
+                    return (gi, ci)
+                }
+            }
+        }
+        // 2. 兜底全分组按频道名查找（优先跳过「收藏频道」分组）
+        for (gi, g) in groups.enumerated() where g.groupName != "收藏频道" {
+            if let ci = g.channels.firstIndex(where: { $0.channelName == name }) {
+                return (gi, ci)
+            }
+        }
         for (gi, g) in groups.enumerated() {
-            for (ci, ch) in g.channels.enumerated() where ch.channelName == name {
+            if let ci = g.channels.firstIndex(where: { $0.channelName == name }) {
                 return (gi, ci)
             }
         }
@@ -908,6 +926,7 @@ final class LiveViewController: UIViewController {
         sourceRetryCount = 0
 
         UserDefaults.standard.set(channel.channelName, forKey: HawkConfig.LIVE_CHANNEL)
+        UserDefaults.standard.set(groups[groupIndex].groupName, forKey: Self.lastGroupDefaultsKey)
 
         if groupTable.indexPathForSelectedRow != IndexPath(row: groupIndex, section: 0) {
             groupTable.selectRow(at: IndexPath(row: groupIndex, section: 0), animated: false, scrollPosition: .none)
