@@ -214,7 +214,7 @@ final class SettingsViewController: UIViewController {
             SettingTile(id: "clear_history", title: "清空历史", value: "", valueColor: gray, isWide: false),
             SettingTile(id: "clear_cache", title: "清空缓存", value: cacheSize, valueColor: gray, isWide: false),
             SettingTile(id: "clear_pan_cookie", title: "清理网盘Cookie", value: "", valueColor: gray, isWide: false),
-
+            SettingTile(id: "danmaku", title: "弹幕", value: DanmakuConfig.isEnabled ? "开" : "关", valueColor: DanmakuConfig.isEnabled ? UIColor(hex: "4CD964") : gray, isWide: false),
             SettingTile(id: "logs", title: "运行日志", value: "v\(version)", valueColor: gray, isWide: false),
         ]
 
@@ -325,6 +325,10 @@ final class SettingsViewController: UIViewController {
                 self?.clearPanCookies()
             }
             present(dlg, animated: false)
+        case "danmaku":
+            DanmakuConfig.isEnabled.toggle()
+            rebuildItems()
+            showToast(DanmakuConfig.isEnabled ? "已开启弹幕" : "已关闭弹幕")
         case "logs":
             LogManager.action(String(describing: Self.self), "打开日志查看器")
             pushWithNavBar(LogViewerViewController())

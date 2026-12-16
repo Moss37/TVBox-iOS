@@ -26,6 +26,7 @@ final class DetailViewController: UIViewController {
     private var qualityOptions: [(name: String, url: String)] = []
     private var selectedQualityIdx = 0
     private var currentPlayHeaders: [String: String] = [:]
+    private var currentDanmakuURL: URL?
     /// 横版下播放器宽度的三条约束(占比 + 上下限),竖版整组停用改成撑满。
     private var playerWideConstraints: [NSLayoutConstraint] = []
     /// 当前是横版还是竖版;nil = 还没决定过。只在真的翻了才动约束,避免布局循环。
@@ -1233,12 +1234,13 @@ final class DetailViewController: UIViewController {
             vodPlayerViewController.showErrorMessage("无效的播放地址")
             return
         }
-        tvboxLog("播放", "load url=\(u.absoluteString.truncated(140)) headers=\(Array(header.keys))")
+        tvboxLog("播放", "load url=\(u.absoluteString.truncated(140)) headers=\(Array(header.keys)) danmaku=\(currentDanmakuURL?.absoluteString.truncated(80) ?? "none")")
         vodPlayerViewController.load(url: u, title: video.name,
                                      subtitle: "\(selectedFlag) · 第\(selectedEpisodeIdx + 1)集",
                                      resumeAt: resumeSec,
                                      hasNextEpisode: selectedEpisodeIdx + 1 < (vodInfo?.currentEpisodes.count ?? 0),
-                                     headers: header)
+                                     headers: header,
+                                     danmakuURL: currentDanmakuURL)
     }
 
     /// `resumeAt` 是起播位置(秒)。默认 0 = 从头播;续播记录走这里传进来 ——
@@ -1308,12 +1310,14 @@ final class DetailViewController: UIViewController {
                 // 解析 playerContent 返回的 url（兼容 String 单链与 [String] 多画质成对数组 ["清晰 480P", url1, ...]）
                 let parsedQualities = Self.parsePlayURLOptions(from: result["url"])
                 let header = Self.parsePlayHeaders(from: result["header"])
+                let danmakuURL = Self.parseDanmakuURL(from: result["danmaku"] ?? result["danmuku"])
                 let ustr: String
                 if let first = parsedQualities.first {
                     await MainActor.run {
                         self.qualityOptions = parsedQualities
                         self.selectedQualityIdx = 0
                         self.currentPlayHeaders = header
+                        self.currentDanmakuURL = danmakuURL
                         self.qualityBar.setQualities(parsedQualities.map(\.name), selectedIndex: 0)
                     }
                     ustr = first.url
@@ -1321,6 +1325,7 @@ final class DetailViewController: UIViewController {
                     await MainActor.run {
                         self.qualityOptions = []
                         self.selectedQualityIdx = 0
+                        self.currentDanmakuURL = nil
                         self.qualityBar.setQualities([], selectedIndex: 0)
                     }
                     let msg = ((result["msg"] as? String) ?? (result["errMsg"] as? String) ?? (result["error"] as? String) ?? "")
@@ -1465,6 +1470,26 @@ final class DetailViewController: UIViewController {
             return out
         }
         return [:]
+    }
+
+    /// 解析 playerContent.danmaku / danmuku（兼容 String URL 或 [{"name":...,"url":...}] 弹幕数组）。
+    private static func parseDanmakuURL(from raw: Any?) -> URL? {
+        if let str = raw as? String {
+            let fixed = rewriteLocalProxyURL(str)
+            guard !fixed.isEmpty else { return nil }
+            return URL(string: fixed) ?? fixed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
+        }
+        if let arr = raw as? [[String: Any]] {
+            for item in arr {
+                if let u = item["url"] as? String, !u.isEmpty {
+                    let fixed = rewriteLocalProxyURL(u)
+                    if let parsed = URL(string: fixed) ?? fixed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)) {
+                        return parsed
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: - History

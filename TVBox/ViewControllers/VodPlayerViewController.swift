@@ -56,6 +56,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     private let speedBtn = VodControlTileButton(title: "x1.0")
     private let engineBtn = VodControlTileButton(title: "系统")
     private let decodeBtn = VodControlTileButton(title: "硬解")
+    private let danmakuBtn = VodControlTileButton(title: "弹幕开")
+    private let danmakuSettingsBtn = VodControlTileButton(title: "弹幕设置")
     private let introBtn = VodControlTileButton(title: "片头00:00")
     private let outroBtn = VodControlTileButton(title: "片尾00:00")
     private let scaleBtn = VodControlTileButton(title: "默认")
@@ -76,6 +78,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     private let episodePickerTitle = UILabel()
 
     // 播放区 Loading（居中白色大菊花 + 提示文案 + 实时网速）
+    private let danmakuView = DanmakuOverlayView()
+    private var danmakuTask: Task<Void, Never>?
     private let loadingStack = UIStackView()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let loadingTipLabel = UILabel()
@@ -182,6 +186,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         super.viewDidLayoutSubviews()
         engine.view.frame = view.bounds
         controlsView.frame = view.bounds
+        danmakuView.frame = view.bounds
         layoutControls()
         let stackSize = loadingStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         loadingStack.frame = CGRect(
@@ -218,11 +223,12 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         episodePickerGrid.reloadData()
     }
 
-    func load(url: URL, title: String, subtitle: String, resumeAt seconds: Double = 0, hasNextEpisode: Bool = false, headers: [String: String] = [:]) {
+    func load(url: URL, title: String, subtitle: String, resumeAt seconds: Double = 0, hasNextEpisode: Bool = false, headers: [String: String] = [:], danmakuURL: URL? = nil) {
         loadViewIfNeeded()
         engineFallbackUsed = false
         didAutoSkipOutro = false
         userPaused = false
+        loadDanmaku(url: danmakuURL, headers: headers)
         let resolved = LocalMediaStreamProxy.shared.proxiedURLIfNeeded(for: url, headers: headers)
         let playURL = resolved.url
         let playHeaders = resolved.headers
@@ -285,6 +291,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         hideControlsWorkItem?.cancel()
         progressTimer?.invalidate()
         progressTimer = nil
+        danmakuTask?.cancel()
+        danmakuView.reset()
         stopLoadingOverlay()
         errorView.isHidden = true
         episodePickerOverlay.isHidden = true
@@ -321,6 +329,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         hideControlsWorkItem?.cancel()
         progressTimer?.invalidate()
         progressTimer = nil
+        danmakuTask?.cancel()
+        danmakuView.reset()
         stopSpeedMonitor()
         pictureInPictureController?.stopPictureInPicture()
         engine.stop()
@@ -330,6 +340,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     /// 模拟器预览验证辅助：直接展示影视仓全屏控制面板与暂停胶囊样式。
     func previewShowFullscreenMenuAndPause(elapsed: Double = 61, total: Double = 2733, resolution: String = "[ 1920 X 800 ]") {
         loadViewIfNeeded()
+        danmakuTask?.cancel()
+        danmakuView.reset()
         stopLoadingOverlay()
         userPaused = true
         resolutionLabel.text = resolution
@@ -398,6 +410,10 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         speedBtn.setTitle(String(format: "x%.2g", rateOptions[rateIndex]), for: .normal)
         engineBtn.setTitle(Self.engineDisplayName(currentEngineType), for: .normal)
         decodeBtn.setTitle(hardwareDecode ? "硬解" : "软解", for: .normal)
+        danmakuBtn.setTitle(DanmakuConfig.isEnabled ? "弹幕开" : "弹幕关", for: .normal)
+        danmakuView.isDanmakuEnabled = DanmakuConfig.isEnabled
+        danmakuView.playbackRate = rateOptions[rateIndex]
+        danmakuView.applyStyleConfig()
         scaleBtn.setTitle(scale, for: .normal)
     }
 
@@ -520,13 +536,15 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         speedBtn.addTarget(self, action: #selector(cyclePlaybackRate), for: .touchUpInside)
         engineBtn.addTarget(self, action: #selector(cyclePlayerEngine), for: .touchUpInside)
         decodeBtn.addTarget(self, action: #selector(toggleHardwareDecode), for: .touchUpInside)
+        danmakuBtn.addTarget(self, action: #selector(toggleDanmaku), for: .touchUpInside)
+        danmakuSettingsBtn.addTarget(self, action: #selector(openDanmakuSettings), for: .touchUpInside)
         introBtn.addTarget(self, action: #selector(toggleIntroSkip), for: .touchUpInside)
         outroBtn.addTarget(self, action: #selector(toggleOutroSkip), for: .touchUpInside)
         scaleBtn.addTarget(self, action: #selector(cycleAspectRatio), for: .touchUpInside)
         exitFullBtn.addTarget(self, action: #selector(toggleFullscreen), for: .touchUpInside)
 
         [nextBtn, prevBtn, refreshBtn, replayBtn, episodesBtn, speedBtn,
-         engineBtn, decodeBtn, introBtn, outroBtn, scaleBtn, exitFullBtn].forEach {
+         engineBtn, decodeBtn, danmakuBtn, danmakuSettingsBtn, introBtn, outroBtn, scaleBtn, exitFullBtn].forEach {
             actionStack.addArrangedSubview($0)
         }
 
@@ -555,6 +573,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         totalLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
         totalLabel.textAlignment = .right
         bottomPanel.addSubview(totalLabel)
+
+        // 弹幕层：盖在视频画面上、控制栏之下，不拦截手势
+        view.insertSubview(danmakuView, belowSubview: controlsView)
 
         // 4. 全屏选集浮层
         episodePickerOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.86)
@@ -848,6 +869,8 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
     }
 
     private func showError(_ message: String) {
+        danmakuTask?.cancel()
+        danmakuView.reset()
         stopLoadingOverlay()
         errorLabel.text = message
         retryButton.isHidden = retryAction == nil
@@ -887,6 +910,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         let current = engine.currentTime
         let duration = engine.duration
         onProgress?(current)
+        danmakuView.isPaused = userPaused || !loadingStack.isHidden
+        danmakuView.playbackRate = rateOptions[rateIndex]
+        danmakuView.sync(playbackTime: current)
 
         // 兜底卡顿检测：未暂停且无错误时，若播放进度连续 1.5s 未推进则显示「正在缓冲…」，恢复推进立即隐藏
         if pendingURL != nil, !userPaused, errorView.isHidden, !isScrubbing,
@@ -898,7 +924,9 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
                 }
             } else {
                 if stallTickCount > 0 && !loadingStack.isHidden && loadingTipLabel.text == "正在缓冲…" {
-                    stopLoadingOverlay()
+                    danmakuTask?.cancel()
+        danmakuView.reset()
+        stopLoadingOverlay()
                 }
                 stallTickCount = 0
             }
@@ -1117,6 +1145,69 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
             engine.play()
         }
         scheduleControlsHide()
+    }
+
+    private func loadDanmaku(url: URL?, headers: [String: String]) {
+        danmakuTask?.cancel()
+        danmakuView.reset()
+        guard let url else { return }
+        tvboxLog("弹幕", "开始加载弹幕: \(url.absoluteString.truncated(120))")
+        danmakuTask = Task { [weak self] in
+            let items = await DanmakuLoader.fetch(url: url, headers: headers)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                tvboxLog("弹幕", "加载完成: \(items.count) 条")
+                self.danmakuView.setItems(items)
+                self.danmakuView.isDanmakuEnabled = DanmakuConfig.isEnabled
+            }
+        }
+    }
+
+    @objc private func toggleDanmaku() {
+        DanmakuConfig.isEnabled.toggle()
+        danmakuBtn.setTitle(DanmakuConfig.isEnabled ? "弹幕开" : "弹幕关", for: .normal)
+        danmakuView.isDanmakuEnabled = DanmakuConfig.isEnabled
+        scheduleControlsHide()
+    }
+
+    @objc private func openDanmakuSettings() {
+        hideControlsWorkItem?.cancel()
+        let fontNames = ["小", "中", "大"]
+        let speedNames = ["慢", "中", "快"]
+        let alphaNames = ["50%", "78%", "100%"]
+        let areaNames = ["1/4屏", "半屏", "满屏"]
+
+        let alert = UIAlertController(title: "弹幕设置", message: nil, preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "弹幕开关：\(DanmakuConfig.isEnabled ? "开" : "关")", style: .default) { [weak self] _ in
+            self?.toggleDanmaku()
+        })
+        alert.addAction(UIAlertAction(title: "字号：\(fontNames[DanmakuConfig.fontScaleIndex])（点击切换）", style: .default) { [weak self] _ in
+            DanmakuConfig.fontScaleIndex = (DanmakuConfig.fontScaleIndex + 1) % 3
+            self?.danmakuView.applyStyleConfig()
+            self?.openDanmakuSettings()
+        })
+        alert.addAction(UIAlertAction(title: "速度：\(speedNames[DanmakuConfig.speedIndex])（点击切换）", style: .default) { [weak self] _ in
+            DanmakuConfig.speedIndex = (DanmakuConfig.speedIndex + 1) % 3
+            self?.openDanmakuSettings()
+        })
+        alert.addAction(UIAlertAction(title: "透明度：\(alphaNames[DanmakuConfig.alphaIndex])（点击切换）", style: .default) { [weak self] _ in
+            DanmakuConfig.alphaIndex = (DanmakuConfig.alphaIndex + 1) % 3
+            self?.danmakuView.applyStyleConfig()
+            self?.openDanmakuSettings()
+        })
+        alert.addAction(UIAlertAction(title: "显示区域：\(areaNames[DanmakuConfig.areaIndex])（点击切换）", style: .default) { [weak self] _ in
+            DanmakuConfig.areaIndex = (DanmakuConfig.areaIndex + 1) % 3
+            self?.openDanmakuSettings()
+        })
+        alert.addAction(UIAlertAction(title: "完成", style: .cancel) { [weak self] _ in
+            self?.scheduleControlsHide()
+        })
+        if let pop = alert.popoverPresentationController {
+            pop.sourceView = danmakuSettingsBtn
+            pop.sourceRect = danmakuSettingsBtn.bounds
+        }
+        present(alert, animated: true)
     }
 
     @objc private func toggleIntroSkip() {

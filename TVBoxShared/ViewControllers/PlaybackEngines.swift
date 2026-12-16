@@ -1,4 +1,5 @@
 import AVFoundation
+import Compression
 import MobileVLCKit
 import Network
 import UIKit
@@ -915,6 +916,471 @@ final class LocalMediaStreamProxy: NSObject, URLSessionDataDelegate {
             conn.send(content: nil, isComplete: true, completion: .contentProcessed { _ in
                 conn.cancel()
             })
+        }
+    }
+}
+
+// MARK: - 原生弹幕引擎（对齐影视仓：支持 B 站 deflate XML、标准 XML 及 JSON 弹幕，60fps 防重叠轨道渲染）
+
+struct DanmakuItem {
+    enum Mode: Int {
+        case scroll = 1   // 右向左滚动
+        case bottom = 4   // 底部居中固定
+        case top = 5      // 顶部居中固定
+    }
+    let time: Double
+    let mode: Mode
+    let color: UIColor
+    let text: String
+}
+
+enum DanmakuConfig {
+    private static let kEnabled = "tvbox_danmaku_enabled"
+    private static let kFontScale = "tvbox_danmaku_font_scale"   // 0=小(14) 1=中(17) 2=大(20)
+    private static let kSpeedIdx = "tvbox_danmaku_speed_idx"     // 0=慢 1=中 2=快
+    private static let kAlphaIdx = "tvbox_danmaku_alpha_idx"     // 0=50% 1=75% 2=100%
+    private static let kAreaIdx = "tvbox_danmaku_area_idx"       // 0=1/4屏 1=半屏 2=满屏
+
+    static var isEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: kEnabled) == nil { return true }
+            return UserDefaults.standard.bool(forKey: kEnabled)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: kEnabled) }
+    }
+
+    static var fontScaleIndex: Int {
+        get {
+            if UserDefaults.standard.object(forKey: kFontScale) == nil { return 1 }
+            return max(0, min(2, UserDefaults.standard.integer(forKey: kFontScale)))
+        }
+        set { UserDefaults.standard.set(max(0, min(2, newValue)), forKey: kFontScale) }
+    }
+
+    static var speedIndex: Int {
+        get {
+            if UserDefaults.standard.object(forKey: kSpeedIdx) == nil { return 1 }
+            return max(0, min(2, UserDefaults.standard.integer(forKey: kSpeedIdx)))
+        }
+        set { UserDefaults.standard.set(max(0, min(2, newValue)), forKey: kSpeedIdx) }
+    }
+
+    static var alphaIndex: Int {
+        get {
+            if UserDefaults.standard.object(forKey: kAlphaIdx) == nil { return 1 }
+            return max(0, min(2, UserDefaults.standard.integer(forKey: kAlphaIdx)))
+        }
+        set { UserDefaults.standard.set(max(0, min(2, newValue)), forKey: kAlphaIdx) }
+    }
+
+    static var areaIndex: Int {
+        get {
+            if UserDefaults.standard.object(forKey: kAreaIdx) == nil { return 1 }
+            return max(0, min(2, UserDefaults.standard.integer(forKey: kAreaIdx)))
+        }
+        set { UserDefaults.standard.set(max(0, min(2, newValue)), forKey: kAreaIdx) }
+    }
+
+    static var fontSize: CGFloat { [14, 17, 20][fontScaleIndex] }
+    static var baseDuration: Double { [9.5, 7.2, 5.2][speedIndex] }
+    static var opacity: CGFloat { [0.5, 0.78, 1.0][alphaIndex] }
+    static var areaFraction: CGFloat { [0.28, 0.52, 0.85][areaIndex] }
+}
+
+enum DanmakuLoader {
+    /// 拉取并解析远程弹幕（自动处理 B 站 raw deflate 压缩的 list.so、明文 XML 及 JSON 弹幕）。
+    static func fetch(url: URL, headers: [String: String] = [:]) async -> [DanmakuItem] {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        var hasUA = false
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+            if k.caseInsensitiveCompare("User-Agent") == .orderedSame { hasUA = true }
+        }
+        if !hasUA {
+            req.setValue(playbackBrowserUserAgent, forHTTPHeaderField: "User-Agent")
+        }
+        do {
+            let (rawData, _) = try await URLSession.shared.data(for: req)
+            guard !rawData.isEmpty else { return [] }
+            let text = decodeText(from: rawData)
+            guard !text.isEmpty else { return [] }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+                return parseJSON(trimmed).sorted { $0.time < $1.time }
+            }
+            return parseXML(trimmed).sorted { $0.time < $1.time }
+        } catch {
+            LogManager.logDebug("[Danmaku] 拉取失败: \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    private static func decodeText(from data: Data) -> String {
+        // 先尝试直接按 UTF-8 解析明文（XML 或 JSON）
+        if let s = String(data: data, encoding: .utf8),
+           (s.contains("<d ") || s.contains("<i>") || s.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") || s.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[")) {
+            return s
+        }
+        // B 站 list.so 返回 raw deflate（RFC 1951），使用 Apple Compression 框架解压
+        if let inflated = inflateRawDeflate(data), let s = String(data: inflated, encoding: .utf8) {
+            return s
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private static func inflateRawDeflate(_ data: Data) -> Data? {
+        guard !data.isEmpty else { return nil }
+        let dstCapacity = max(65536, min(data.count * 12, 8 * 1024 * 1024))
+        var dst = Data(count: dstCapacity)
+        let decodedSize: Int = data.withUnsafeBytes { srcBuf in
+            guard let srcPtr = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+            return dst.withUnsafeMutableBytes { dstBuf in
+                guard let dstPtr = dstBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+                return compression_decode_buffer(dstPtr, dstCapacity, srcPtr, data.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard decodedSize > 0 else { return nil }
+        dst.count = decodedSize
+        return dst
+    }
+
+    private static func parseXML(_ xml: String) -> [DanmakuItem] {
+        // 匹配 <d p="time,mode,size,color,...">content</d>
+        guard let regex = try? NSRegularExpression(pattern: #"<d\s+p="([^"]+)"[^>]*>([^<]+)</d>"#, options: []) else {
+            return []
+        }
+        let ns = xml as NSString
+        let matches = regex.matches(in: xml, range: NSRange(location: 0, length: ns.length))
+        var out: [DanmakuItem] = []
+        out.reserveCapacity(matches.count)
+        for m in matches where m.numberOfRanges >= 3 {
+            let pStr = ns.substring(with: m.range(at: 1))
+            let rawText = ns.substring(with: m.range(at: 2))
+            let parts = pStr.split(separator: ",")
+            guard parts.count >= 4, let time = Double(parts[0]) else { continue }
+            let modeInt = Int(parts[1]) ?? 1
+            let mode: DanmakuItem.Mode = (modeInt == 4) ? .bottom : (modeInt == 5 ? .top : .scroll)
+            let rgb = Int(parts[3]) ?? 0xFFFFFF
+            let text = unescapeXML(rawText).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            out.append(DanmakuItem(time: time, mode: mode, color: colorFromRGB(rgb), text: text))
+        }
+        return out
+    }
+
+    private static func parseJSON(_ json: String) -> [DanmakuItem] {
+        guard let data = json.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        var out: [DanmakuItem] = []
+
+        func parseTupleArray(_ arr: [Any]) {
+            for entry in arr {
+                guard let row = entry as? [Any], row.count >= 5 else { continue }
+                let time = (row[0] as? Double) ?? Double("\(row[0])") ?? 0
+                let posStr = "\(row[1])".lowercased()
+                let mode: DanmakuItem.Mode = posStr == "top" || posStr == "5" ? .top : (posStr == "bottom" || posStr == "4" ? .bottom : .scroll)
+                let colorStr = "\(row[2])"
+                let color = parseColorString(colorStr)
+                let text = "\(row[4])".trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    out.append(DanmakuItem(time: time, mode: mode, color: color, text: text))
+                }
+            }
+        }
+
+        if let dict = root as? [String: Any] {
+            if let arr = dict["danmuku"] as? [Any] ?? dict["danmaku"] as? [Any] {
+                parseTupleArray(arr)
+            }
+            if let comments = dict["comments"] as? [[String: Any]] {
+                for c in comments {
+                    guard let p = c["p"] as? String, let m = c["m"] as? String else { continue }
+                    let parts = p.split(separator: ",")
+                    guard parts.count >= 3, let time = Double(parts[0]) else { continue }
+                    let modeInt = Int(parts[1]) ?? 1
+                    let mode: DanmakuItem.Mode = (modeInt == 4) ? .bottom : (modeInt == 5 ? .top : .scroll)
+                    let rgb = Int(parts[2]) ?? 0xFFFFFF
+                    let text = m.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        out.append(DanmakuItem(time: time, mode: mode, color: colorFromRGB(rgb), text: text))
+                    }
+                }
+            }
+            if let list = dict["data"] as? [[String: Any]] {
+                for item in list {
+                    let time = (item["time"] as? Double) ?? Double("\(item["time"] ?? 0)") ?? 0
+                    let text = ((item["text"] as? String) ?? (item["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { continue }
+                    let color = parseColorString("\(item["color"] ?? "#FFFFFF")")
+                    out.append(DanmakuItem(time: time, mode: .scroll, color: color, text: text))
+                }
+            }
+        } else if let arr = root as? [Any] {
+            parseTupleArray(arr)
+        }
+        return out
+    }
+
+    private static func colorFromRGB(_ rgb: Int) -> UIColor {
+        let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
+        let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
+        let b = CGFloat(rgb & 0xFF) / 255.0
+        return UIColor(red: r, green: g, blue: b, alpha: 1.0)
+    }
+
+    private static func parseColorString(_ str: String) -> UIColor {
+        let s = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#"), let v = Int(s.dropFirst(), radix: 16) {
+            return colorFromRGB(v)
+        }
+        if let v = Int(s) {
+            return colorFromRGB(v)
+        }
+        return .white
+    }
+
+    private static func unescapeXML(_ s: String) -> String {
+        s.replacingOccurrences(of: "&amp;", with: "&")
+         .replacingOccurrences(of: "&lt;", with: "<")
+         .replacingOccurrences(of: "&gt;", with: ">")
+         .replacingOccurrences(of: "&quot;", with: "\"")
+         .replacingOccurrences(of: "&apos;", with: "'")
+    }
+}
+
+/// 60fps 原生弹幕渲染浮层（支持滚动/顶部/底部弹幕、轨道防重叠、Label 复用、暂停/倍速/Seek 精准同步）。
+final class DanmakuOverlayView: UIView {
+    private final class ActiveSprite {
+        let label: UILabel
+        let mode: DanmakuItem.Mode
+        let track: Int
+        var speed: CGFloat        // pt/s（滚动弹幕用）
+        var remaining: Double     // 剩余存活秒数（顶部/底部固定弹幕用）
+        init(label: UILabel, mode: DanmakuItem.Mode, track: Int, speed: CGFloat, remaining: Double) {
+            self.label = label; self.mode = mode; self.track = track
+            self.speed = speed; self.remaining = remaining
+        }
+    }
+
+    private var items: [DanmakuItem] = []
+    private var cursor = 0
+    private var lastPlaybackTime: Double = -1
+    private var active: [ActiveSprite] = []
+    private var pool: [UILabel] = []
+    private var displayLink: CADisplayLink?
+    private var lastFrameTimestamp: CFTimeInterval = 0
+
+    var isPaused = false
+    var playbackRate: Float = 1.0
+    var isDanmakuEnabled: Bool = DanmakuConfig.isEnabled {
+        didSet {
+            isHidden = !isDanmakuEnabled
+            if !isDanmakuEnabled { clearActiveSprites() }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        backgroundColor = .clear
+        isHidden = !isDanmakuEnabled
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit { stopDisplayLink() }
+
+    func setItems(_ newItems: [DanmakuItem]) {
+        clearActiveSprites()
+        items = newItems
+        cursor = 0
+        lastPlaybackTime = -1
+        if !items.isEmpty { startDisplayLink() } else { stopDisplayLink() }
+    }
+
+    func reset() {
+        clearActiveSprites()
+        items = []
+        cursor = 0
+        lastPlaybackTime = -1
+        stopDisplayLink()
+    }
+
+    func applyStyleConfig() {
+        alpha = DanmakuConfig.opacity
+        let font = UIFont.systemFont(ofSize: DanmakuConfig.fontSize, weight: .semibold)
+        for sp in active {
+            sp.label.font = font
+        }
+    }
+
+    /// 播放器进度推进时调用（0.5s 拍）：自动检测 Seek 跳跃并按时间窗发射弹幕。
+    func sync(playbackTime: Double) {
+        guard isDanmakuEnabled, !isPaused, !items.isEmpty, bounds.width > 40, bounds.height > 40 else {
+            return
+        }
+        alpha = DanmakuConfig.opacity
+        // 检测 Seek 回退或大幅前跳（>2.5s）：清屏并二分重定位游标
+        if lastPlaybackTime < 0 || playbackTime < lastPlaybackTime - 0.8 || playbackTime > lastPlaybackTime + 2.5 {
+            clearActiveSprites()
+            cursor = lowerBound(for: max(0, playbackTime - 0.2))
+        }
+        lastPlaybackTime = playbackTime
+
+        // 每次最多发射 6 条，防止高能瞬间卡顿或满屏堆叠
+        var emitted = 0
+        while cursor < items.count && items[cursor].time <= playbackTime + 0.15 {
+            let item = items[cursor]
+            cursor += 1
+            if playbackTime - item.time <= 1.2, emitted < 6 {
+                emit(item)
+                emitted += 1
+            }
+        }
+    }
+
+    private func lowerBound(for time: Double) -> Int {
+        var lo = 0, hi = items.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if items[mid].time < time { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+
+    private func emit(_ item: DanmakuItem) {
+        let fontSize = DanmakuConfig.fontSize
+        let lineH = ceil(fontSize * 1.42)
+        let usableH = max(lineH, bounds.height * DanmakuConfig.areaFraction)
+        let maxTracks = max(1, Int(usableH / lineH))
+
+        let label = dequeueLabel()
+        label.text = item.text
+        label.textColor = item.color
+        label.font = .systemFont(ofSize: fontSize, weight: .semibold)
+        label.sizeToFit()
+        let w = ceil(label.bounds.width + 6)
+        let h = lineH
+
+        switch item.mode {
+        case .scroll:
+            let duration = max(3.5, DanmakuConfig.baseDuration)
+            let speed = (bounds.width + w) / CGFloat(duration)
+            guard let track = findAvailableScrollTrack(maxTracks: maxTracks, newSpeed: speed) else {
+                recycleLabel(label)
+                return
+            }
+            let y = 8 + CGFloat(track) * lineH
+            label.frame = CGRect(x: bounds.width + 8, y: y, width: w, height: h)
+            addSubview(label)
+            active.append(ActiveSprite(label: label, mode: .scroll, track: track, speed: speed, remaining: duration + 2))
+
+        case .top, .bottom:
+            guard let track = findAvailableFixedTrack(mode: item.mode, maxTracks: min(maxTracks, 4)) else {
+                recycleLabel(label)
+                return
+            }
+            let y = (item.mode == .top)
+                ? (8 + CGFloat(track) * lineH)
+                : max(8, bounds.height - 16 - CGFloat(track + 1) * lineH)
+            label.frame = CGRect(x: floor((bounds.width - w) / 2), y: y, width: w, height: h)
+            addSubview(label)
+            active.append(ActiveSprite(label: label, mode: item.mode, track: track, speed: 0, remaining: 3.8))
+        }
+    }
+
+    private func findAvailableScrollTrack(maxTracks: Int, newSpeed: CGFloat) -> Int? {
+        for t in 0..<maxTracks {
+            var ok = true
+            for sp in active where sp.mode == .scroll && sp.track == t {
+                let tailX = sp.label.frame.maxX
+                // 前一条弹幕尾巴还没完全进入屏幕 + 留白，不能放
+                if tailX > bounds.width - 20 { ok = false; break }
+                // 追尾检测：如果新弹幕更快，检查在旧弹幕离开左边界前是否会追上
+                if newSpeed > sp.speed, sp.speed > 1 {
+                    let oldRemainingSec = tailX / sp.speed
+                    let newTravel = newSpeed * oldRemainingSec
+                    if newTravel > bounds.width - 16 { ok = false; break }
+                }
+            }
+            if ok { return t }
+        }
+        return nil
+    }
+
+    private func findAvailableFixedTrack(mode: DanmakuItem.Mode, maxTracks: Int) -> Int? {
+        for t in 0..<maxTracks {
+            if !active.contains(where: { $0.mode == mode && $0.track == t }) {
+                return t
+            }
+        }
+        return nil
+    }
+
+    private func dequeueLabel() -> UILabel {
+        if let recycled = pool.popLast() { return recycled }
+        let lbl = UILabel()
+        lbl.numberOfLines = 1
+        lbl.layer.shadowColor = UIColor.black.cgColor
+        lbl.layer.shadowOpacity = 0.88
+        lbl.layer.shadowRadius = 1.6
+        lbl.layer.shadowOffset = CGSize(width: 0.8, height: 0.8)
+        return lbl
+    }
+
+    private func recycleLabel(_ lbl: UILabel) {
+        lbl.removeFromSuperview()
+        if pool.count < 80 { pool.append(lbl) }
+    }
+
+    private func clearActiveSprites() {
+        for sp in active { recycleLabel(sp.label) }
+        active.removeAll()
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        lastFrameTimestamp = 0
+        let dl = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        dl.add(to: .main, forMode: .common)
+        displayLink = dl
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastFrameTimestamp = 0
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        if lastFrameTimestamp == 0 {
+            lastFrameTimestamp = link.timestamp
+            return
+        }
+        let rawDt = min(0.1, max(0, link.timestamp - lastFrameTimestamp))
+        lastFrameTimestamp = link.timestamp
+        guard !isPaused, isDanmakuEnabled, !active.isEmpty else { return }
+
+        let dt = rawDt * Double(max(0.25, playbackRate))
+        var i = active.count - 1
+        while i >= 0 {
+            let sp = active[i]
+            if sp.mode == .scroll {
+                sp.label.frame.origin.x -= sp.speed * CGFloat(dt)
+                if sp.label.frame.maxX < -10 {
+                    recycleLabel(sp.label)
+                    active.remove(at: i)
+                }
+            } else {
+                sp.remaining -= dt
+                if sp.remaining <= 0 {
+                    recycleLabel(sp.label)
+                    active.remove(at: i)
+                }
+            }
+            i -= 1
         }
     }
 }
