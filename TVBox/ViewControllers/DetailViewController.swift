@@ -1166,13 +1166,22 @@ final class DetailViewController: UIViewController {
                 if let u = result["url"] as? String, !u.isEmpty {
                     ustr = u
                 } else {
-                    // 若 playerContent 明确返回「未扫码登录」类提示，直接拉起扫码授权弹窗
-                    let msg = (result["msg"] as? String) ?? (result["errMsg"] as? String) ?? ""
+                    let msg = ((result["msg"] as? String) ?? (result["errMsg"] as? String) ?? (result["error"] as? String) ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
                     if msg.contains("扫码") || msg.contains("登录") || msg.lowercased().contains("cookie") {
+                        // playerContent 明确返回「未扫码登录」类提示，直接拉起扫码授权弹窗
                         await MainActor.run {
                             self.coverImageView.isHidden = false
                             self.vodPlayerViewController.reset()
                             self.presentSpiderAuthOverlay(playUrl: url)
+                        }
+                        return
+                    }
+                    if !msg.isEmpty {
+                        // 非登录类明确业务错误（如：夸克盘容量不足,请购买会员扩容或清理空间），对齐影视仓在播放区居中显示
+                        await MainActor.run {
+                            self.coverImageView.isHidden = true
+                            self.vodPlayerViewController.showErrorMessage(msg)
                         }
                         return
                     }

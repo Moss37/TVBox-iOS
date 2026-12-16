@@ -83,6 +83,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     // 错误提示层
     private let errorView = UIView()
+    private let errorIconView = UIImageView()
     private let errorLabel = UILabel()
     private let retryButton = UIButton(type: .system)
     private let errorExitButton = UIButton(type: .system)
@@ -580,10 +581,16 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         errorBackButton.addTarget(self, action: #selector(toggleFullscreen), for: .touchUpInside)
         errorView.addSubview(errorBackButton)
 
+        let warnCfg = UIImage.SymbolConfiguration(pointSize: 28, weight: .light)
+        errorIconView.image = UIImage(systemName: "exclamationmark.triangle", withConfiguration: warnCfg)
+        errorIconView.tintColor = UIColor.white.withAlphaComponent(0.9)
+        errorIconView.contentMode = .scaleAspectFit
+        errorView.addSubview(errorIconView)
+
         errorLabel.textColor = .white
         errorLabel.textAlignment = .center
-        errorLabel.numberOfLines = 2
-        errorLabel.font = .systemFont(ofSize: 13.5)
+        errorLabel.numberOfLines = 3
+        errorLabel.font = .systemFont(ofSize: 14)
         errorView.addSubview(errorLabel)
         retryButton.setTitle("重试", for: .normal)
         retryButton.setTitleColor(.white, for: .normal)
@@ -687,8 +694,12 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
         )
 
         errorBackButton.frame = CGRect(x: side, y: top, width: 36, height: 36)
-        errorLabel.frame = CGRect(x: 24, y: H / 2 - 40, width: W - 48, height: 42)
-        let btnY = H / 2 + 12
+        let hasBtn = !retryButton.isHidden || presentationMode == .fullscreen
+        let iconSize: CGFloat = 30
+        let iconY = hasBtn ? (H / 2 - 58) : (H / 2 - 34)
+        errorIconView.frame = CGRect(x: (W - iconSize) / 2, y: iconY, width: iconSize, height: iconSize)
+        errorLabel.frame = CGRect(x: 20, y: errorIconView.frame.maxY + 8, width: W - 40, height: 44)
+        let btnY = errorLabel.frame.maxY + 8
         let isFS = presentationMode == .fullscreen
         errorBackButton.isHidden = !isFS
         errorExitButton.isHidden = !isFS

@@ -337,8 +337,10 @@ final class SpiderAuthAlert {
     }
 
     private func finish(completed: Bool) {
+        let done = onDone
+        let cancel = onCancel
         teardown()
-        if completed { onDone?() } else { onCancel?() }
+        if completed { done?() } else { cancel?() }
     }
 
     private func teardown() {
