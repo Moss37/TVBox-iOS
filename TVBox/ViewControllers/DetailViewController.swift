@@ -1715,7 +1715,7 @@ final class EpisodeBoxView: UIView {
     private var lastLaidOutWidth: CGFloat = 0
 
     override init(frame: CGRect) {
-        let lay = UICollectionViewFlowLayout()
+        let lay = EpisodeLeftAlignedFlowLayout()
         lay.scrollDirection = .vertical
         lay.minimumInteritemSpacing = EpisodeBoxView.gap
         lay.minimumLineSpacing = EpisodeBoxView.gap
@@ -1879,7 +1879,7 @@ final class EpisodeBoxView: UIView {
     }
 }
 
-extension EpisodeBoxView: UICollectionViewDelegate, UICollectionViewDataSource {
+extension EpisodeBoxView: UICollectionViewDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     func collectionView(_ cv: UICollectionView, numberOfItemsInSection s: Int) -> Int {
         currentEpisodes().count
     }
@@ -1893,42 +1893,139 @@ extension EpisodeBoxView: UICollectionViewDelegate, UICollectionViewDataSource {
     func collectionView(_ cv: UICollectionView, didSelectItemAt i: IndexPath) {
         onSelect?(absoluteIndex(i.item))
     }
+    func collectionView(_ cv: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let eps = currentEpisodes()
+        let avail = max(120, cv.bounds.width - Self.side * 2)
+        let cols = CGFloat(max(1, columns))
+        let baseW = max(56, floor((avail - (cols - 1) * Self.gap) / cols))
+        let halfW = max(baseW, floor((avail - Self.gap) / 2))
+        guard indexPath.item < eps.count else {
+            return CGSize(width: baseW, height: Self.itemHeight)
+        }
+        let name = eps[indexPath.item].name
+        let textW = ceil((name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .semibold)]).width)
+        let neededW = textW + 22
+        // 短剧集名保持 6 列整齐基准宽；较长剧集名自然扩宽，超过半屏时上限为半屏宽（一行 2 格）并触发跑马灯
+        let itemW = min(halfW, max(baseW, neededW))
+        return CGSize(width: itemW, height: Self.itemHeight)
+    }
     /// 分组内下标 → 整个剧集列表里的下标。
     private func absoluteIndex(_ item: Int) -> Int { currentGroup * groupSize + item }
 }
 
-/// 剧集格子。选中态**只变文字颜色**(#02F8E1),底色始终是 #3D3D3D@42% ——
-/// 对齐安卓 SeriesAdapter,老实现整块刷成橙色跟截图不一致。
+/// 左对齐流式布局：当同一行存在不同宽度（或仅 1 个半屏宽长名称剧集）时，保证左侧对齐不漂浮居中。
+private final class EpisodeLeftAlignedFlowLayout: UICollectionViewFlowLayout {
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard let attrs = super.layoutAttributesForElements(in: rect) else { return nil }
+        let copied = attrs.map { $0.copy() as! UICollectionViewLayoutAttributes }
+        var leftMargin = sectionInset.left
+        var maxY: CGFloat = -1
+        for attr in copied where attr.representedElementCategory == .cell {
+            if attr.frame.origin.y >= maxY {
+                leftMargin = sectionInset.left
+            }
+            attr.frame.origin.x = leftMargin
+            leftMargin += attr.frame.width + minimumInteritemSpacing
+            maxY = max(attr.frame.maxY, maxY)
+        }
+        return copied
+    }
+}
+
+/// 剧集格子。选中态变青色文字(#02F8E1)+白色描边；超长文本在选中态自动开启慢速向左无缝跑马灯（对齐影视仓）。
 private final class EpCell: UICollectionViewCell {
-    private let lbl = UILabel()
+    private let clipView = UIView()
+    private let trackView = UIView()
+    private let lbl1 = UILabel()
+    private let lbl2 = UILabel()
+    private var currentName = ""
+    private var isCellSelected = false
+    private let marqueeGap: CGFloat = 36
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        lbl.textAlignment = .center
-        lbl.font = .systemFont(ofSize: 12)
-        // 剧集名常常是「[5.04GB] 01.mp4」,中间截断能同时留住开头和扩展名
-        lbl.lineBreakMode = .byTruncatingMiddle
-        // 用约束而不是 frame + autoresizing:cell 在 init 时 contentView.bounds 可能还是 zero,
-        // 那时候算出来的 frame 会把左右 4pt 留白丢掉
-        lbl.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(lbl)
-        NSLayoutConstraint.activate([
-            lbl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
-            lbl.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
-            lbl.topAnchor.constraint(equalTo: contentView.topAnchor),
-            lbl.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
+        clipView.clipsToBounds = true
+        contentView.addSubview(clipView)
+        clipView.addSubview(trackView)
+        for lbl in [lbl1, lbl2] {
+            lbl.font = .systemFont(ofSize: 12.5)
+            lbl.lineBreakMode = .byTruncatingTail
+            lbl.numberOfLines = 1
+            trackView.addSubview(lbl)
+        }
+        lbl2.isHidden = true
         contentView.backgroundColor = UIColor(hex: "1C1C1E")
         contentView.layer.cornerRadius = 6
         contentView.layer.masksToBounds = true
     }
+
     required init?(coder: NSCoder) { fatalError() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        stopMarquee()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let padX: CGFloat = 10
+        clipView.frame = CGRect(x: padX, y: 0, width: max(0, contentView.bounds.width - padX * 2), height: contentView.bounds.height)
+        updateMarqueeLayout()
+    }
+
     func configure(_ name: String, selected: Bool) {
-        lbl.text = name
-        lbl.textColor = selected ? UIColor(hex: DetailSpec.episodeSelectedHex)
-                                 : UIColor.white.withAlphaComponent(0.88)
-        lbl.font = .systemFont(ofSize: 12.5, weight: selected ? .semibold : .regular)
+        currentName = name
+        isCellSelected = selected
+        let color = selected ? UIColor(hex: DetailSpec.episodeSelectedHex) : UIColor.white.withAlphaComponent(0.88)
+        let font = UIFont.systemFont(ofSize: 12.5, weight: selected ? .semibold : .regular)
+        for lbl in [lbl1, lbl2] {
+            lbl.text = name
+            lbl.textColor = color
+            lbl.font = font
+        }
         contentView.layer.borderWidth = selected ? 1.5 : 0
         contentView.layer.borderColor = selected ? UIColor.white.cgColor : UIColor.clear.cgColor
+        setNeedsLayout()
+        layoutIfNeeded()
+    }
+
+    private func stopMarquee() {
+        trackView.layer.removeAnimation(forKey: "tvbox_marquee")
+        trackView.transform = .identity
+    }
+
+    private func updateMarqueeLayout() {
+        stopMarquee()
+        let clipW = clipView.bounds.width
+        let clipH = clipView.bounds.height
+        guard clipW > 0, clipH > 0 else { return }
+
+        let font = lbl1.font ?? .systemFont(ofSize: 12.5)
+        let textW = ceil((currentName as NSString).size(withAttributes: [.font: font]).width)
+        if isCellSelected && textW > clipW + 2 {
+            // 选中且超出宽度：慢速向左无缝跑马灯（约 28pt/s，对齐影视仓）
+            lbl1.textAlignment = .left
+            lbl2.textAlignment = .left
+            lbl2.isHidden = false
+            let distance = textW + marqueeGap
+            trackView.frame = CGRect(x: 0, y: 0, width: distance + textW, height: clipH)
+            lbl1.frame = CGRect(x: 0, y: 0, width: textW, height: clipH)
+            lbl2.frame = CGRect(x: distance, y: 0, width: textW, height: clipH)
+
+            let anim = CABasicAnimation(keyPath: "transform.translation.x")
+            anim.fromValue = 0
+            anim.toValue = -distance
+            anim.duration = max(4.0, Double(distance / 28.0))
+            anim.repeatCount = .infinity
+            anim.timingFunction = CAMediaTimingFunction(name: .linear)
+            anim.isRemovedOnCompletion = false
+            trackView.layer.add(anim, forKey: "tvbox_marquee")
+        } else {
+            lbl1.textAlignment = .center
+            lbl2.isHidden = true
+            trackView.frame = CGRect(x: 0, y: 0, width: clipW, height: clipH)
+            lbl1.frame = trackView.bounds
+        }
     }
 }
 
