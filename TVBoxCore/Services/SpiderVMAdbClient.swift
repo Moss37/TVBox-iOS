@@ -700,11 +700,16 @@ final class SpiderVMVsockTCPTunnel {
                 }
             }
             if clientFD < 0 {
+                let err = errno
                 lock.lock()
                 let stillRunning = running
+                if err == EBADF || err == EINVAL || err == EOPNOTSUPP {
+                    running = false
+                    if self.listenFD == listenFD { self.listenFD = -1 }
+                }
                 lock.unlock()
-                if !stillRunning { break }
-                if errno == EINTR { continue }
+                if !stillRunning || err == EBADF || err == EINVAL || err == EOPNOTSUPP { break }
+                if err == EINTR { continue }
                 Thread.sleep(forTimeInterval: 0.05)
                 continue
             }

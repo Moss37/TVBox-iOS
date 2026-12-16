@@ -897,6 +897,8 @@ final class LocalSpiderVMManager: NSObject {
             do {
                 try backend.resume()
                 updateState(.running)
+                // iOS 后台挂起会回收本地监听 socket，唤醒后必须立刻重建 127.0.0.1:9090 隧道与反向 HTTP 中继
+                restartHostTunnels(hostPort: Self.localPort, guestPort: 9090)
                 if await probeHealth(timeout: 4.0) {
                     return
                 }
@@ -1054,47 +1056,9 @@ final class LocalSpiderVMManager: NSObject {
             throw vmErr
         }
 
-        // 启动本地 127.0.0.1:<hostPort> -> vsock:5555 (ADB tcp:<guestPort>) 直通隧道
+        // 启动本地 127.0.0.1:<hostPort> -> vsock:5555 (ADB tcp:<guestPort>) 直通隧道与反向 HTTP 中继
         if let keyPair = adbKeyPair {
-            // 必须先释放旧隧道与旧中继，再绑定 127.0.0.1:9090，防止 EADDRINUSE (errno=48) 死锁
-            lock.lock()
-            let oldTunnel = vsockTunnel
-            vsockTunnel = nil
-            let oldRelay = hostHTTPProxyRelay
-            hostHTTPProxyRelay = nil
-            lock.unlock()
-            oldTunnel?.stop()
-            oldRelay?.stop()
-
-            let tunnel = SpiderVMVsockTCPTunnel(
-                localPort: UInt16(config.hostPort),
-                guestPort: UInt16(config.guestPort),
-                keyPair: keyPair,
-                connectVsock: { [weak self] port, timeoutMs in
-                    self?.backend.connectVsock(port: port, timeoutMs: UInt32(max(100, timeoutMs))) ?? -1
-                }
-            )
-            do {
-                try tunnel.start()
-                lock.lock()
-                vsockTunnel = tunnel
-                lock.unlock()
-            } catch {
-                tvboxLog("SpiderVM[Tunnel]: 启动本地 vsock TCP 隧道失败: \(error.localizedDescription)")
-            }
-
-            // 启动反向 HTTP 代理中继（Guest 127.0.0.1:9099 -> vsock:5555 -> iOS URLSession）
-            let relay = SpiderVMHostHTTPProxyRelay(
-                guestPort: 9099,
-                keyPair: keyPair,
-                connectVsock: { [weak self] port, timeoutMs in
-                    self?.backend.connectVsock(port: port, timeoutMs: UInt32(timeoutMs)) ?? -1
-                }
-            )
-            lock.lock()
-            hostHTTPProxyRelay = relay
-            lock.unlock()
-            relay.start()
+            restartHostTunnels(hostPort: config.hostPort, guestPort: config.guestPort, keyPair: keyPair)
         }
 
         let startTime = Date()
@@ -1269,8 +1233,52 @@ final class LocalSpiderVMManager: NSObject {
     }
 
     /// 当 Android 虚拟机主循环存活但 WorkerService 被系统回收时，通过 vsock ADB 秒级热拉活。
+    /// 重建宿主机侧 127.0.0.1:<hostPort> -> vsock:5555 TCP 隧道及反向 HTTP 代理中继。
+    /// iOS App 退到后台挂起后内核会回收监听 socket，唤醒或热拉活前必须先释放旧实例再重新绑定。
+    private func restartHostTunnels(hostPort: Int, guestPort: Int, keyPair: SpiderVMAdbKeyPair? = nil) {
+        guard let kp = keyPair ?? (try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory)) else { return }
+        lock.lock()
+        let oldTunnel = vsockTunnel
+        vsockTunnel = nil
+        let oldRelay = hostHTTPProxyRelay
+        hostHTTPProxyRelay = nil
+        lock.unlock()
+        oldTunnel?.stop()
+        oldRelay?.stop()
+
+        let tunnel = SpiderVMVsockTCPTunnel(
+            localPort: UInt16(hostPort),
+            guestPort: UInt16(guestPort),
+            keyPair: kp,
+            connectVsock: { [weak self] port, timeoutMs in
+                self?.backend.connectVsock(port: port, timeoutMs: UInt32(max(100, timeoutMs))) ?? -1
+            }
+        )
+        do {
+            try tunnel.start()
+            lock.lock()
+            vsockTunnel = tunnel
+            lock.unlock()
+        } catch {
+            tvboxLog("SpiderVM[Tunnel]: 启动本地 vsock TCP 隧道失败: \(error.localizedDescription)")
+        }
+
+        let relay = SpiderVMHostHTTPProxyRelay(
+            guestPort: 9099,
+            keyPair: kp,
+            connectVsock: { [weak self] port, timeoutMs in
+                self?.backend.connectVsock(port: port, timeoutMs: UInt32(timeoutMs)) ?? -1
+            }
+        )
+        lock.lock()
+        hostHTTPProxyRelay = relay
+        lock.unlock()
+        relay.start()
+    }
+
     private func reviveWorkerServiceIfPossible() async -> Bool {
         guard let keyPair = try? SpiderVMAdbKeyPair.loadOrCreate(in: storageDirectory) else { return false }
+        restartHostTunnels(hostPort: Self.localPort, guestPort: 9090, keyPair: keyPair)
         let fd = backend.connectVsock(port: 5555, timeoutMs: 500)
         guard fd >= 0 else { return false }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
