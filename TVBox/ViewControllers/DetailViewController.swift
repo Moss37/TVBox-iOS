@@ -1443,9 +1443,13 @@ final class DetailViewController: UIViewController {
         if s.hasPrefix("proxy://") {
             return proxyBase + "/proxy?" + s.dropFirst("proxy://".count)
         }
-        // 统一改写任意本地/容器/IPv6(%eth0) 代理地址（如 http://127.0.0.1:9978/proxy?...、
-        // http://fe80::...%eth0:9978/proxy?...、http://android-worker:9090/proxy?...）到当前 worker 代理地址
-        for marker in [":9978/proxy?", ":9090/proxy?"] {
+        // 统一改写任意本地/容器/IPv6(%eth0)/未初始化端口(:-1) 的 Spider 代理地址
+        // （如 http://127.0.0.1:-1/proxy?do=bili...、http://127.0.0.1:9978/proxy?...、
+        //   http://fe80::...%eth0:9978/proxy?...、http://android-worker:9090/proxy?...）
+        if let range = s.range(of: #"(?i)^https?://[^/]+/proxy\?(?=.*do=)"#, options: .regularExpression) {
+            return proxyBase + "/proxy?" + s[range.upperBound...]
+        }
+        for marker in [":9978/proxy?", ":9090/proxy?", ":-1/proxy?"] {
             if let range = s.range(of: marker) {
                 return proxyBase + "/proxy?" + s[range.upperBound...]
             }
