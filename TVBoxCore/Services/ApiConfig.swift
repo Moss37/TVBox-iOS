@@ -896,10 +896,61 @@ extension Notification.Name {
 final class RemotePushServer {
     static let shared = RemotePushServer()
 
+    /// 按需监听令牌（RAII）：持有期间启动 9978 推送监听，释放或调用 `invalidate()` 后若无其他活跃入口则立即停止监听。
+    final class Lease {
+        private weak var server: RemotePushServer?
+        private let owner: String
+        private var active = true
+        private let lock = NSLock()
+
+        fileprivate init(server: RemotePushServer, owner: String) {
+            self.server = server
+            self.owner = owner
+        }
+
+        func invalidate() {
+            lock.lock()
+            let wasActive = active
+            active = false
+            lock.unlock()
+            if wasActive {
+                server?.releaseLease(owner: owner)
+            }
+        }
+
+        deinit {
+            invalidate()
+        }
+    }
+
     private let lock = NSLock()
     private var listenFD: Int32 = -1
     private var running = false
+    private var activeLeaseCount = 0
     private(set) var port: UInt16 = 9978
+
+    /// 获取一个按需监听令牌：仅在推送入口展示期间保持监听，退出时释放令牌归零即自动关闭 9978 端口。
+    func acquire(owner: String, preferredPort: UInt16 = 9978) -> Lease {
+        lock.lock()
+        activeLeaseCount += 1
+        let needStart = !running || listenFD < 0
+        lock.unlock()
+        if needStart {
+            start(preferredPort: preferredPort)
+        }
+        return Lease(server: self, owner: owner)
+    }
+
+    fileprivate func releaseLease(owner: String) {
+        lock.lock()
+        activeLeaseCount = max(0, activeLeaseCount - 1)
+        let shouldStop = (activeLeaseCount == 0 && running)
+        lock.unlock()
+        if shouldStop {
+            tvboxLog("RemotePush: 入口 [\(owner)] 已关闭，停止 9978 局域网推送监听")
+            stop()
+        }
+    }
 
     var baseURLString: String {
         let ip = Self.localWiFiIPv4() ?? "127.0.0.1"

@@ -1857,17 +1857,27 @@ private final class LiveAddressDialog: UIViewController, UITableViewDataSource, 
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private var pushLease: RemotePushServer.Lease?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
         loadEntries()
         setupUI()
-        RemotePushServer.shared.start()
+        pushLease = RemotePushServer.shared.acquire(owner: "LiveAddress")
         refreshQRCode()
         observeRemotePush()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pushLease?.invalidate()
+        pushLease = nil
+    }
+
     deinit {
+        pushLease?.invalidate()
+        pushLease = nil
         pushObservers.forEach(NotificationCenter.default.removeObserver)
     }
 

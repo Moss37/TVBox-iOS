@@ -52,7 +52,11 @@ final class ConfigManageViewController: UIViewController {
         history = list
     }
 
+    private var pushLease: RemotePushServer.Lease?
+
     deinit {
+        pushLease?.invalidate()
+        pushLease = nil
         if let obs = pushObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
@@ -61,8 +65,8 @@ final class ConfigManageViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .clear
 
-        // 启动本机 9978 局域网扫码远程推送服务
-        RemotePushServer.shared.start()
+        // 仅在配置弹窗展示期间开启 9978 局域网扫码远程推送监听
+        pushLease = RemotePushServer.shared.acquire(owner: "ConfigManage")
 
         dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
@@ -157,6 +161,12 @@ final class ConfigManageViewController: UIViewController {
 
         line.backgroundColor = UIColor(hex: "DDDDDD")
         cardView.addSubview(line)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pushLease?.invalidate()
+        pushLease = nil
     }
 
     override func viewDidLayoutSubviews() {
@@ -997,12 +1007,15 @@ final class PushViewController: UIViewController, UITextViewDelegate {
     private let closeBtn = UIButton(type: .system)
 
     private var pushObserver: NSObjectProtocol?
+    private var pushLease: RemotePushServer.Lease?
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     override var prefersStatusBarHidden: Bool { true }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     deinit {
+        pushLease?.invalidate()
+        pushLease = nil
         if let obs = pushObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
@@ -1012,7 +1025,7 @@ final class PushViewController: UIViewController, UITextViewDelegate {
         view.backgroundColor = .black
         navigationController?.setNavigationBarHidden(true, animated: false)
 
-        RemotePushServer.shared.start()
+        pushLease = RemotePushServer.shared.acquire(owner: "PushPage")
         let pushURL = RemotePushServer.shared.baseURLString
 
         TVBoxCloseButtonHelper.style(closeBtn)
@@ -1087,6 +1100,12 @@ final class PushViewController: UIViewController, UITextViewDelegate {
         b.clipsToBounds = true
         b.addTarget(self, action: action, for: .touchUpInside)
         view.addSubview(b)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pushLease?.invalidate()
+        pushLease = nil
     }
 
     override func viewDidLayoutSubviews() {

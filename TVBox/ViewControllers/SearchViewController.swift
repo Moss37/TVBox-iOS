@@ -86,10 +86,22 @@ final class SearchViewController: UIViewController {
     override var prefersStatusBarHidden: Bool { true }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
+    private var remotePushLease: RemotePushServer.Lease?
+
     deinit {
         LogManager.lifecycle(String(describing: Self.self), #function)
+        remotePushLease?.invalidate()
+        remotePushLease = nil
         hotTask?.cancel()
         if let obs = remoteSearchObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed {
+            remotePushLease?.invalidate()
+            remotePushLease = nil
+        }
     }
 
     override func viewDidLoad() {
@@ -423,8 +435,10 @@ final class SearchViewController: UIViewController {
     }
 
     @objc private func tapRemote() {
-        RemotePushServer.shared.start()
-        let url = RemotePushServer.shared.baseURLString
+        if remotePushLease == nil {
+            remotePushLease = RemotePushServer.shared.acquire(owner: "RemoteSearch")
+        }
+        let url = RemotePushServer.shared.baseURLString + "?tab=push"
         let alert = UIAlertController(
             title: "远程搜索",
             message: "同一 Wi-Fi 下用手机或电脑浏览器访问：\n\(url)\n输入片名推送即可自动开始搜索。",
