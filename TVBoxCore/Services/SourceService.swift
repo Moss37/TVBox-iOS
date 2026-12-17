@@ -12,6 +12,17 @@ actor SourceService {
     /// 内置 Android 虚拟机冷启动期间的首页加载超时（需覆盖 VM 首次启动耗时）。
     private static let vmBootHomeLoadTimeout: TimeInterval = 300
 
+    /// 当前生效的全源搜索并发数：0=自动（内置虚拟机默认 10、远程代理默认 16），自定义安全钳制在 1...32。
+    static var defaultSearchConcurrency: Int {
+        LocalSpiderVMManager.currentMode == .embeddedVM ? 10 : 16
+    }
+
+    static var effectiveSearchConcurrency: Int {
+        let saved = UserDefaults.standard.integer(forKey: HawkConfig.SEARCH_CONCURRENCY)
+        guard saved > 0 else { return defaultSearchConcurrency }
+        return min(max(saved, 1), 32)
+    }
+
     private static func fmt(_ t: TimeInterval) -> String { String(format: "%.2f", t) }
 
     // MARK: - Sort (homeContent)
@@ -305,8 +316,7 @@ actor SourceService {
                     return
                 }
 
-                // 纯 ART 无头模式下内存与 CPU 余量充足，搜索并发放宽至 6（对齐 WorkerExecutor 8 线程，始终为详情/播放预留 2 线程 + 6 隧道槽位）。
-                let maxConcurrency = (LocalSpiderVMManager.currentMode == .embeddedVM) ? 6 : 10
+                let maxConcurrency = Self.effectiveSearchConcurrency
                 await withTaskGroup(of: (String, [Movie.Video]).self) { group in
                     var nextIndex = 0
                     let initialCount = min(maxConcurrency, sources.count)

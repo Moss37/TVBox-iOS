@@ -172,6 +172,10 @@ final class SettingsViewController: UIViewController {
         let homeSource = ApiConfig.shared.homeSourceBean?.name ?? "未配置"
         let homeRec = enumName(["豆瓣热播", "站点推荐", "观看历史"], key: HawkConfig.HOME_REC, fallback: "豆瓣热播")
         let searchView = enumName(["文字列表", "缩略图"], key: HawkConfig.SEARCH_VIEW, fallback: "文字列表")
+        let savedConcurrency = defaults.integer(forKey: HawkConfig.SEARCH_CONCURRENCY)
+        let concurrencyText = savedConcurrency > 0
+            ? "\(SourceService.effectiveSearchConcurrency) 并发"
+            : "默认(\(SourceService.defaultSearchConcurrency))"
         let spUrl = defaults.string(forKey: "spider_proxy_url") ?? HawkConfig.SPIDER_PROXY_DEFAULT
         let vodPlayer = shortEngineName(PlayerEngine(rawValue: defaults.integer(forKey: HawkConfig.PLAY_TYPE_VOD)) ?? .system)
         let livePlayer = shortEngineName(PlayerEngine(rawValue: defaults.integer(forKey: HawkConfig.PLAY_TYPE_LIVE)) ?? .system)
@@ -219,6 +223,8 @@ final class SettingsViewController: UIViewController {
             SettingTile(id: "clear_history", title: "清空历史", value: "", valueColor: gray, isWide: false),
             SettingTile(id: "clear_cache", title: "清空缓存", value: cacheSize, valueColor: gray, isWide: false),
             SettingTile(id: "clear_pan_cookie", title: "清理网盘Cookie", value: "", valueColor: gray, isWide: false),
+            SettingTile(id: "search_concurrency", title: "搜索并发", value: concurrencyText, valueColor: gray, isWide: false),
+
             SettingTile(id: "logs", title: "运行日志", value: "v\(version)", valueColor: gray, isWide: false),
         ]
 
@@ -339,6 +345,8 @@ final class SettingsViewController: UIViewController {
             DanmakuConfig.isEnabled.toggle()
             rebuildItems()
             showToast(DanmakuConfig.isEnabled ? "已开启弹幕" : "已关闭弹幕")
+        case "search_concurrency":
+            showSearchConcurrencyPicker()
         case "logs":
             LogManager.action(String(describing: Self.self), "打开日志查看器")
             pushWithNavBar(LogViewerViewController())
@@ -522,6 +530,53 @@ final class SettingsViewController: UIViewController {
             }
         }
         present(dlg, animated: false)
+    }
+
+    private func showSearchConcurrencyPicker() {
+        let presets = [0, 4, 8, 10, 12, 16, 20]
+        var opts = presets.map { v -> String in
+            v == 0 ? "自动 (默认 \(SourceService.defaultSearchConcurrency))" : "\(v) 并发"
+        }
+        opts.append("自定义输入 (1~32)…")
+        showPicker("搜索并发数", opts: opts) { [weak self] idx in
+            guard let self else { return }
+            if idx < presets.count {
+                let val = presets[idx]
+                if val == 0 {
+                    self.defaults.removeObject(forKey: HawkConfig.SEARCH_CONCURRENCY)
+                    self.showToast("已恢复默认并发 (\(SourceService.defaultSearchConcurrency))")
+                } else {
+                    self.defaults.set(val, forKey: HawkConfig.SEARCH_CONCURRENCY)
+                    self.showToast("已设置搜索并发数为 \(val)")
+                }
+                self.rebuildItems()
+            } else {
+                let cur = self.defaults.integer(forKey: HawkConfig.SEARCH_CONCURRENCY)
+                let dlg = TVBoxInputDialog(
+                    title: "自定义搜索并发数",
+                    placeholder: "输入 1~32 的整数（留空恢复默认）",
+                    initialText: cur > 0 ? "\(cur)" : "",
+                    showClear: true
+                ) { [weak self] text in
+                    guard let self else { return }
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        self.defaults.removeObject(forKey: HawkConfig.SEARCH_CONCURRENCY)
+                        self.showToast("已恢复默认并发 (\(SourceService.defaultSearchConcurrency))")
+                        self.rebuildItems()
+                        return
+                    }
+                    guard let n = Int(trimmed), (1...32).contains(n) else {
+                        self.showToast("请输入 1~32 之间的整数")
+                        return
+                    }
+                    self.defaults.set(n, forKey: HawkConfig.SEARCH_CONCURRENCY)
+                    self.showToast("已设置搜索并发数为 \(n)")
+                    self.rebuildItems()
+                }
+                self.present(dlg, animated: false)
+            }
+        }
     }
 
     private func showAliTokenInput() {

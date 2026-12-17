@@ -31,6 +31,8 @@ struct HawkConfig {
     static let PLAY_TIME_STEP = "play_time_step"
     static let DOH_URL = "doh_url"
     static let SEARCH_VIEW = "search_view"
+    /// 全源搜索最大并发数（0 表示自动：内置虚拟机默认 10、远程代理默认 16；自定义支持 1...32）
+    static let SEARCH_CONCURRENCY = "search_concurrency"
     static let HOME_REC = "home_rec"
     static let SPIDER_PROXY_URL = "spider_proxy_url"
     /// 默认 Spider 代理地址(Route A:Mac 上网关 8090,LAN IP)。

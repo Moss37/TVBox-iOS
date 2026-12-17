@@ -605,7 +605,7 @@ final class SpiderVMVsockTCPTunnel {
     private let connectVsock: (UInt32, Int32) -> Int32
 
     private let lock = NSLock()
-    private let streamSemaphore = DispatchSemaphore(value: 12)
+    private let streamSemaphore = DispatchSemaphore(value: 24)
     private var listenFD: Int32 = -1
     private var running = false
 
