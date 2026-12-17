@@ -389,6 +389,7 @@ private final class ConfigRepoCell: UITableViewCell {
 /// - 点击调用 `ApiConfig.shared.applyRoute(url:)` 仅切子线路，绝不污染「配置」仓库列表。
 final class RouteManageViewController: UIViewController {
     private var lines: [MultiRepoEntry] = []
+    private var didScrollToActiveRoute = false
 
     private let dimView = UIView()
     private let cardView = UIView()
@@ -462,6 +463,13 @@ final class RouteManageViewController: UIViewController {
         subLabel.frame = CGRect(x: pad, y: titleLabel.frame.maxY + 2, width: cardW - pad * 2, height: 16)
         let tableY = subLabel.frame.maxY + 8
         tableView.frame = CGRect(x: pad, y: tableY, width: cardW - pad * 2, height: max(40, cardH - tableY - pad))
+
+        if !didScrollToActiveRoute, tableView.bounds.height > 0,
+           let activeIdx = lines.firstIndex(where: { ApiConfig.shared.isActiveRepo($0.url) }) {
+            didScrollToActiveRoute = true
+            tableView.layoutIfNeeded()
+            tableView.scrollToRow(at: IndexPath(row: activeIdx, section: 0), at: .middle, animated: false)
+        }
     }
 
     @objc private func dismissSelf() { dismiss(animated: true) }

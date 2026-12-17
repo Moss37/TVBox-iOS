@@ -9,6 +9,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         LogManager.setup()
         LogManager.lifecycle(String(describing: Self.self), #function)
+        UIApplication.shared.isIdleTimerDisabled = true
         return true
     }
 
@@ -255,21 +256,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        enforceKeepScreenAwake()
         if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
             self.window = appDelegate.attachAndLaunch(in: windowScene)
         }
     }
 
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        enforceKeepScreenAwake()
+        LocalSpiderVMManager.shared.resumeIfSuspended()
+    }
+
     func sceneDidBecomeActive(_ scene: UIScene) {
-        UIApplication.shared.isIdleTimerDisabled = true
+        enforceKeepScreenAwake()
+        LocalSpiderVMManager.shared.resumeIfSuspended()
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
-        UIApplication.shared.isIdleTimerDisabled = false
+        // 不在此处关闭 isIdleTimerDisabled：短暂的系统中断（通知、控制中心、弹窗）不应导致回到前台后常亮失效；
+        // App 真正退后台或手动锁屏时，iOS 系统会自动接管休眠。
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        UIApplication.shared.isIdleTimerDisabled = false
         LocalSpiderVMManager.shared.suspendIfRunning()
+    }
+
+    /// 强制刷新 iOS 空闲熄屏计时器（先置 false 再置 true，防止部分 iOS 版本状态不同步导致前台自动熄屏）。
+    private func enforceKeepScreenAwake() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        UIApplication.shared.isIdleTimerDisabled = true
     }
 }
