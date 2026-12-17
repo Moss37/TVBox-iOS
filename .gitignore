@@ -1,62 +1,41 @@
-# Xcode
-#
-# gitignore contributors: remember to update Global/Xcode.gitignore, Objective-C.gitignore & Swift.gitignore
+# 用户明确要求忽略的后端代理目录
+tvbox-worker/
+tvbox-proxy/
 
-## User settings
-xcuserdata/
-
-## Obj-C/Swift specific
-*.hmap
-
-## App packaging
+# Xcode / CocoaPods / 构建产物
+.build/
+.build-tv/
+build/
+DerivedData/
+Pods/
+ThirdParty/
+*.xcarchive
 *.ipa
 *.dSYM.zip
 *.dSYM
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcworkspace/xcuserdata/
 
-## Playgrounds
-timeline.xctimeline
-playground.xcworkspace
+# 参考仓库（非本工程源码）
+TVBoxOS-main/
 
-# Swift Package Manager
-#
-# Add this line if you want to avoid checking in source code from Swift Package Manager dependencies.
-# Packages/
-# Package.pins
-# Package.resolved
-# *.xcodeproj
-#
-# Xcode automatically generates this directory with a .xcworkspacedata file and xcuserdata
-# hence it is not needed unless you have added a package configuration file to your project
-# .swiftpm
+# HarmonyOS 构建与 IDE 缓存
+TVBox_ohos/.hvigor/
+TVBox_ohos/.idea/
+TVBox_ohos/oh_modules/
+TVBox_ohos/**/build/
+TVBox_ohos/local.properties
 
-.build/
+# 系统与工具元数据
+.DS_Store
+.claude/
+.zcode/
+*.swp
+*.swo
+*~
 
-# CocoaPods
-#
-# We recommend against adding the Pods directory to your .gitignore. However
-# you should judge for yourself, the pros and cons are mentioned at:
-# https://guides.cocoapods.org/using/using-cocoapods.html#should-i-check-the-pods-directory-into-source-control
-#
-# Pods/
-#
-# Add this line if you want to avoid checking in source code from the Xcode workspace
-# *.xcworkspace
-
-# Carthage
-#
-# Add this line if you want to avoid checking in source code from Carthage dependencies.
-# Carthage/Checkouts
-
-Carthage/Build/
-
-# fastlane
-#
-# It is recommended to not store the screenshots in the git repo.
-# Instead, use fastlane to re-generate the screenshots whenever they are needed.
-# For more information about the recommended setup visit:
-# https://docs.fastlane.tools/best-practices/source-control/#source-control
-
-fastlane/report.xml
-fastlane/Preview.html
-fastlane/screenshots/**/*.png
-fastlane/test_output
+# 运行时镜像与临时缓存
+*.erofs
+*.img
+*.qcow2

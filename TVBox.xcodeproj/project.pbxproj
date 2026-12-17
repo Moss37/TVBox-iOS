@@ -1,0 +1,1745 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		006F7549AA56C0810E10A3EE /* Pods_TVBoxMac.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7A40F19120025BB1D37BCB4A /* Pods_TVBoxMac.framework */; };
+		02B5F17EC39F16B40FE595EC /* VodCardCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C8A54222537261FD868985E /* VodCardCell.swift */; };
+		04A5D1FAFC84F8CC40AEF76F /* DataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162E59C951DC6DC0E16805F6 /* DataStore.swift */; };
+		053F90CB7497C46FB666FB38 /* SpiderAuthOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BF04932F71C6050D79587C /* SpiderAuthOverlayView.swift */; };
+		055FB3D6CB760052F17C8253 /* LogViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41922F62BDAA55D51CA9D25B /* LogViewerViewController.swift */; };
+		05C9E21999C78C70DBD73110 /* Notification+Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */; };
+		05EADC9B5590EF9332DF38BE /* PlaybackEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */; };
+		07489ABFE6A4A777CD36F02D /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1742A2F9450A371EBF5AFB4 /* SourceService.swift */; };
+		08A90E9C5F3F1F0357109CEE /* LaunchScreen.xib in Resources */ = {isa = PBXBuildFile; fileRef = 81CF62A4753E852A0E2DF470 /* LaunchScreen.xib */; };
+		08AC4CBFDF21BC0EDB5509DC /* DataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162E59C951DC6DC0E16805F6 /* DataStore.swift */; };
+		0DB3527EF8E96B131572863F /* AliyunQRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BB7C71E8C3576D78A4E264 /* AliyunQRService.swift */; };
+		0ECC9880E7BDFB2E28F7BBD0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C078B1507FBF1CA8F95B24BF /* Assets.xcassets */; };
+		0EEE754F185785146DC2D15B /* LogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB48744CC445294BD120980 /* LogManager.swift */; };
+		0FBA5150C3E95D5AB3A16BF7 /* UIImageView+loadImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B539EBF2061ED8F9966CD68 /* UIImageView+loadImage.swift */; };
+		12357C5876A1EFB90B4EE4FA /* CategoryPillButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 228454F1F0AA978446F5DE0E /* CategoryPillButton.swift */; };
+		1356718D3ECD600DC2A413E0 /* SourceNameCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F603B879FDBE6E167DB173 /* SourceNameCache.swift */; };
+		142F9DAA93A8941A66D38A6D /* Notification+Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */; };
+		1713DBA75FE444D490BE0F7D /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F45DF94360E4D3E7D2F41DA /* HistoryViewController.swift */; };
+		176245FD255E8AA874BB0E0E /* VodCardCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B80986DC4CADAA30B7BCAD8 /* VodCardCell.swift */; };
+		181EF61146D0187300D95F04 /* FileViewerControllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1383B355577CFD10D8FA95 /* FileViewerControllers.swift */; };
+		18BA4FB0EB3736566960DB1C /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1742A2F9450A371EBF5AFB4 /* SourceService.swift */; };
+		18BC37F7CF332C3768E64341 /* MacPlayerControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77A5F8D12B6965B617660C07 /* MacPlayerControlsView.swift */; };
+		1940C87C7EDA3F852BF66808 /* FileViewerControllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1383B355577CFD10D8FA95 /* FileViewerControllers.swift */; };
+		1B05C793BA2ADBE724338F21 /* AliyunQRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B51C0AB8EF2971751FAD1F32 /* AliyunQRService.swift */; };
+		1B7EDA78E9173BC74E591D96 /* TVEpisodeCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88B322C0D76104F7792E7C9B /* TVEpisodeCell.swift */; };
+		1D2BB0CC445EB2394B750241 /* SourceNameCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F603B879FDBE6E167DB173 /* SourceNameCache.swift */; };
+		1E37F3DD953CEDCB4D137745 /* InitialConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52D0D8BC41B643545E3216C2 /* InitialConfigViewController.swift */; };
+		21129627E255C997CF7C6F71 /* TVImageBrowserViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ABF9BBB2E95C603C6FB6706 /* TVImageBrowserViewController.swift */; };
+		211D6454359558AD69008C84 /* FavoritesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C188FF48285C258ABAEA581 /* FavoritesViewController.swift */; };
+		22314688957BA3AE1D5F31E9 /* TVPlaybackEngineFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BE30676D70F00276A6F4E70 /* TVPlaybackEngineFactory.swift */; };
+		23AC7831CE801444580AB82A /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1480F09D454C3F31DFD4F7 /* SettingsViewController.swift */; };
+		24DAD1F1F8D5111422D8155F /* TVSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF359C9721461297E53DAE1B /* TVSettingsViewController.swift */; };
+		25B3925FFCD8373F59A6D9A6 /* FileServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE5CE6E832CA3C7887EF9C67 /* FileServices.swift */; };
+		271B7E78A8661E9FA3C033BA /* FolderListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBB2863B96C7F2162BEF2093 /* FolderListViewController.swift */; };
+		2775641ED75604A1797F3823 /* LiveViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3216DA046E37FAF9B1305DBA /* LiveViewController.swift */; };
+		27BD4E20980AE454980D8BC8 /* TVActionButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD54A446879F6F7571636CD /* TVActionButton.swift */; };
+		2E9F04807D500ACCF9BF0334 /* LogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB48744CC445294BD120980 /* LogManager.swift */; };
+		3011E44DA91430F5EAE83FEC /* TVGhostButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2DA1AE8184DF8DB0F55B2A6 /* TVGhostButton.swift */; };
+		349110BCE5D7AAC0A19B24E3 /* LogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB48744CC445294BD120980 /* LogManager.swift */; };
+		36E8A4E000F3824EC532A631 /* TVAudioPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54E15C38496514E3E1D58A2C /* TVAudioPlayerViewController.swift */; };
+		37D1F5D8E867723646E32C8A /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99592EEAED5AC8AB2DBAD201 /* HistoryViewController.swift */; };
+		3A391BF805D41E202D388A83 /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CA9455FFF05CD2CBC3AD2DA /* SearchViewController.swift */; };
+		3A3F7F7224FFB276E437A4EA /* CategoryListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50253284C3BA53A830E4BA02 /* CategoryListViewController.swift */; };
+		3A5AEDC85AEA937E57D24762 /* TVCategoryPillCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B793FB4ECB49232719093DD /* TVCategoryPillCell.swift */; };
+		3B04AB8B87E8DF4E3A08D807 /* NSColor+Hex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FFDFDC45B0C5C40C77DCB05 /* NSColor+Hex.swift */; };
+		3D74CFC6C78787F0B4CCECAB /* NetworkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 594D95B47DCA9C1A775AA721 /* NetworkManager.swift */; };
+		3E98A6B112E9E208F56014A6 /* NetworkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 594D95B47DCA9C1A775AA721 /* NetworkManager.swift */; };
+		3F171CFA965296ADCBA9991A /* ConfigManageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E2C4345A5BBD996B20D78F /* ConfigManageViewController.swift */; };
+		414057471411B2702950E565 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8D01A78E18BC21425532FAEE /* Assets.xcassets */; };
+		41A9E4B2653335258D03483E /* LaunchScreen.xib in Resources */ = {isa = PBXBuildFile; fileRef = 23B50E914CF4CDF35AE29750 /* LaunchScreen.xib */; };
+		44E651D7EB1B2BAF9101E5BF /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DA7A9C36DB69D3567ED4C6C /* AppDelegate.swift */; };
+		464626D283735E6112D36D94 /* LogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB48744CC445294BD120980 /* LogManager.swift */; };
+		5EA12C0100000000000000B1 /* SearchSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0100000000000000A1 /* SearchSpec.swift */; };
+		5EA12C0100000000000000B2 /* SearchSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0100000000000000A1 /* SearchSpec.swift */; };
+		5EA12C0100000000000000B3 /* SearchSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0100000000000000A1 /* SearchSpec.swift */; };
+		5EA12C0100000000000000B4 /* SearchSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0100000000000000A1 /* SearchSpec.swift */; };
+		5EA12C0200000000000000B5 /* PadMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0200000000000000A2 /* PadMetrics.swift */; };
+		5EA12C0400000000000000B6 /* DetailSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0400000000000000A3 /* DetailSpec.swift */; };
+		5EA12C0400000000000000B7 /* DetailSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0400000000000000A3 /* DetailSpec.swift */; };
+		5EA12C0400000000000000B8 /* DetailSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0400000000000000A3 /* DetailSpec.swift */; };
+		5EA12C0400000000000000B9 /* DetailSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA12C0400000000000000A3 /* DetailSpec.swift */; };
+		48A7B5BF21BAAAFC68E9D392 /* FavoritesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C188FF48285C258ABAEA581 /* FavoritesViewController.swift */; };
+		49A56A3E83B8D8A270007354 /* TVLogViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D19321C7D466FA9EAAA6469 /* TVLogViewerViewController.swift */; };
+		4A302B8A99889D4648FA015B /* Notification+Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */; };
+		4B6E4A894F6CB5982CCFA390 /* ApiConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 421F990C9089A96C51506D74 /* ApiConfig.swift */; };
+		52816648E44C39007B78C877 /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1742A2F9450A371EBF5AFB4 /* SourceService.swift */; };
+		538BF05EC64607C54F3D0C1C /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F9A6E6EE283567822A1252 /* Models.swift */; };
+		5412732D1751705C55E71B7D /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CA9455FFF05CD2CBC3AD2DA /* SearchViewController.swift */; };
+		5598299D15FA1FFA36ED2D6D /* TVRootNavigationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7935A26CEC71217BF5894E7C /* TVRootNavigationController.swift */; };
+		55A8295717244A493EB49AEA /* TVAliyunQRLoginOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EDDA1F28F985C05142937AA /* TVAliyunQRLoginOverlay.swift */; };
+		560AF779713459954A6A61E3 /* TVDownloadViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6885AF6ABA84657FE932D1A8 /* TVDownloadViewController.swift */; };
+		57080AE78A235E01692413F9 /* CategoryListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50253284C3BA53A830E4BA02 /* CategoryListViewController.swift */; };
+		570AF70C0A5815005C6A68A8 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0088FE0E9D5FC800A169FD /* SettingsViewController.swift */; };
+		58DEA3BCDE3432E234FD318C /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B01E0AE5B04BF53B94CEED10 /* HomeViewController.swift */; };
+		5931762B5BF379ED39E99489 /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F751DA2F33485832DE18F7F /* SearchViewController.swift */; };
+		5AF9285349B5B3156CF37415 /* LiveViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110B8318F4007DB6CCE18161 /* LiveViewController.swift */; };
+		5B0C8AF13E51030BB907E31F /* MacPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24C12C31D776D4CDE470BD24 /* MacPlaybackEngine.swift */; };
+		5B2D7ECBDF918C474BAB83F7 /* UIColor+Hex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00A7D26035BB68A9F730F15D /* UIColor+Hex.swift */; };
+		632B03ACA5FE91A6221288FF /* TVPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06ADF7691084051157F1247 /* TVPlayerViewController.swift */; };
+		639A0663EF9F85FAC2F61692 /* LogViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41922F62BDAA55D51CA9D25B /* LogViewerViewController.swift */; };
+		667350191C3A17501629C3BB /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 38C417555B72EA72DAFAAA27 /* Main.storyboard */; };
+		68023576F5D63BB87AD14B38 /* LiveViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110B8318F4007DB6CCE18161 /* LiveViewController.swift */; };
+		68537A1B0A78717F5B91F0DD /* TVEbookReaderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1927CA5520C67D00C0A0436 /* TVEbookReaderViewController.swift */; };
+		6FBA3E96A1CDD2B1B7BA56AE /* VodPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AEE7BDEBA2DE1E9E07DD44 /* VodPlayerViewController.swift */; };
+		725FCD391834B73851DBC83D /* ChannelCollectionViewItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 242DB23F330C5B1D296AAAE0 /* ChannelCollectionViewItem.swift */; };
+		74B89916105EF0392BD03CB6 /* Pods_TVBoxPad.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E8BB1D696036EEFE2F2E6AB3 /* Pods_TVBoxPad.framework */; };
+		761AA9398EE3F4DE2687037A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C078B1507FBF1CA8F95B24BF /* Assets.xcassets */; };
+		7A539255ACA3E06768221A21 /* AliyunQRLoginOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4273652F45A1F72AE7C44CE /* AliyunQRLoginOverlayView.swift */; };
+		7D05F7AD3DE2430CE098F5BB /* ApiConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 421F990C9089A96C51506D74 /* ApiConfig.swift */; };
+		7DA5334D97F40444209ED0B2 /* ApiConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 421F990C9089A96C51506D74 /* ApiConfig.swift */; };
+		7E7983C36C528F2587E24DC9 /* PlaybackWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92B87CA7BA0C4096430F2FC /* PlaybackWindowController.swift */; };
+		7F99F15AE33DA2C8BFCC34E3 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A1082267CDCB1F033B29D2 /* NetworkMonitor.swift */; };
+		8277A8CC6BAF21BC32952CCD /* TVHomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79303AEF5C55041B15AF45CC /* TVHomeViewController.swift */; };
+		83399C3B9ECA4F5FFD758CC3 /* TVSearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D12574AF1DCBF039FD3C981 /* TVSearchViewController.swift */; };
+		838DF2D83AC4ACB88061FFCD /* RootNavigationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2B63F0FF1CB131C6F3925B /* RootNavigationController.swift */; };
+		843498C61C8379B50A0165DF /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F9A6E6EE283567822A1252 /* Models.swift */; };
+		87993CB3F76E07BEAF1B1CE4 /* InitialConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A138B5BBC7132790E5E791FC /* InitialConfigViewController.swift */; };
+		8909AE61FDA09EF09856AD69 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1480F09D454C3F31DFD4F7 /* SettingsViewController.swift */; };
+		8C99CFC765953F986765E8EB /* DataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162E59C951DC6DC0E16805F6 /* DataStore.swift */; };
+		8CDD08013F946E72843DF4D4 /* FavoritesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53867D1B70D93653612C47A6 /* FavoritesViewController.swift */; };
+		8D6524AB396A45AADB6CB8A8 /* Date+DisplayString.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23D9E01353CFA6F399532EA8 /* Date+DisplayString.swift */; };
+		8DBC33E7E544E4E6454AF49B /* AliyunQRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BB7C71E8C3576D78A4E264 /* AliyunQRService.swift */; };
+		8EA300CBB84A13E20753C5F6 /* TVPlaybackEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EFDE9D9FEE4C08B3AC5A4DF /* TVPlaybackEngines.swift */; };
+		917D12B0A0912DAF88C2F91B /* SourceNameCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F603B879FDBE6E167DB173 /* SourceNameCache.swift */; };
+		96928E20B004328AB55769A1 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9282ACE31BAD4EFE8AEA1BD /* AppDelegate.swift */; };
+		970168F832E6E3A01F48D143 /* Pods_TVBoxTV.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 34DE78B6929F2B47C069DF64 /* Pods_TVBoxTV.framework */; };
+		9934C133D14F8D8933348364 /* AliyunQRLoginOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4273652F45A1F72AE7C44CE /* AliyunQRLoginOverlayView.swift */; };
+		9A7A0DF850AA6C39054A6F5A /* DetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD60AA96C720E6EB13DCC598 /* DetailViewController.swift */; };
+		9AFEAC97DEBE9C21B5B8300D /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26003BA39242F413D78F6370 /* HomeViewController.swift */; };
+		9BA0301E11F07D5C58374B72 /* FileServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE5CE6E832CA3C7887EF9C67 /* FileServices.swift */; };
+		9C09CF8942344D959CCF2CFA /* RootViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D522F22C25007B0043875AE /* RootViewController.swift */; };
+		9EB1FF7FF34660F37ED7C365 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99592EEAED5AC8AB2DBAD201 /* HistoryViewController.swift */; };
+		A03D5176ACD4681BC4E4DFD9 /* RepoPopups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CD171B6D3ED5A5820DF115A /* RepoPopups.swift */; };
+		A051B5FC389D888E8441D67D /* TVOptionPickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5955D5147436E2A47C25AE62 /* TVOptionPickerViewController.swift */; };
+		A56E4D62A35EC3FCD40A3098 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF92C8A4C19C4A2ED8D83F3C /* AppDelegate.swift */; };
+		A5AAB7BB3DAF0DEFBE58CAD2 /* MacLivePlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25110E0B682A4C04B5AF7B3E /* MacLivePlayerViewController.swift */; };
+		A7AE2EDCB80340032F67264C /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F9A6E6EE283567822A1252 /* Models.swift */; };
+		A9199FAF627A3A79811E0474 /* PadSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12250D3F05AD304ACEFACEA6 /* PadSettingsViewController.swift */; };
+		A9E60BF1AD4A2DB673A4A01F /* RootNavigationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2B63F0FF1CB131C6F3925B /* RootNavigationController.swift */; };
+		AB45323AB806D8A026EDE688 /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F63B272BEEB7AE983EE72C7 /* HomeViewController.swift */; };
+		AD5F8FCF269046C9705031EC /* TVSpiderAuthAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61624069246144E50A069EF1 /* TVSpiderAuthAlert.swift */; };
+		ADCEAA767CAEF3C61EEA77F0 /* MainWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4649AA2A7BFEAFA7CEB68D68 /* MainWindowController.swift */; };
+		AEA49FF4413613EF8EC4723C /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1742A2F9450A371EBF5AFB4 /* SourceService.swift */; };
+		B1D2F9F62D24104BB3A713F4 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A1082267CDCB1F033B29D2 /* NetworkMonitor.swift */; };
+		B2A906E6B201CEB66D3F41DD /* ConfigManageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E2C4345A5BBD996B20D78F /* ConfigManageViewController.swift */; };
+		B4CB83F240E9EDB9940352F2 /* UIImageView+loadImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C0FE90CBD0D8DF3785D2A8 /* UIImageView+loadImage.swift */; };
+		B884D47F1D53DAD518055DA8 /* InitialConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52D0D8BC41B643545E3216C2 /* InitialConfigViewController.swift */; };
+		BB32A9693BEB74EAC325C438 /* UIColor+Hex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EAB5A972715BB126F00C9C2 /* UIColor+Hex.swift */; };
+		BB52BA73C1FE31376FCCBA50 /* TVCategoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F63BB248F852414C59E0548 /* TVCategoryViewController.swift */; };
+		BCB166638B414C0B96E58F9C /* SpiderAuthOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BF04932F71C6050D79587C /* SpiderAuthOverlayView.swift */; };
+		C003F467CDAD6767B5ADC131 /* Date+DisplayString.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AA393F13E0A4CA520A20F5 /* Date+DisplayString.swift */; };
+		C1797941A81439D518816CE6 /* ApiConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 421F990C9089A96C51506D74 /* ApiConfig.swift */; };
+		C378A8BBCB2320A37198DBFE /* VodCardCollectionViewItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA76809DE3C1FF200B68EC6 /* VodCardCollectionViewItem.swift */; };
+		C37ED4BA114101244D83AE63 /* UIImageView+loadImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C0FE90CBD0D8DF3785D2A8 /* UIImageView+loadImage.swift */; };
+		C5ED272E978255BBB3456DA7 /* TVPosterCardCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5558C0C09F54B954EC3EEE69 /* TVPosterCardCell.swift */; };
+		C7A21BC4CE48494C94C941CA /* DetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33EEEBE819BB928F5BBD5125 /* DetailViewController.swift */; };
+		C7E577417BC315734EA12582 /* FileServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE5CE6E832CA3C7887EF9C67 /* FileServices.swift */; };
+		C8A0ED91A01B7C0E3FC1D030 /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 38C417555B72EA72DAFAAA27 /* Main.storyboard */; };
+		C95F3E0FD89EEFAEAC1F1253 /* TVFileBaseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D8A18DEFD8ED5FEE5DBF5F /* TVFileBaseViewController.swift */; };
+		CAEA4ADBF32CBBF74DB37D1E /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A97CF8684629AC209659D24 /* AppDelegate.swift */; };
+		CCB66CC03B85DAC2DE98B3FC /* TVHistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27787C74DEE06A5D68AA6A34 /* TVHistoryViewController.swift */; };
+		CD26E4531B5921B64B738316 /* DownloadOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60EA3430ABA70D84795606AB /* DownloadOverlayView.swift */; };
+		CE6387DD4457602230577738 /* TVDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DBBC13889C65CCD09AF252 /* TVDetailViewController.swift */; };
+		CF955BF1B2C19C83A5B39133 /* Notification+Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */; };
+		CFC784224909D2546DE7BB18 /* LivePlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71B772CF7C9C1FEF86C49B2F /* LivePlayerViewController.swift */; };
+		CFEBDD7ECDE1D0DFCD08F58B /* FileServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE5CE6E832CA3C7887EF9C67 /* FileServices.swift */; };
+		D2D497A589EEE729E2FEF1E3 /* TVConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8BC6B6C28CD0125EF9A2A68 /* TVConfigViewController.swift */; };
+		D3355A2E9BF67E7FF4280124 /* TVFavoritesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59214ED4E01FA1539AAE5E93 /* TVFavoritesViewController.swift */; };
+		D4A57ED8413E6578E432137C /* TVFocusableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70463D0985968698995C4B0F /* TVFocusableView.swift */; };
+		D8E142B5EE58F2743467384E /* NetworkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 594D95B47DCA9C1A775AA721 /* NetworkManager.swift */; };
+		D9F847B1B9F509885AAC5AF0 /* Pods_TVBox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F56F5025BB978F3997A6043D /* Pods_TVBox.framework */; };
+		DE95DF237267B797763946AA /* VodPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AEE7BDEBA2DE1E9E07DD44 /* VodPlayerViewController.swift */; };
+		E1D5CFD2E19CE85EABE8E5B0 /* ProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 030E5903D499E87B12ED80C0 /* ProfileViewController.swift */; };
+		E4B449D5D93061CC9FF8772E /* DownloadOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60EA3430ABA70D84795606AB /* DownloadOverlayView.swift */; };
+		E9E6552AF2B2DA91E656245A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F9A6E6EE283567822A1252 /* Models.swift */; };
+		EA13B906E685D68D7BEFE326 /* DataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162E59C951DC6DC0E16805F6 /* DataStore.swift */; };
+		EA830FB2140C00B666A7DFBD /* Date+DisplayString.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23D9E01353CFA6F399532EA8 /* Date+DisplayString.swift */; };
+		EC500F25C40D4F873143FE99 /* PlaybackEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */; };
+		ED2E0B5BAF285BB0B817981A /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A1082267CDCB1F033B29D2 /* NetworkMonitor.swift */; };
+		EEAF64D0DBA04D3060C983F7 /* UIColor+Hex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EAB5A972715BB126F00C9C2 /* UIColor+Hex.swift */; };
+		EF2ADE2E2BC563BFB48CDEDF /* TVSettingsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32569C56BB8412B57ABD4B4 /* TVSettingsCard.swift */; };
+		F08C4F5A1718F53AD56D689D /* NetworkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 594D95B47DCA9C1A775AA721 /* NetworkManager.swift */; };
+		F47F70533AACE77A57048CE2 /* DetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD60AA96C720E6EB13DCC598 /* DetailViewController.swift */; };
+		F4911932B295C05E2FA38D7A /* SourceNameCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F603B879FDBE6E167DB173 /* SourceNameCache.swift */; };
+		F8A36E24461EED44A1D23B45 /* EpisodeCollectionViewItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B3C1593F93B17D5BF06DE26 /* EpisodeCollectionViewItem.swift */; };
+		F97A9E8898E2F3BCBFA10655 /* NSImage+Load.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F011ADC4D78DDB383EE816 /* NSImage+Load.swift */; };
+		FC00FDCF6BBD241FFB8D34EB /* TVLiveViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF97D3CD79B860B108BEC93 /* TVLiveViewController.swift */; };
+		FCFFE9E0399A630EEF1BB749 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A1082267CDCB1F033B29D2 /* NetworkMonitor.swift */; };
+		FE24FCCEBD24FD18783B4C5A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B85148E20DCD328DBA681782 /* Assets.xcassets */; };
+		FF0FCD9B90A82BCB6441C2C9 /* LivePlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71B772CF7C9C1FEF86C49B2F /* LivePlayerViewController.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		00A7D26035BB68A9F730F15D /* UIColor+Hex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIColor+Hex.swift"; sourceTree = "<group>"; };
+		0263F812BDE97CC3E3D59C7E /* Pods-TVBox.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBox.debug.xcconfig"; path = "Target Support Files/Pods-TVBox/Pods-TVBox.debug.xcconfig"; sourceTree = "<group>"; };
+		030E5903D499E87B12ED80C0 /* ProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileViewController.swift; sourceTree = "<group>"; };
+		0ABF9BBB2E95C603C6FB6706 /* TVImageBrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVImageBrowserViewController.swift; sourceTree = "<group>"; };
+		0B793FB4ECB49232719093DD /* TVCategoryPillCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVCategoryPillCell.swift; sourceTree = "<group>"; };
+		0C2A6665BB3E03928EBC05E8 /* Pods-TVBoxPad.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxPad.release.xcconfig"; path = "Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad.release.xcconfig"; sourceTree = "<group>"; };
+		0DA7A9C36DB69D3567ED4C6C /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		10C088487E16EF22E6158795 /* TVBoxTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TVBoxTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		10E2C4345A5BBD996B20D78F /* ConfigManageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigManageViewController.swift; sourceTree = "<group>"; };
+		110B8318F4007DB6CCE18161 /* LiveViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveViewController.swift; sourceTree = "<group>"; };
+		12250D3F05AD304ACEFACEA6 /* PadSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadSettingsViewController.swift; sourceTree = "<group>"; };
+		162E59C951DC6DC0E16805F6 /* DataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataStore.swift; sourceTree = "<group>"; };
+		1C1A8E4077A768DC2243602A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		1D19321C7D466FA9EAAA6469 /* TVLogViewerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLogViewerViewController.swift; sourceTree = "<group>"; };
+		1D957FDCA3BF70B4E51B79E9 /* Pods-TVBoxMac.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxMac.release.xcconfig"; path = "Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac.release.xcconfig"; sourceTree = "<group>"; };
+		1EDDA1F28F985C05142937AA /* TVAliyunQRLoginOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVAliyunQRLoginOverlay.swift; sourceTree = "<group>"; };
+		20C0FE90CBD0D8DF3785D2A8 /* UIImageView+loadImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIImageView+loadImage.swift"; sourceTree = "<group>"; };
+		20F603B879FDBE6E167DB173 /* SourceNameCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceNameCache.swift; sourceTree = "<group>"; };
+		228454F1F0AA978446F5DE0E /* CategoryPillButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryPillButton.swift; sourceTree = "<group>"; };
+		2323EAE60E5612AECCD99296 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/LaunchScreen.xib; sourceTree = "<group>"; };
+		23D9E01353CFA6F399532EA8 /* Date+DisplayString.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Date+DisplayString.swift"; sourceTree = "<group>"; };
+		242DB23F330C5B1D296AAAE0 /* ChannelCollectionViewItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelCollectionViewItem.swift; sourceTree = "<group>"; };
+		24C12C31D776D4CDE470BD24 /* MacPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPlaybackEngine.swift; sourceTree = "<group>"; };
+		24DBBC13889C65CCD09AF252 /* TVDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVDetailViewController.swift; sourceTree = "<group>"; };
+		25110E0B682A4C04B5AF7B3E /* MacLivePlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLivePlayerViewController.swift; sourceTree = "<group>"; };
+		25D8A18DEFD8ED5FEE5DBF5F /* TVFileBaseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVFileBaseViewController.swift; sourceTree = "<group>"; };
+		26003BA39242F413D78F6370 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		27787C74DEE06A5D68AA6A34 /* TVHistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVHistoryViewController.swift; sourceTree = "<group>"; };
+		2B0088FE0E9D5FC800A169FD /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		2EB48744CC445294BD120980 /* LogManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogManager.swift; sourceTree = "<group>"; };
+		3216DA046E37FAF9B1305DBA /* LiveViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveViewController.swift; sourceTree = "<group>"; };
+		33EEEBE819BB928F5BBD5125 /* DetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailViewController.swift; sourceTree = "<group>"; };
+		34DE78B6929F2B47C069DF64 /* Pods_TVBoxTV.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_TVBoxTV.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		39BF04932F71C6050D79587C /* SpiderAuthOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderAuthOverlayView.swift; sourceTree = "<group>"; };
+		3B3C1593F93B17D5BF06DE26 /* EpisodeCollectionViewItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeCollectionViewItem.swift; sourceTree = "<group>"; };
+		3C188FF48285C258ABAEA581 /* FavoritesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesViewController.swift; sourceTree = "<group>"; };
+		3CA9455FFF05CD2CBC3AD2DA /* SearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewController.swift; sourceTree = "<group>"; };
+		3CD171B6D3ED5A5820DF115A /* RepoPopups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepoPopups.swift; sourceTree = "<group>"; };
+		3F63BB248F852414C59E0548 /* TVCategoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVCategoryViewController.swift; sourceTree = "<group>"; };
+		406FB0CF25ACAB585CFC76CE /* Pods-TVBox.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBox.release.xcconfig"; path = "Target Support Files/Pods-TVBox/Pods-TVBox.release.xcconfig"; sourceTree = "<group>"; };
+		411699D38188BBE4505F64A2 /* Pods-TVBoxTV.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxTV.release.xcconfig"; path = "Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV.release.xcconfig"; sourceTree = "<group>"; };
+		41922F62BDAA55D51CA9D25B /* LogViewerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogViewerViewController.swift; sourceTree = "<group>"; };
+		41BB3F9F648D1212591647CE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		421F990C9089A96C51506D74 /* ApiConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApiConfig.swift; sourceTree = "<group>"; };
+		4649AA2A7BFEAFA7CEB68D68 /* MainWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowController.swift; sourceTree = "<group>"; };
+		50253284C3BA53A830E4BA02 /* CategoryListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryListViewController.swift; sourceTree = "<group>"; };
+		52D0D8BC41B643545E3216C2 /* InitialConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InitialConfigViewController.swift; sourceTree = "<group>"; };
+		53867D1B70D93653612C47A6 /* FavoritesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesViewController.swift; sourceTree = "<group>"; };
+		54E15C38496514E3E1D58A2C /* TVAudioPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVAudioPlayerViewController.swift; sourceTree = "<group>"; };
+		5558C0C09F54B954EC3EEE69 /* TVPosterCardCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPosterCardCell.swift; sourceTree = "<group>"; };
+		57AA393F13E0A4CA520A20F5 /* Date+DisplayString.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Date+DisplayString.swift"; sourceTree = "<group>"; };
+		59214ED4E01FA1539AAE5E93 /* TVFavoritesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVFavoritesViewController.swift; sourceTree = "<group>"; };
+		594D95B47DCA9C1A775AA721 /* NetworkManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkManager.swift; sourceTree = "<group>"; };
+		5955D5147436E2A47C25AE62 /* TVOptionPickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVOptionPickerViewController.swift; sourceTree = "<group>"; };
+		5A1383B355577CFD10D8FA95 /* FileViewerControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileViewerControllers.swift; sourceTree = "<group>"; };
+		5B80986DC4CADAA30B7BCAD8 /* VodCardCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VodCardCell.swift; sourceTree = "<group>"; };
+		5DA98F7D1C7992461DCD225E /* Pods-TVBoxPad.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxPad.debug.xcconfig"; path = "Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad.debug.xcconfig"; sourceTree = "<group>"; };
+		5F63B272BEEB7AE983EE72C7 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		60EA3430ABA70D84795606AB /* DownloadOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadOverlayView.swift; sourceTree = "<group>"; };
+		61624069246144E50A069EF1 /* TVSpiderAuthAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSpiderAuthAlert.swift; sourceTree = "<group>"; };
+		617E44711A773152E940A546 /* TVBox.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TVBox.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6885AF6ABA84657FE932D1A8 /* TVDownloadViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVDownloadViewController.swift; sourceTree = "<group>"; };
+		6BE30676D70F00276A6F4E70 /* TVPlaybackEngineFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPlaybackEngineFactory.swift; sourceTree = "<group>"; };
+		6EAB5A972715BB126F00C9C2 /* UIColor+Hex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIColor+Hex.swift"; sourceTree = "<group>"; };
+		6FFDFDC45B0C5C40C77DCB05 /* NSColor+Hex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSColor+Hex.swift"; sourceTree = "<group>"; };
+		70463D0985968698995C4B0F /* TVFocusableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVFocusableView.swift; sourceTree = "<group>"; };
+		70F9A6E6EE283567822A1252 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		5EA12C0100000000000000A1 /* SearchSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchSpec.swift; sourceTree = "<group>"; };
+		5EA12C0400000000000000A3 /* DetailSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailSpec.swift; sourceTree = "<group>"; };
+		5EA12C0200000000000000A2 /* PadMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadMetrics.swift; sourceTree = "<group>"; };
+		71B772CF7C9C1FEF86C49B2F /* LivePlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePlayerViewController.swift; sourceTree = "<group>"; };
+		7737553F07F300240E169F81 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		77A5F8D12B6965B617660C07 /* MacPlayerControlsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPlayerControlsView.swift; sourceTree = "<group>"; };
+		79303AEF5C55041B15AF45CC /* TVHomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVHomeViewController.swift; sourceTree = "<group>"; };
+		7935A26CEC71217BF5894E7C /* TVRootNavigationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVRootNavigationController.swift; sourceTree = "<group>"; };
+		7A40F19120025BB1D37BCB4A /* Pods_TVBoxMac.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_TVBoxMac.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A97CF8684629AC209659D24 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		7F2B63F0FF1CB131C6F3925B /* RootNavigationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootNavigationController.swift; sourceTree = "<group>"; };
+		7F751DA2F33485832DE18F7F /* SearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewController.swift; sourceTree = "<group>"; };
+		85E40149E647FFD59F23E5F9 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/LaunchScreen.xib; sourceTree = "<group>"; };
+		88B322C0D76104F7792E7C9B /* TVEpisodeCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVEpisodeCell.swift; sourceTree = "<group>"; };
+		8B539EBF2061ED8F9966CD68 /* UIImageView+loadImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIImageView+loadImage.swift"; sourceTree = "<group>"; };
+		8C8A54222537261FD868985E /* VodCardCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VodCardCell.swift; sourceTree = "<group>"; };
+		8D01A78E18BC21425532FAEE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		8EFDE9D9FEE4C08B3AC5A4DF /* TVPlaybackEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPlaybackEngines.swift; sourceTree = "<group>"; };
+		98A1082267CDCB1F033B29D2 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
+		99592EEAED5AC8AB2DBAD201 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
+		9D12574AF1DCBF039FD3C981 /* TVSearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSearchViewController.swift; sourceTree = "<group>"; };
+		9D522F22C25007B0043875AE /* RootViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewController.swift; sourceTree = "<group>"; };
+		9F45DF94360E4D3E7D2F41DA /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
+		A138B5BBC7132790E5E791FC /* InitialConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InitialConfigViewController.swift; sourceTree = "<group>"; };
+		A1C80E4798F8B8C3F22FAD7F /* TVBoxMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TVBoxMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2DA1AE8184DF8DB0F55B2A6 /* TVGhostButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVGhostButton.swift; sourceTree = "<group>"; };
+		A32569C56BB8412B57ABD4B4 /* TVSettingsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsCard.swift; sourceTree = "<group>"; };
+		AB1480F09D454C3F31DFD4F7 /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		B000E58E03A516B8BA75CD8A /* Pods-TVBoxMac.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxMac.debug.xcconfig"; path = "Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac.debug.xcconfig"; sourceTree = "<group>"; };
+		B01E0AE5B04BF53B94CEED10 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		B1742A2F9450A371EBF5AFB4 /* SourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceService.swift; sourceTree = "<group>"; };
+		B51C0AB8EF2971751FAD1F32 /* AliyunQRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AliyunQRService.swift; sourceTree = "<group>"; };
+		B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngines.swift; sourceTree = "<group>"; };
+		B85148E20DCD328DBA681782 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB6C1B37078C2146874BA2E1 /* TVBoxPad-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "TVBoxPad-Bridging-Header.h"; sourceTree = "<group>"; };
+		BE5CE6E832CA3C7887EF9C67 /* FileServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileServices.swift; sourceTree = "<group>"; };
+		C06ADF7691084051157F1247 /* TVPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPlayerViewController.swift; sourceTree = "<group>"; };
+		C078B1507FBF1CA8F95B24BF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		C1426FECDC56905333A0FEDA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C4594A3859AA1F11EA85DD73 /* TVBox-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "TVBox-Bridging-Header.h"; sourceTree = "<group>"; };
+		CBB2863B96C7F2162BEF2093 /* FolderListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderListViewController.swift; sourceTree = "<group>"; };
+		CD60AA96C720E6EB13DCC598 /* DetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailViewController.swift; sourceTree = "<group>"; };
+		CF359C9721461297E53DAE1B /* TVSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsViewController.swift; sourceTree = "<group>"; };
+		D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Notification+Config.swift"; sourceTree = "<group>"; };
+		D4273652F45A1F72AE7C44CE /* AliyunQRLoginOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AliyunQRLoginOverlayView.swift; sourceTree = "<group>"; };
+		D5AEE7BDEBA2DE1E9E07DD44 /* VodPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VodPlayerViewController.swift; sourceTree = "<group>"; };
+		D7BB7C71E8C3576D78A4E264 /* AliyunQRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AliyunQRService.swift; sourceTree = "<group>"; };
+		D8BC6B6C28CD0125EF9A2A68 /* TVConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVConfigViewController.swift; sourceTree = "<group>"; };
+		DAF97D3CD79B860B108BEC93 /* TVLiveViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLiveViewController.swift; sourceTree = "<group>"; };
+		DB128C1FAB2AB38B561BA145 /* TVBoxPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TVBoxPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DDD54A446879F6F7571636CD /* TVActionButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVActionButton.swift; sourceTree = "<group>"; };
+		E3765A08119132507D2E9357 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
+		E8BB1D696036EEFE2F2E6AB3 /* Pods_TVBoxPad.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_TVBoxPad.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		E9282ACE31BAD4EFE8AEA1BD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		E92B87CA7BA0C4096430F2FC /* PlaybackWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackWindowController.swift; sourceTree = "<group>"; };
+		F1927CA5520C67D00C0A0436 /* TVEbookReaderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVEbookReaderViewController.swift; sourceTree = "<group>"; };
+		F1F011ADC4D78DDB383EE816 /* NSImage+Load.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSImage+Load.swift"; sourceTree = "<group>"; };
+		F56F5025BB978F3997A6043D /* Pods_TVBox.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_TVBox.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		F943AA6C395BADA9CC78A1A1 /* Pods-TVBoxTV.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-TVBoxTV.debug.xcconfig"; path = "Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV.debug.xcconfig"; sourceTree = "<group>"; };
+		FCA76809DE3C1FF200B68EC6 /* VodCardCollectionViewItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VodCardCollectionViewItem.swift; sourceTree = "<group>"; };
+		FF92C8A4C19C4A2ED8D83F3C /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		679065735C352BC75878DF22 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				006F7549AA56C0810E10A3EE /* Pods_TVBoxMac.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		74C24B7D2912BB38FC2DE867 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				74B89916105EF0392BD03CB6 /* Pods_TVBoxPad.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		97DC578BD8D61AFE2FDFCCC3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D9F847B1B9F509885AAC5AF0 /* Pods_TVBox.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B6EE549C9D8E84B8C1A1C4E9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				970168F832E6E3A01F48D143 /* Pods_TVBoxTV.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		089BA16256688352A21E1F46 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				B51C0AB8EF2971751FAD1F32 /* AliyunQRService.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		1718A68EAD232640538E7510 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				A138B5BBC7132790E5E791FC /* InitialConfigViewController.swift */,
+				3CD171B6D3ED5A5820DF115A /* RepoPopups.swift */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		1F5D9D15CA8017668624749A /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				8C8A54222537261FD868985E /* VodCardCell.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		247BCC9066983AEA8C9A2C02 /* Root */ = {
+			isa = PBXGroup;
+			children = (
+				9D522F22C25007B0043875AE /* RootViewController.swift */,
+			);
+			path = Root;
+			sourceTree = "<group>";
+		};
+		259A1606FDB93BC1D304106E /* ViewControllers */ = {
+			isa = PBXGroup;
+			children = (
+				10E2C4345A5BBD996B20D78F /* ConfigManageViewController.swift */,
+				CD60AA96C720E6EB13DCC598 /* DetailViewController.swift */,
+				3C188FF48285C258ABAEA581 /* FavoritesViewController.swift */,
+				5A1383B355577CFD10D8FA95 /* FileViewerControllers.swift */,
+				99592EEAED5AC8AB2DBAD201 /* HistoryViewController.swift */,
+				5F63B272BEEB7AE983EE72C7 /* HomeViewController.swift */,
+				71B772CF7C9C1FEF86C49B2F /* LivePlayerViewController.swift */,
+				110B8318F4007DB6CCE18161 /* LiveViewController.swift */,
+				7F2B63F0FF1CB131C6F3925B /* RootNavigationController.swift */,
+				3CA9455FFF05CD2CBC3AD2DA /* SearchViewController.swift */,
+				AB1480F09D454C3F31DFD4F7 /* SettingsViewController.swift */,
+				D5AEE7BDEBA2DE1E9E07DD44 /* VodPlayerViewController.swift */,
+			);
+			path = ViewControllers;
+			sourceTree = "<group>";
+		};
+		2C1AA7C9EFC497D8EAA2EE2A /* TVBoxShared */ = {
+			isa = PBXGroup;
+			children = (
+				AA8887E2598A52BEDF6BCE07 /* Services */,
+				D689BB8CF34C068DDBAAFFE4 /* ViewControllers */,
+				51DD09E2AA3107F9751F5648 /* Views */,
+			);
+			path = TVBoxShared;
+			sourceTree = "<group>";
+		};
+		2C69008A49B0D17EC6421C63 /* ViewControllers */ = {
+			isa = PBXGroup;
+			children = (
+				54E15C38496514E3E1D58A2C /* TVAudioPlayerViewController.swift */,
+				3F63BB248F852414C59E0548 /* TVCategoryViewController.swift */,
+				D8BC6B6C28CD0125EF9A2A68 /* TVConfigViewController.swift */,
+				24DBBC13889C65CCD09AF252 /* TVDetailViewController.swift */,
+				6885AF6ABA84657FE932D1A8 /* TVDownloadViewController.swift */,
+				F1927CA5520C67D00C0A0436 /* TVEbookReaderViewController.swift */,
+				59214ED4E01FA1539AAE5E93 /* TVFavoritesViewController.swift */,
+				25D8A18DEFD8ED5FEE5DBF5F /* TVFileBaseViewController.swift */,
+				27787C74DEE06A5D68AA6A34 /* TVHistoryViewController.swift */,
+				79303AEF5C55041B15AF45CC /* TVHomeViewController.swift */,
+				0ABF9BBB2E95C603C6FB6706 /* TVImageBrowserViewController.swift */,
+				DAF97D3CD79B860B108BEC93 /* TVLiveViewController.swift */,
+				1D19321C7D466FA9EAAA6469 /* TVLogViewerViewController.swift */,
+				5955D5147436E2A47C25AE62 /* TVOptionPickerViewController.swift */,
+				C06ADF7691084051157F1247 /* TVPlayerViewController.swift */,
+				9D12574AF1DCBF039FD3C981 /* TVSearchViewController.swift */,
+				CF359C9721461297E53DAE1B /* TVSettingsViewController.swift */,
+			);
+			path = ViewControllers;
+			sourceTree = "<group>";
+		};
+		34AD5A8FEF7841D8E6324A4F /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		38766F78F13ECD060FF1AD39 /* Search */ = {
+			isa = PBXGroup;
+			children = (
+				7F751DA2F33485832DE18F7F /* SearchViewController.swift */,
+			);
+			path = Search;
+			sourceTree = "<group>";
+		};
+		3A0F4DA7D54F5FB7F7968AA5 /* Live */ = {
+			isa = PBXGroup;
+			children = (
+				242DB23F330C5B1D296AAAE0 /* ChannelCollectionViewItem.swift */,
+				3216DA046E37FAF9B1305DBA /* LiveViewController.swift */,
+			);
+			path = Live;
+			sourceTree = "<group>";
+		};
+		3CEA779EF80D1FD879ED4A4E /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				F56F5025BB978F3997A6043D /* Pods_TVBox.framework */,
+				7A40F19120025BB1D37BCB4A /* Pods_TVBoxMac.framework */,
+				E8BB1D696036EEFE2F2E6AB3 /* Pods_TVBoxPad.framework */,
+				34DE78B6929F2B47C069DF64 /* Pods_TVBoxTV.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		4EFB43F2ECC40977AC031DA9 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				0DA7A9C36DB69D3567ED4C6C /* AppDelegate.swift */,
+				4649AA2A7BFEAFA7CEB68D68 /* MainWindowController.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		51DD09E2AA3107F9751F5648 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				D4273652F45A1F72AE7C44CE /* AliyunQRLoginOverlayView.swift */,
+				23D9E01353CFA6F399532EA8 /* Date+DisplayString.swift */,
+				60EA3430ABA70D84795606AB /* DownloadOverlayView.swift */,
+				39BF04932F71C6050D79587C /* SpiderAuthOverlayView.swift */,
+				6EAB5A972715BB126F00C9C2 /* UIColor+Hex.swift */,
+				20C0FE90CBD0D8DF3785D2A8 /* UIImageView+loadImage.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		61901D014B65D28BCF72CBC7 /* Home */ = {
+			isa = PBXGroup;
+			children = (
+				228454F1F0AA978446F5DE0E /* CategoryPillButton.swift */,
+				CBB2863B96C7F2162BEF2093 /* FolderListViewController.swift */,
+				26003BA39242F413D78F6370 /* HomeViewController.swift */,
+				FCA76809DE3C1FF200B68EC6 /* VodCardCollectionViewItem.swift */,
+			);
+			path = Home;
+			sourceTree = "<group>";
+		};
+		7006CD30A1008D24BC70655D /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				421F990C9089A96C51506D74 /* ApiConfig.swift */,
+				BE5CE6E832CA3C7887EF9C67 /* FileServices.swift */,
+				594D95B47DCA9C1A775AA721 /* NetworkManager.swift */,
+				98A1082267CDCB1F033B29D2 /* NetworkMonitor.swift */,
+				20F603B879FDBE6E167DB173 /* SourceNameCache.swift */,
+				B1742A2F9450A371EBF5AFB4 /* SourceService.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		7EA3B33B5D84A1071F02C44D /* TVBox */ = {
+			isa = PBXGroup;
+			children = (
+				C078B1507FBF1CA8F95B24BF /* Assets.xcassets */,
+				7737553F07F300240E169F81 /* Info.plist */,
+				C4594A3859AA1F11EA85DD73 /* TVBox-Bridging-Header.h */,
+				C381964C5313916DA535DF9F /* App */,
+				81CF62A4753E852A0E2DF470 /* LaunchScreen.xib */,
+				38C417555B72EA72DAFAAA27 /* Main.storyboard */,
+				E4216047E838F83FDDDCB59D /* Player */,
+				34AD5A8FEF7841D8E6324A4F /* Resources */,
+				259A1606FDB93BC1D304106E /* ViewControllers */,
+				AA42AE5C2F836EB17CB2E524 /* Views */,
+			);
+			path = TVBox;
+			sourceTree = "<group>";
+		};
+		84D09369FAF8BACB49900333 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				70F9A6E6EE283567822A1252 /* Models.swift */,
+				5EA12C0100000000000000A1 /* SearchSpec.swift */,
+				5EA12C0400000000000000A3 /* DetailSpec.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		937F2B6411595BBB60B71356 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				57AA393F13E0A4CA520A20F5 /* Date+DisplayString.swift */,
+				DDD54A446879F6F7571636CD /* TVActionButton.swift */,
+				1EDDA1F28F985C05142937AA /* TVAliyunQRLoginOverlay.swift */,
+				0B793FB4ECB49232719093DD /* TVCategoryPillCell.swift */,
+				88B322C0D76104F7792E7C9B /* TVEpisodeCell.swift */,
+				70463D0985968698995C4B0F /* TVFocusableView.swift */,
+				A2DA1AE8184DF8DB0F55B2A6 /* TVGhostButton.swift */,
+				5558C0C09F54B954EC3EEE69 /* TVPosterCardCell.swift */,
+				A32569C56BB8412B57ABD4B4 /* TVSettingsCard.swift */,
+				61624069246144E50A069EF1 /* TVSpiderAuthAlert.swift */,
+				00A7D26035BB68A9F730F15D /* UIColor+Hex.swift */,
+				8B539EBF2061ED8F9966CD68 /* UIImageView+loadImage.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		950CFFEDF902353A767FAA0A /* Profile */ = {
+			isa = PBXGroup;
+			children = (
+				030E5903D499E87B12ED80C0 /* ProfileViewController.swift */,
+			);
+			path = Profile;
+			sourceTree = "<group>";
+		};
+		9BAC8A83218904B123F65E27 /* Logging */ = {
+			isa = PBXGroup;
+			children = (
+				2EB48744CC445294BD120980 /* LogManager.swift */,
+			);
+			path = Logging;
+			sourceTree = "<group>";
+		};
+		9DD837D999788C26D512B710 = {
+			isa = PBXGroup;
+			children = (
+				7EA3B33B5D84A1071F02C44D /* TVBox */,
+				D848287F5D38874FB4DA290D /* TVBoxCore */,
+				DA643776B78FA7146546A461 /* TVBoxMac */,
+				D0E619F6656EEA69E5E0A868 /* TVBoxPad */,
+				2C1AA7C9EFC497D8EAA2EE2A /* TVBoxShared */,
+				AEAB4A7875240D8BDEACC544 /* TVBoxTV */,
+				9E42A71049342AE976D26F4C /* Products */,
+				B4FF9B9A588681474124FF6E /* Pods */,
+				3CEA779EF80D1FD879ED4A4E /* Frameworks */,
+			);
+			sourceTree = "<group>";
+		};
+		9E0B6AF15696BD3FCAE0084C /* App */ = {
+			isa = PBXGroup;
+			children = (
+				7A97CF8684629AC209659D24 /* AppDelegate.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		9E42A71049342AE976D26F4C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				617E44711A773152E940A546 /* TVBox.app */,
+				A1C80E4798F8B8C3F22FAD7F /* TVBoxMac.app */,
+				DB128C1FAB2AB38B561BA145 /* TVBoxPad.app */,
+				10C088487E16EF22E6158795 /* TVBoxTV.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AA42AE5C2F836EB17CB2E524 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				5B80986DC4CADAA30B7BCAD8 /* VodCardCell.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		AA59D5BE40069416B5970194 /* Playback */ = {
+			isa = PBXGroup;
+			children = (
+				6BE30676D70F00276A6F4E70 /* TVPlaybackEngineFactory.swift */,
+				8EFDE9D9FEE4C08B3AC5A4DF /* TVPlaybackEngines.swift */,
+			);
+			path = Playback;
+			sourceTree = "<group>";
+		};
+		AA8887E2598A52BEDF6BCE07 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				D7BB7C71E8C3576D78A4E264 /* AliyunQRService.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		AEAB4A7875240D8BDEACC544 /* TVBoxTV */ = {
+			isa = PBXGroup;
+			children = (
+				B85148E20DCD328DBA681782 /* Assets.xcassets */,
+				41BB3F9F648D1212591647CE /* Info.plist */,
+				B9CE495ADF7CFE207B4A1997 /* App */,
+				AA59D5BE40069416B5970194 /* Playback */,
+				089BA16256688352A21E1F46 /* Services */,
+				2C69008A49B0D17EC6421C63 /* ViewControllers */,
+				937F2B6411595BBB60B71356 /* Views */,
+			);
+			path = TVBoxTV;
+			sourceTree = "<group>";
+		};
+		B4FF9B9A588681474124FF6E /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				0263F812BDE97CC3E3D59C7E /* Pods-TVBox.debug.xcconfig */,
+				406FB0CF25ACAB585CFC76CE /* Pods-TVBox.release.xcconfig */,
+				B000E58E03A516B8BA75CD8A /* Pods-TVBoxMac.debug.xcconfig */,
+				1D957FDCA3BF70B4E51B79E9 /* Pods-TVBoxMac.release.xcconfig */,
+				5DA98F7D1C7992461DCD225E /* Pods-TVBoxPad.debug.xcconfig */,
+				0C2A6665BB3E03928EBC05E8 /* Pods-TVBoxPad.release.xcconfig */,
+				F943AA6C395BADA9CC78A1A1 /* Pods-TVBoxTV.debug.xcconfig */,
+				411699D38188BBE4505F64A2 /* Pods-TVBoxTV.release.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
+		B9CE495ADF7CFE207B4A1997 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				FF92C8A4C19C4A2ED8D83F3C /* AppDelegate.swift */,
+				7935A26CEC71217BF5894E7C /* TVRootNavigationController.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		BC8A8BC7DBA6F5469C80EBDD /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				6FFDFDC45B0C5C40C77DCB05 /* NSColor+Hex.swift */,
+				F1F011ADC4D78DDB383EE816 /* NSImage+Load.swift */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		BE35287315DFD2120F1C9B3B /* Playback */ = {
+			isa = PBXGroup;
+			children = (
+				25110E0B682A4C04B5AF7B3E /* MacLivePlayerViewController.swift */,
+				24C12C31D776D4CDE470BD24 /* MacPlaybackEngine.swift */,
+				77A5F8D12B6965B617660C07 /* MacPlayerControlsView.swift */,
+				E92B87CA7BA0C4096430F2FC /* PlaybackWindowController.swift */,
+			);
+			path = Playback;
+			sourceTree = "<group>";
+		};
+		C381964C5313916DA535DF9F /* App */ = {
+			isa = PBXGroup;
+			children = (
+				E9282ACE31BAD4EFE8AEA1BD /* AppDelegate.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		C4F2D8020DC67F080D807EF7 /* Data */ = {
+			isa = PBXGroup;
+			children = (
+				53867D1B70D93653612C47A6 /* FavoritesViewController.swift */,
+				9F45DF94360E4D3E7D2F41DA /* HistoryViewController.swift */,
+			);
+			path = Data;
+			sourceTree = "<group>";
+		};
+		5EA12C0300000000000000C1 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				5EA12C0200000000000000A2 /* PadMetrics.swift */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		D0E619F6656EEA69E5E0A868 /* TVBoxPad */ = {
+			isa = PBXGroup;
+			children = (
+				1C1A8E4077A768DC2243602A /* Info.plist */,
+				BB6C1B37078C2146874BA2E1 /* TVBoxPad-Bridging-Header.h */,
+				9E0B6AF15696BD3FCAE0084C /* App */,
+				23B50E914CF4CDF35AE29750 /* LaunchScreen.xib */,
+				5EA12C0300000000000000C1 /* Support */,
+				EED78BC91CBDD0B93605FA20 /* ViewControllers */,
+				1F5D9D15CA8017668624749A /* Views */,
+			);
+			path = TVBoxPad;
+			sourceTree = "<group>";
+		};
+		D689BB8CF34C068DDBAAFFE4 /* ViewControllers */ = {
+			isa = PBXGroup;
+			children = (
+				50253284C3BA53A830E4BA02 /* CategoryListViewController.swift */,
+				52D0D8BC41B643545E3216C2 /* InitialConfigViewController.swift */,
+				41922F62BDAA55D51CA9D25B /* LogViewerViewController.swift */,
+				B5F1C8DDDE6559479DFE1F34 /* PlaybackEngines.swift */,
+			);
+			path = ViewControllers;
+			sourceTree = "<group>";
+		};
+		D848287F5D38874FB4DA290D /* TVBoxCore */ = {
+			isa = PBXGroup;
+			children = (
+				D403FD4BC0A9690DE0AE4CD8 /* Notification+Config.swift */,
+				9BAC8A83218904B123F65E27 /* Logging */,
+				84D09369FAF8BACB49900333 /* Models */,
+				F2011FEDF07B65BB072EDBF2 /* Persistence */,
+				7006CD30A1008D24BC70655D /* Services */,
+			);
+			path = TVBoxCore;
+			sourceTree = "<group>";
+		};
+		DA643776B78FA7146546A461 /* TVBoxMac */ = {
+			isa = PBXGroup;
+			children = (
+				8D01A78E18BC21425532FAEE /* Assets.xcassets */,
+				C1426FECDC56905333A0FEDA /* Info.plist */,
+				4EFB43F2ECC40977AC031DA9 /* App */,
+				1718A68EAD232640538E7510 /* Config */,
+				C4F2D8020DC67F080D807EF7 /* Data */,
+				EE92F3A618693E9636B19C85 /* Detail */,
+				61901D014B65D28BCF72CBC7 /* Home */,
+				3A0F4DA7D54F5FB7F7968AA5 /* Live */,
+				BE35287315DFD2120F1C9B3B /* Playback */,
+				950CFFEDF902353A767FAA0A /* Profile */,
+				247BCC9066983AEA8C9A2C02 /* Root */,
+				38766F78F13ECD060FF1AD39 /* Search */,
+				F69E5ED75E234C670C4118B8 /* Settings */,
+				BC8A8BC7DBA6F5469C80EBDD /* Support */,
+			);
+			path = TVBoxMac;
+			sourceTree = "<group>";
+		};
+		E4216047E838F83FDDDCB59D /* Player */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Player;
+			sourceTree = "<group>";
+		};
+		EE92F3A618693E9636B19C85 /* Detail */ = {
+			isa = PBXGroup;
+			children = (
+				33EEEBE819BB928F5BBD5125 /* DetailViewController.swift */,
+				3B3C1593F93B17D5BF06DE26 /* EpisodeCollectionViewItem.swift */,
+			);
+			path = Detail;
+			sourceTree = "<group>";
+		};
+		EED78BC91CBDD0B93605FA20 /* ViewControllers */ = {
+			isa = PBXGroup;
+			children = (
+				B01E0AE5B04BF53B94CEED10 /* HomeViewController.swift */,
+				12250D3F05AD304ACEFACEA6 /* PadSettingsViewController.swift */,
+			);
+			path = ViewControllers;
+			sourceTree = "<group>";
+		};
+		F2011FEDF07B65BB072EDBF2 /* Persistence */ = {
+			isa = PBXGroup;
+			children = (
+				162E59C951DC6DC0E16805F6 /* DataStore.swift */,
+			);
+			path = Persistence;
+			sourceTree = "<group>";
+		};
+		F69E5ED75E234C670C4118B8 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				2B0088FE0E9D5FC800A169FD /* SettingsViewController.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		16A70BF66983963F9D9F12C1 /* TVBoxTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D10E08D42700F899456D0140 /* Build configuration list for PBXNativeTarget "TVBoxTV" */;
+			buildPhases = (
+				53C27DACEC90AAC307984246 /* [CP] Check Pods Manifest.lock */,
+				03CC40874ED8DB7BB2F659D0 /* Sources */,
+				C6B9F14843441F70885020E1 /* Resources */,
+				B6EE549C9D8E84B8C1A1C4E9 /* Frameworks */,
+				A09AE0B927923A93332533BE /* [CP] Embed Pods Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TVBoxTV;
+			productName = TVBoxTV;
+			productReference = 10C088487E16EF22E6158795 /* TVBoxTV.app */;
+			productType = "com.apple.product-type.application";
+		};
+		29AFB327D0BB436B4141F9F5 /* TVBoxMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF22A5BBE570F76E51DFF1D0 /* Build configuration list for PBXNativeTarget "TVBoxMac" */;
+			buildPhases = (
+				EF2E98F5179679BDCF1FE2B5 /* [CP] Check Pods Manifest.lock */,
+				0B56A02E87C0652A45B368B0 /* Sources */,
+				732509344F0F47B8C593836C /* Resources */,
+				679065735C352BC75878DF22 /* Frameworks */,
+				6BCC47E9808E06E9BDD759E9 /* [CP] Embed Pods Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TVBoxMac;
+			productName = TVBoxMac;
+			productReference = A1C80E4798F8B8C3F22FAD7F /* TVBoxMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		76AC9BE31594A6723383AAD0 /* TVBox */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 54789B19E03F03306172ABD2 /* Build configuration list for PBXNativeTarget "TVBox" */;
+			buildPhases = (
+				BD38497B672A509E87DA2FD4 /* [CP] Check Pods Manifest.lock */,
+				52D4DEC1B2BA3B75DCEBEB78 /* Sources */,
+				F04414610ECD7DD1D338C022 /* Resources */,
+				97DC578BD8D61AFE2FDFCCC3 /* Frameworks */,
+				926CC04FCEA723C63E25566A /* [CP] Embed Pods Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TVBox;
+			productName = TVBox;
+			productReference = 617E44711A773152E940A546 /* TVBox.app */;
+			productType = "com.apple.product-type.application";
+		};
+		FCEEE91A8AC5262AE4F1FE45 /* TVBoxPad */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 43F0C1EE23EA92386583243F /* Build configuration list for PBXNativeTarget "TVBoxPad" */;
+			buildPhases = (
+				543E5A4E33FE3B82347AD3F2 /* [CP] Check Pods Manifest.lock */,
+				81E10E7C152641DB290A3672 /* Sources */,
+				17A828A61FDCEF8316C1BE0C /* Resources */,
+				74C24B7D2912BB38FC2DE867 /* Frameworks */,
+				A4960AEF245491320A77A48F /* [CP] Embed Pods Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TVBoxPad;
+			productName = TVBoxPad;
+			productReference = DB128C1FAB2AB38B561BA145 /* TVBoxPad.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		CFEC74A6A80F6E5419CA6A6B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2630;
+				TargetAttributes = {
+					16A70BF66983963F9D9F12C1 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					29AFB327D0BB436B4141F9F5 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					76AC9BE31594A6723383AAD0 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					FCEEE91A8AC5262AE4F1FE45 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = 0BB5F74B671DBF3C74C5C02E /* Build configuration list for PBXProject "TVBox" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 9DD837D999788C26D512B710;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 9E42A71049342AE976D26F4C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				76AC9BE31594A6723383AAD0 /* TVBox */,
+				29AFB327D0BB436B4141F9F5 /* TVBoxMac */,
+				FCEEE91A8AC5262AE4F1FE45 /* TVBoxPad */,
+				16A70BF66983963F9D9F12C1 /* TVBoxTV */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		17A828A61FDCEF8316C1BE0C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				761AA9398EE3F4DE2687037A /* Assets.xcassets in Resources */,
+				41A9E4B2653335258D03483E /* LaunchScreen.xib in Resources */,
+				667350191C3A17501629C3BB /* Main.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		732509344F0F47B8C593836C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				414057471411B2702950E565 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C6B9F14843441F70885020E1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FE24FCCEBD24FD18783B4C5A /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F04414610ECD7DD1D338C022 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0ECC9880E7BDFB2E28F7BBD0 /* Assets.xcassets in Resources */,
+				08A90E9C5F3F1F0357109CEE /* LaunchScreen.xib in Resources */,
+				C8A0ED91A01B7C0E3FC1D030 /* Main.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		53C27DACEC90AAC307984246 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-TVBoxTV-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		543E5A4E33FE3B82347AD3F2 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-TVBoxPad-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		6BCC47E9808E06E9BDD759E9 /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-TVBoxMac/Pods-TVBoxMac-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		926CC04FCEA723C63E25566A /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBox/Pods-TVBox-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBox/Pods-TVBox-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-TVBox/Pods-TVBox-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		A09AE0B927923A93332533BE /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-TVBoxTV/Pods-TVBoxTV-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		A4960AEF245491320A77A48F /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-TVBoxPad/Pods-TVBoxPad-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		BD38497B672A509E87DA2FD4 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-TVBox-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		EF2E98F5179679BDCF1FE2B5 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-TVBoxMac-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		03CC40874ED8DB7BB2F659D0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B05C793BA2ADBE724338F21 /* AliyunQRService.swift in Sources */,
+				7D05F7AD3DE2430CE098F5BB /* ApiConfig.swift in Sources */,
+				A56E4D62A35EC3FCD40A3098 /* AppDelegate.swift in Sources */,
+				08AC4CBFDF21BC0EDB5509DC /* DataStore.swift in Sources */,
+				C003F467CDAD6767B5ADC131 /* Date+DisplayString.swift in Sources */,
+				9BA0301E11F07D5C58374B72 /* FileServices.swift in Sources */,
+				2E9F04807D500ACCF9BF0334 /* LogManager.swift in Sources */,
+				538BF05EC64607C54F3D0C1C /* Models.swift in Sources */,
+				5EA12C0100000000000000B1 /* SearchSpec.swift in Sources */,
+				5EA12C0400000000000000B6 /* DetailSpec.swift in Sources */,
+				F08C4F5A1718F53AD56D689D /* NetworkManager.swift in Sources */,
+				FCFFE9E0399A630EEF1BB749 /* NetworkMonitor.swift in Sources */,
+				05C9E21999C78C70DBD73110 /* Notification+Config.swift in Sources */,
+				1D2BB0CC445EB2394B750241 /* SourceNameCache.swift in Sources */,
+				18BA4FB0EB3736566960DB1C /* SourceService.swift in Sources */,
+				27BD4E20980AE454980D8BC8 /* TVActionButton.swift in Sources */,
+				55A8295717244A493EB49AEA /* TVAliyunQRLoginOverlay.swift in Sources */,
+				36E8A4E000F3824EC532A631 /* TVAudioPlayerViewController.swift in Sources */,
+				3A5AEDC85AEA937E57D24762 /* TVCategoryPillCell.swift in Sources */,
+				BB52BA73C1FE31376FCCBA50 /* TVCategoryViewController.swift in Sources */,
+				D2D497A589EEE729E2FEF1E3 /* TVConfigViewController.swift in Sources */,
+				CE6387DD4457602230577738 /* TVDetailViewController.swift in Sources */,
+				560AF779713459954A6A61E3 /* TVDownloadViewController.swift in Sources */,
+				68537A1B0A78717F5B91F0DD /* TVEbookReaderViewController.swift in Sources */,
+				1B7EDA78E9173BC74E591D96 /* TVEpisodeCell.swift in Sources */,
+				D3355A2E9BF67E7FF4280124 /* TVFavoritesViewController.swift in Sources */,
+				C95F3E0FD89EEFAEAC1F1253 /* TVFileBaseViewController.swift in Sources */,
+				D4A57ED8413E6578E432137C /* TVFocusableView.swift in Sources */,
+				3011E44DA91430F5EAE83FEC /* TVGhostButton.swift in Sources */,
+				CCB66CC03B85DAC2DE98B3FC /* TVHistoryViewController.swift in Sources */,
+				8277A8CC6BAF21BC32952CCD /* TVHomeViewController.swift in Sources */,
+				21129627E255C997CF7C6F71 /* TVImageBrowserViewController.swift in Sources */,
+				FC00FDCF6BBD241FFB8D34EB /* TVLiveViewController.swift in Sources */,
+				49A56A3E83B8D8A270007354 /* TVLogViewerViewController.swift in Sources */,
+				A051B5FC389D888E8441D67D /* TVOptionPickerViewController.swift in Sources */,
+				22314688957BA3AE1D5F31E9 /* TVPlaybackEngineFactory.swift in Sources */,
+				8EA300CBB84A13E20753C5F6 /* TVPlaybackEngines.swift in Sources */,
+				632B03ACA5FE91A6221288FF /* TVPlayerViewController.swift in Sources */,
+				C5ED272E978255BBB3456DA7 /* TVPosterCardCell.swift in Sources */,
+				5598299D15FA1FFA36ED2D6D /* TVRootNavigationController.swift in Sources */,
+				83399C3B9ECA4F5FFD758CC3 /* TVSearchViewController.swift in Sources */,
+				EF2ADE2E2BC563BFB48CDEDF /* TVSettingsCard.swift in Sources */,
+				24DAD1F1F8D5111422D8155F /* TVSettingsViewController.swift in Sources */,
+				AD5F8FCF269046C9705031EC /* TVSpiderAuthAlert.swift in Sources */,
+				5B2D7ECBDF918C474BAB83F7 /* UIColor+Hex.swift in Sources */,
+				0FBA5150C3E95D5AB3A16BF7 /* UIImageView+loadImage.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0B56A02E87C0652A45B368B0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4B6E4A894F6CB5982CCFA390 /* ApiConfig.swift in Sources */,
+				44E651D7EB1B2BAF9101E5BF /* AppDelegate.swift in Sources */,
+				12357C5876A1EFB90B4EE4FA /* CategoryPillButton.swift in Sources */,
+				725FCD391834B73851DBC83D /* ChannelCollectionViewItem.swift in Sources */,
+				8C99CFC765953F986765E8EB /* DataStore.swift in Sources */,
+				C7A21BC4CE48494C94C941CA /* DetailViewController.swift in Sources */,
+				F8A36E24461EED44A1D23B45 /* EpisodeCollectionViewItem.swift in Sources */,
+				8CDD08013F946E72843DF4D4 /* FavoritesViewController.swift in Sources */,
+				25B3925FFCD8373F59A6D9A6 /* FileServices.swift in Sources */,
+				271B7E78A8661E9FA3C033BA /* FolderListViewController.swift in Sources */,
+				1713DBA75FE444D490BE0F7D /* HistoryViewController.swift in Sources */,
+				9AFEAC97DEBE9C21B5B8300D /* HomeViewController.swift in Sources */,
+				87993CB3F76E07BEAF1B1CE4 /* InitialConfigViewController.swift in Sources */,
+				2775641ED75604A1797F3823 /* LiveViewController.swift in Sources */,
+				464626D283735E6112D36D94 /* LogManager.swift in Sources */,
+				A5AAB7BB3DAF0DEFBE58CAD2 /* MacLivePlayerViewController.swift in Sources */,
+				5B0C8AF13E51030BB907E31F /* MacPlaybackEngine.swift in Sources */,
+				18BC37F7CF332C3768E64341 /* MacPlayerControlsView.swift in Sources */,
+				ADCEAA767CAEF3C61EEA77F0 /* MainWindowController.swift in Sources */,
+				E9E6552AF2B2DA91E656245A /* Models.swift in Sources */,
+				5EA12C0100000000000000B2 /* SearchSpec.swift in Sources */,
+				5EA12C0400000000000000B7 /* DetailSpec.swift in Sources */,
+				3B04AB8B87E8DF4E3A08D807 /* NSColor+Hex.swift in Sources */,
+				F97A9E8898E2F3BCBFA10655 /* NSImage+Load.swift in Sources */,
+				3D74CFC6C78787F0B4CCECAB /* NetworkManager.swift in Sources */,
+				ED2E0B5BAF285BB0B817981A /* NetworkMonitor.swift in Sources */,
+				4A302B8A99889D4648FA015B /* Notification+Config.swift in Sources */,
+				7E7983C36C528F2587E24DC9 /* PlaybackWindowController.swift in Sources */,
+				E1D5CFD2E19CE85EABE8E5B0 /* ProfileViewController.swift in Sources */,
+				A03D5176ACD4681BC4E4DFD9 /* RepoPopups.swift in Sources */,
+				9C09CF8942344D959CCF2CFA /* RootViewController.swift in Sources */,
+				5931762B5BF379ED39E99489 /* SearchViewController.swift in Sources */,
+				570AF70C0A5815005C6A68A8 /* SettingsViewController.swift in Sources */,
+				1356718D3ECD600DC2A413E0 /* SourceNameCache.swift in Sources */,
+				AEA49FF4413613EF8EC4723C /* SourceService.swift in Sources */,
+				C378A8BBCB2320A37198DBFE /* VodCardCollectionViewItem.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52D4DEC1B2BA3B75DCEBEB78 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9934C133D14F8D8933348364 /* AliyunQRLoginOverlayView.swift in Sources */,
+				0DB3527EF8E96B131572863F /* AliyunQRService.swift in Sources */,
+				7DA5334D97F40444209ED0B2 /* ApiConfig.swift in Sources */,
+				96928E20B004328AB55769A1 /* AppDelegate.swift in Sources */,
+				3A3F7F7224FFB276E437A4EA /* CategoryListViewController.swift in Sources */,
+				B2A906E6B201CEB66D3F41DD /* ConfigManageViewController.swift in Sources */,
+				04A5D1FAFC84F8CC40AEF76F /* DataStore.swift in Sources */,
+				8D6524AB396A45AADB6CB8A8 /* Date+DisplayString.swift in Sources */,
+				9A7A0DF850AA6C39054A6F5A /* DetailViewController.swift in Sources */,
+				E4B449D5D93061CC9FF8772E /* DownloadOverlayView.swift in Sources */,
+				48A7B5BF21BAAAFC68E9D392 /* FavoritesViewController.swift in Sources */,
+				C7E577417BC315734EA12582 /* FileServices.swift in Sources */,
+				181EF61146D0187300D95F04 /* FileViewerControllers.swift in Sources */,
+				9EB1FF7FF34660F37ED7C365 /* HistoryViewController.swift in Sources */,
+				AB45323AB806D8A026EDE688 /* HomeViewController.swift in Sources */,
+				1E37F3DD953CEDCB4D137745 /* InitialConfigViewController.swift in Sources */,
+				CFC784224909D2546DE7BB18 /* LivePlayerViewController.swift in Sources */,
+				68023576F5D63BB87AD14B38 /* LiveViewController.swift in Sources */,
+				0EEE754F185785146DC2D15B /* LogManager.swift in Sources */,
+				639A0663EF9F85FAC2F61692 /* LogViewerViewController.swift in Sources */,
+				843498C61C8379B50A0165DF /* Models.swift in Sources */,
+				5EA12C0100000000000000B3 /* SearchSpec.swift in Sources */,
+				5EA12C0400000000000000B8 /* DetailSpec.swift in Sources */,
+				3E98A6B112E9E208F56014A6 /* NetworkManager.swift in Sources */,
+				7F99F15AE33DA2C8BFCC34E3 /* NetworkMonitor.swift in Sources */,
+				142F9DAA93A8941A66D38A6D /* Notification+Config.swift in Sources */,
+				EC500F25C40D4F873143FE99 /* PlaybackEngines.swift in Sources */,
+				838DF2D83AC4ACB88061FFCD /* RootNavigationController.swift in Sources */,
+				3A391BF805D41E202D388A83 /* SearchViewController.swift in Sources */,
+				8909AE61FDA09EF09856AD69 /* SettingsViewController.swift in Sources */,
+				F4911932B295C05E2FA38D7A /* SourceNameCache.swift in Sources */,
+				52816648E44C39007B78C877 /* SourceService.swift in Sources */,
+				053F90CB7497C46FB666FB38 /* SpiderAuthOverlayView.swift in Sources */,
+				EEAF64D0DBA04D3060C983F7 /* UIColor+Hex.swift in Sources */,
+				C37ED4BA114101244D83AE63 /* UIImageView+loadImage.swift in Sources */,
+				176245FD255E8AA874BB0E0E /* VodCardCell.swift in Sources */,
+				DE95DF237267B797763946AA /* VodPlayerViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		81E10E7C152641DB290A3672 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A539255ACA3E06768221A21 /* AliyunQRLoginOverlayView.swift in Sources */,
+				8DBC33E7E544E4E6454AF49B /* AliyunQRService.swift in Sources */,
+				C1797941A81439D518816CE6 /* ApiConfig.swift in Sources */,
+				CAEA4ADBF32CBBF74DB37D1E /* AppDelegate.swift in Sources */,
+				57080AE78A235E01692413F9 /* CategoryListViewController.swift in Sources */,
+				3F171CFA965296ADCBA9991A /* ConfigManageViewController.swift in Sources */,
+				EA13B906E685D68D7BEFE326 /* DataStore.swift in Sources */,
+				EA830FB2140C00B666A7DFBD /* Date+DisplayString.swift in Sources */,
+				F47F70533AACE77A57048CE2 /* DetailViewController.swift in Sources */,
+				CD26E4531B5921B64B738316 /* DownloadOverlayView.swift in Sources */,
+				211D6454359558AD69008C84 /* FavoritesViewController.swift in Sources */,
+				CFEBDD7ECDE1D0DFCD08F58B /* FileServices.swift in Sources */,
+				1940C87C7EDA3F852BF66808 /* FileViewerControllers.swift in Sources */,
+				37D1F5D8E867723646E32C8A /* HistoryViewController.swift in Sources */,
+				58DEA3BCDE3432E234FD318C /* HomeViewController.swift in Sources */,
+				B884D47F1D53DAD518055DA8 /* InitialConfigViewController.swift in Sources */,
+				FF0FCD9B90A82BCB6441C2C9 /* LivePlayerViewController.swift in Sources */,
+				5AF9285349B5B3156CF37415 /* LiveViewController.swift in Sources */,
+				349110BCE5D7AAC0A19B24E3 /* LogManager.swift in Sources */,
+				055FB3D6CB760052F17C8253 /* LogViewerViewController.swift in Sources */,
+				A7AE2EDCB80340032F67264C /* Models.swift in Sources */,
+				5EA12C0100000000000000B4 /* SearchSpec.swift in Sources */,
+				5EA12C0400000000000000B9 /* DetailSpec.swift in Sources */,
+				5EA12C0200000000000000B5 /* PadMetrics.swift in Sources */,
+				D8E142B5EE58F2743467384E /* NetworkManager.swift in Sources */,
+				B1D2F9F62D24104BB3A713F4 /* NetworkMonitor.swift in Sources */,
+				CF955BF1B2C19C83A5B39133 /* Notification+Config.swift in Sources */,
+				A9199FAF627A3A79811E0474 /* PadSettingsViewController.swift in Sources */,
+				05EADC9B5590EF9332DF38BE /* PlaybackEngines.swift in Sources */,
+				A9E60BF1AD4A2DB673A4A01F /* RootNavigationController.swift in Sources */,
+				5412732D1751705C55E71B7D /* SearchViewController.swift in Sources */,
+				23AC7831CE801444580AB82A /* SettingsViewController.swift in Sources */,
+				917D12B0A0912DAF88C2F91B /* SourceNameCache.swift in Sources */,
+				07489ABFE6A4A777CD36F02D /* SourceService.swift in Sources */,
+				BCB166638B414C0B96E58F9C /* SpiderAuthOverlayView.swift in Sources */,
+				BB32A9693BEB74EAC325C438 /* UIColor+Hex.swift in Sources */,
+				B4CB83F240E9EDB9940352F2 /* UIImageView+loadImage.swift in Sources */,
+				02B5F17EC39F16B40FE595EC /* VodCardCell.swift in Sources */,
+				6FBA3E96A1CDD2B1B7BA56AE /* VodPlayerViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		23B50E914CF4CDF35AE29750 /* LaunchScreen.xib */ = {
+			isa = PBXVariantGroup;
+			children = (
+				85E40149E647FFD59F23E5F9 /* Base */,
+			);
+			name = LaunchScreen.xib;
+			sourceTree = "<group>";
+		};
+		38C417555B72EA72DAFAAA27 /* Main.storyboard */ = {
+			isa = PBXVariantGroup;
+			children = (
+				E3765A08119132507D2E9357 /* Base */,
+			);
+			name = Main.storyboard;
+			sourceTree = "<group>";
+		};
+		81CF62A4753E852A0E2DF470 /* LaunchScreen.xib */ = {
+			isa = PBXVariantGroup;
+			children = (
+				2323EAE60E5612AECCD99296 /* Base */,
+			);
+			name = LaunchScreen.xib;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		0281C9BCED94C9C2623DA27A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B000E58E03A516B8BA75CD8A /* Pods-TVBoxMac.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGNING_REQUIRED = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = NO;
+				INFOPLIST_FILE = TVBoxMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios.mac;
+				PRODUCT_NAME = TVBox;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			name = Debug;
+		};
+		24A180CCFE669961F1543797 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1D957FDCA3BF70B4E51B79E9 /* Pods-TVBoxMac.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = YES;
+				CODE_SIGNING_REQUIRED = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = NO;
+				INFOPLIST_FILE = TVBoxMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios.mac;
+				PRODUCT_NAME = TVBox;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			name = Release;
+		};
+		335F9F0CE5B41C3830EBD4E1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		53AB4D2B69F5DFBAF341D5FE /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 406FB0CF25ACAB585CFC76CE /* Pods-TVBox.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = TVBox/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OBJC_BRIDGING_HEADER = "TVBox/TVBox-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		5E2E976FCE75754DBA4D7861 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0C2A6665BB3E03928EBC05E8 /* Pods-TVBoxPad.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = TVBoxPad/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios.pad;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OBJC_BRIDGING_HEADER = "TVBoxPad/TVBoxPad-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+		6478DD374459A9C536C076AB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0263F812BDE97CC3E3D59C7E /* Pods-TVBox.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = TVBox/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OBJC_BRIDGING_HEADER = "TVBox/TVBox-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B12E9C7249F91B1C961DE21F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 411699D38188BBE4505F64A2 /* Pods-TVBoxTV.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = TVBoxTV/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios.tvos;
+				PRODUCT_NAME = TVBox;
+				SDKROOT = appletvos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 16.0;
+			};
+			name = Release;
+		};
+		C10CB8BB0E8B1DF229CDB3E0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F943AA6C395BADA9CC78A1A1 /* Pods-TVBoxTV.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = TVBoxTV/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios.tvos;
+				PRODUCT_NAME = TVBox;
+				SDKROOT = appletvos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 16.0;
+			};
+			name = Debug;
+		};
+		C612EA0D9437F6A8C12E3650 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		FDD66A4664F68E971D5DEF84 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5DA98F7D1C7992461DCD225E /* Pods-TVBoxPad.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "-";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = TVBoxPad/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_SWIFT_FLAGS = "-Xfrontend -warn-long-expression-type-checking=200";
+				PRODUCT_BUNDLE_IDENTIFIER = com.tvbox.ios.pad;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OBJC_BRIDGING_HEADER = "TVBoxPad/TVBoxPad-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0BB5F74B671DBF3C74C5C02E /* Build configuration list for PBXProject "TVBox" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				335F9F0CE5B41C3830EBD4E1 /* Debug */,
+				C612EA0D9437F6A8C12E3650 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		43F0C1EE23EA92386583243F /* Build configuration list for PBXNativeTarget "TVBoxPad" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FDD66A4664F68E971D5DEF84 /* Debug */,
+				5E2E976FCE75754DBA4D7861 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		54789B19E03F03306172ABD2 /* Build configuration list for PBXNativeTarget "TVBox" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6478DD374459A9C536C076AB /* Debug */,
+				53AB4D2B69F5DFBAF341D5FE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D10E08D42700F899456D0140 /* Build configuration list for PBXNativeTarget "TVBoxTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10CB8BB0E8B1DF229CDB3E0 /* Debug */,
+				B12E9C7249F91B1C961DE21F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		FF22A5BBE570F76E51DFF1D0 /* Build configuration list for PBXNativeTarget "TVBoxMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0281C9BCED94C9C2623DA27A /* Debug */,
+				24A180CCFE669961F1543797 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = CFEC74A6A80F6E5419CA6A6B /* Project object */;
+}

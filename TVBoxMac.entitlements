@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 存档桩文件:v1 不接入 target、不启用沙盒。
+	     ad-hoc 签名不会强制沙盒;非沙盒才能自由访问 http 网关与 ~/Documents、~/Downloads。
+	     如需正式签名+沙盒,再把这个文件挂到 TVBoxMac target 并移除 ENABLE_HARDENED_RUNTIME=NO。 -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+</dict>
+</plist>

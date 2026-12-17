@@ -1,0 +1,64 @@
+PODS:
+  - CocoaLumberjack/Core (3.9.1)
+  - CocoaLumberjack/Swift (3.9.1):
+    - CocoaLumberjack/Core
+  - DTCoreText (1.6.28):
+    - DTCoreText/Core (= 1.6.28)
+    - DTFoundation/Core (~> 1.7.19)
+    - DTFoundation/DTAnimatedGIF (~> 1.7.19)
+    - DTFoundation/DTHTMLParser (~> 1.7.19)
+    - DTFoundation/UIKit (~> 1.7.19)
+  - DTCoreText/Core (1.6.28):
+    - DTFoundation/Core (~> 1.7.19)
+    - DTFoundation/DTAnimatedGIF (~> 1.7.19)
+    - DTFoundation/DTHTMLParser (~> 1.7.19)
+    - DTFoundation/UIKit (~> 1.7.19)
+  - DTFoundation/Core (1.7.19)
+  - DTFoundation/DTAnimatedGIF (1.7.19)
+  - DTFoundation/DTHTMLParser (1.7.19):
+    - DTFoundation/Core
+  - DTFoundation/UIKit (1.7.19):
+    - DTFoundation/Core
+  - IJKMediaFramework (0.8.9)
+  - MobileVLCKit (3.6.0b10)
+  - TVVLCKit (3.7.3)
+  - VLCKit (3.7.3)
+  - VLCMediaLibraryKit (0.11.0b2):
+    - MobileVLCKit
+
+DEPENDENCIES:
+  - CocoaLumberjack/Swift
+  - DTCoreText
+  - IJKMediaFramework (from `https://github.com/debugly/ijkplayer/releases/download/k0.8.9/IJKMediaFramework.spec.json`)
+  - MobileVLCKit (= 3.6.0b10)
+  - TVVLCKit (= 3.7.3)
+  - VLCKit (= 3.7.3)
+  - VLCMediaLibraryKit (= 0.11.0b2)
+
+SPEC REPOS:
+  trunk:
+    - CocoaLumberjack
+    - DTCoreText
+    - DTFoundation
+    - MobileVLCKit
+    - TVVLCKit
+    - VLCKit
+    - VLCMediaLibraryKit
+
+EXTERNAL SOURCES:
+  IJKMediaFramework:
+    :podspec: https://github.com/debugly/ijkplayer/releases/download/k0.8.9/IJKMediaFramework.spec.json
+
+SPEC CHECKSUMS:
+  CocoaLumberjack: e4ba3b414dfca8c1916c6303d37f63b3a95134c6
+  DTCoreText: 11b7fe2104f476f82e75a4e3dbdde74d7186cecb
+  DTFoundation: 76b624967cf5bcaae6bb057d622c536c36ef36d0
+  IJKMediaFramework: aa80bbca8d5443171b2c4d5cc025cc013b2172e3
+  MobileVLCKit: 5600003cf2dc47acf7ad2fd87fe9f3739b2475ed
+  TVVLCKit: 57ab7bbd31178881ae5200ae5d93f8c7cd1385b9
+  VLCKit: 4f2c462daaab6de88b93ab7609bdefbada557a4d
+  VLCMediaLibraryKit: d7a3f1bbcccabddfc5faa010058f92bc96c34ad3
+
+PODFILE CHECKSUM: 2ae095cbe851e319a2fc4cb65497dd3842ea62e4
+
+COCOAPODS: 1.16.2

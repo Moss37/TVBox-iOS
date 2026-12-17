@@ -1,0 +1,157 @@
+name: TVBox
+options:
+  bundleIdPrefix: com.tvbox.ios
+  deploymentTarget:
+    iOS: "16.0"
+    macOS: "13.0"
+  generateEmptyDirectories: true
+  xcodeVersion: "26.3"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    PROVISIONING_PROFILE_SPECIFIER: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+
+targets:
+  TVBox:
+    type: application
+    platform: iOS
+    sources:
+      - path: TVBoxCore
+        type: group
+      - path: TVBoxShared
+        type: group
+      - path: TVBox
+        type: group
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: TVBox/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEVELOPMENT_TEAM: ""
+        ENABLE_BITCODE: "NO"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        OTHER_SWIFT_FLAGS: "-Xfrontend -warn-long-expression-type-checking=200"
+        SWIFT_OBJC_BRIDGING_HEADER: TVBox/TVBox-Bridging-Header.h
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+
+  TVBoxPad:
+    type: application
+    platform: iOS
+    sources:
+      - path: TVBoxCore
+        type: group
+      - path: TVBoxShared
+        type: group
+      - path: TVBox
+        type: group
+        excludes:
+          - "App/AppDelegate.swift"
+          - "ViewControllers/HomeViewController.swift"
+          - "Views/VodCardCell.swift"
+          # pad 用自己的 Info.plist / LaunchScreen.xib,排除 TVBox 的避免资源撞名
+          - "Info.plist"
+          - "Base.lproj/LaunchScreen.xib"
+      - path: TVBoxPad
+        type: group
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "2"
+        INFOPLIST_FILE: TVBoxPad/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios.pad
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEVELOPMENT_TEAM: ""
+        ENABLE_BITCODE: "NO"
+        # TVBOX_PAD:共享文件(TVBox/、TVBoxShared/)里 iPad 专属布局分支的编译开关。
+        # 只在本 target 定义,手机 target 编译时那些分支不参与编译 → 手机行为零改动。
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG TVBOX_PAD"
+        OTHER_SWIFT_FLAGS: "-Xfrontend -warn-long-expression-type-checking=200"
+        SWIFT_OBJC_BRIDGING_HEADER: TVBoxPad/TVBoxPad-Bridging-Header.h
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+
+  TVBoxMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: TVBoxCore
+        type: group
+      - path: TVBoxMac
+        type: group
+    settings:
+      base:
+        INFOPLIST_FILE: TVBoxMac/Info.plist
+        PRODUCT_NAME: TVBox
+        PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios.mac
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: "YES"
+        CODE_SIGNING_ALLOWED: "YES"
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: "NO"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        OTHER_SWIFT_FLAGS: "-Xfrontend -warn-long-expression-type-checking=200"
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+  TVBoxTV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: TVBoxCore
+        type: group
+      - path: TVBoxTV
+        type: group
+    settings:
+      base:
+        INFOPLIST_FILE: TVBoxTV/Info.plist
+        PRODUCT_NAME: TVBox
+        PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.ios.tvos
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEVELOPMENT_TEAM: ""
+        ENABLE_BITCODE: "NO"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        OTHER_SWIFT_FLAGS: "-Xfrontend -warn-long-expression-type-checking=200"
+        TVOS_DEPLOYMENT_TARGET: "16.0"
+
+schemes:
+  TVBox:
+    build:
+      targets:
+        TVBox: all
+    run:
+      config: Release
+    test:
+      config: Debug
+    profile:
+      config: Release
+  TVBoxPad:
+    build:
+      targets:
+        TVBoxPad: all
+    run:
+      config: Release
+  TVBoxMac:
+    build:
+      targets:
+        TVBoxMac: all
+    run:
+      config: Release
+  TVBoxTV:
+    build:
+      targets:
+        TVBoxTV: all
+    run:
+      config: Release

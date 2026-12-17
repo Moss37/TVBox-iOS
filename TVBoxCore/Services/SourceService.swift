@@ -1,0 +1,563 @@
+import Foundation
+import CommonCrypto
+
+actor SourceService {
+    static let shared = SourceService()
+    private let net = NetworkManager.shared
+    /// 首页数据源切换/加载总超时(秒):超时直接抛失败,防止源或网关卡死时无限等待。
+    private static let homeLoadTimeout: TimeInterval = 30
+
+    private static func fmt(_ t: TimeInterval) -> String { String(format: "%.2f", t) }
+
+    // MARK: - Sort (homeContent)
+
+    /// 首页数据源加载(带统一超时):切源/首载共用,超时由调用方 catch 直接报失败。
+    func getSort(_ source: SourceBean) async throws -> (sorts: [MovieSort.SortData], homeVideos: [Movie.Video]) {
+        try await withTimeout(Self.homeLoadTimeout) {
+            try await self.loadSort(source)
+        }
+    }
+
+    /// getSort 实际实现(被超时包装包裹;独立命名避免与公开入口混淆)。
+    /// 日志包装:首页加载 开始/成功/失败 + 耗时 + 数量。
+    private func loadSort(_ source: SourceBean) async throws -> (sorts: [MovieSort.SortData], homeVideos: [Movie.Video]) {
+        let start = Date()
+        LogManager.logDebug("首页加载开始 [\(source.name)] key=\(source.key)")
+        do {
+            let r = try await performLoadSort(source)
+            LogManager.logDebug("首页加载成功 [\(source.name)] 分类=\(r.sorts.count) 推荐=\(r.homeVideos.count) (\(Self.fmt(Date().timeIntervalSince(start)))s)")
+            return r
+        } catch {
+            LogManager.logDebug("首页加载失败 [\(source.name)] \(Self.fmt(Date().timeIntervalSince(start)))s: \(error)")
+            throw error
+        }
+    }
+
+    private func performLoadSort(_ source: SourceBean) async throws -> (sorts: [MovieSort.SortData], homeVideos: [Movie.Video]) {
+        guard !source.api.isEmpty else { throw SourceError.emptyApi }
+
+        // 本地存储源(csp_Local):不转发网关,直接从本机目录取,JSON 契约同构
+        if LocalSpider.isLocalSource(source) {
+            return try parseSortJSON(LocalSpider.homeContent(), source: source)
+        }
+
+        // WebDAV 网盘源:原生 PROPFIND 浏览,不走代理
+        if WebDAVSpider.isWebDAVSource(source) {
+            let config = try await WebDAVSpider.config(source)
+            return try parseSortJSON(WebDAVSpider.homeContent(config), source: source)
+        }
+
+        // type=3 → Spider 代理（api 是类名不是 URL，必须跳过 isHttpApi 检查）
+        if source.type == 3 {
+            let json = try await resolveSpider(source, method: "homeContent")
+            var result = parseSortJSON(json, source: source)
+            // 与 Android SourceViewModel 一致：drpy2 的 home() 只返回 class/filters，不带推荐 list。
+            // homeContent 的 list 为空时，额外请求 homeVideoContent（JS homeVod）补充推荐视频。
+            if result.homeVideos.isEmpty,
+               let homeJson = try? await resolveSpider(source, method: "homeVideoContent"),
+               let videos = try? parseVideoList(homeJson, sourceKey: source.key) {
+                result.homeVideos = videos
+            }
+            return result
+        }
+
+        guard source.isHttpApi else { throw SourceError.invalidApi(source.api) }
+
+        let jsonStr: String
+        if source.type == 0 {
+            jsonStr = try await net.getString(source.api)
+        } else if source.type == 4 {
+            jsonStr = try await net.getString(buildURL(source.api, params: ["filter":"true"]))
+        } else {
+            // type=1: Android 直接 GET {api}，不加任何参数
+            jsonStr = try await net.getString(source.api)
+        }
+        return parseSortJSON(jsonStr, source: source)
+    }
+
+    // MARK: - 豆瓣热播榜(首页无推荐位 / 未配置接口时的兜底榜单)
+    //
+    // 对齐 Android `UserFragment.setDouBanData()/loadHots()`:同一个 new_search_subjects 端点、
+    // 同样的 year_range=<今年>,<今年>,同样把封面拼上 @User-Agent/@Referer 后缀交给图片加载器带 Referer。
+    // 返回的条目 id 置空(无真实源 id):点按时上层据此走「按名字搜索」拿真实播放源(与安卓一致)。
+    // 仅供 iPad/Mac 首页在没有推荐位时调用;iOS 手机端不调用,行为不受影响。
+    func getDoubanHot() async throws -> [Movie.Video] {
+        let year = Calendar(identifier: .gregorian).component(.year, from: Date())
+        let url = "https://movie.douban.com/j/new_search_subjects?sort=U&range=0,10&tags=&playable=1&start=0&year_range=\(year),\(year)"
+        let json = try await net.getString(url, headers: [
+            "User-Agent": Self.doubanUA,
+            "Referer": "https://movie.douban.com/",
+        ])
+        return parseDoubanHot(json)
+    }
+
+    private static let doubanUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
+
+    private func parseDoubanHot(_ jsonStr: String) -> [Movie.Video] {
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = obj["data"] as? [[String: Any]] else { return [] }
+        return arr.compactMap { d in
+            guard let title = d["title"] as? String, !title.isEmpty else { return nil }
+            var v = Movie.Video(id: "", name: title, sourceKey: "csp_douban")
+            let rate: String
+            if let s = d["rate"] as? String { rate = s }
+            else if let n = d["rate"] as? NSNumber { rate = n.stringValue }
+            else { rate = "" }
+            v.note = rate.isEmpty ? "" : "\(rate) 分"
+            if let cover = d["cover"] as? String, !cover.isEmpty {
+                v.pic = cover + "@User-Agent=" + Self.doubanUA + "@Referer=https://www.douban.com/"
+            }
+            v.tag = "douban_hot"   // 卡片据此显示「豆瓣热播」角标
+            return v
+        }
+    }
+
+    // MARK: - Category
+
+    func getCategoryList(_ source: SourceBean, sort: MovieSort.SortData, page: Int = 1,
+                         filters: [String:String]? = nil) async throws -> (videos: [Movie.Video], pagecount: Int) {
+        let start = Date()
+        LogManager.logDebug("分类列表开始 [\(source.name)] tid=\(sort.id) page=\(page)")
+        do {
+            let r = try await categoryListBody(source, sort: sort, page: page, filters: filters)
+            LogManager.logDebug("分类列表成功 [\(source.name)] tid=\(sort.id) 条=\(r.videos.count) pagecount=\(r.pagecount) (\(Self.fmt(Date().timeIntervalSince(start)))s)")
+            return r
+        } catch {
+            LogManager.logDebug("分类列表失败 [\(source.name)] tid=\(sort.id) (\(Self.fmt(Date().timeIntervalSince(start)))s): \(error)")
+            throw error
+        }
+    }
+
+    private func categoryListBody(_ source: SourceBean, sort: MovieSort.SortData, page: Int = 1,
+                         filters: [String:String]? = nil) async throws -> (videos: [Movie.Video], pagecount: Int) {
+        guard !source.api.isEmpty else { throw SourceError.emptyApi }
+
+        // 本地存储源:直接列本机目录(tid=路径),不走代理
+        if LocalSpider.isLocalSource(source) {
+            let json = LocalSpider.category(tid: sort.id, page: page)
+            let videos = try parseVideoList(json, sourceKey: source.key)
+            return (videos, Self.extractPagecount(json))
+        }
+
+        // WebDAV 网盘源:PROPFIND 列目录,带排序过滤器
+        if WebDAVSpider.isWebDAVSource(source) {
+            let config = try await WebDAVSpider.config(source)
+            let defaultFilters = sort.filters.reduce(into: [String: String]()) { result, filter in
+                guard !filter.key.isEmpty, let first = filter.values.first else { return }
+                result[filter.key] = first.v
+            }
+            let json = try await WebDAVSpider.category(config, tid: sort.id, page: page,
+                                                       extend: filters ?? defaultFilters)
+            let videos = try parseVideoList(json, sourceKey: source.key)
+            return (videos, Self.extractPagecount(json))
+        }
+
+        let jsonStr: String
+        if source.type == 3 {
+            let defaultFilters = sort.filters.reduce(into: [String: String]()) { result, filter in
+                guard !filter.key.isEmpty, let first = filter.values.first else { return }
+                result[filter.key] = first.v
+            }
+            jsonStr = try await resolveSpider(source, method: "categoryContent",
+                extra: ["tid": sort.id, "pg": "\(page)", "filter": true,
+                        "extend": filters ?? defaultFilters])
+        } else {
+            guard source.isHttpApi else { throw SourceError.invalidApi(source.api) }
+
+            let p: [String:String]
+            if source.type == 4 {
+                var ps = ["ac":"detail", "filter":"true", "t":sort.id, "pg":"\(page)"]
+                if let f = filters, let d = try? JSONSerialization.data(withJSONObject: f) {
+                    ps["ext"] = Data(d).base64EncodedString()
+                }
+                p = ps
+            } else {
+                // Android type=1: ac=detail（不是 videolist）
+                var ps = ["ac": "detail", "t": sort.id, "pg": "\(page)"]
+                filters?.forEach { ps[$0] = $1 }
+                p = ps
+            }
+            jsonStr = try await net.getString(buildURL(source.api, params: p))
+        }
+        let videos = try parseVideoList(jsonStr, sourceKey: source.key)
+        // Android(GridFragment) 以 pagecount 终止分页：page >= pagecount 即无更多。
+        // pagecount 缺失/为 0 时由调用方按空列表判断（兼容旧源）。
+        let pagecount = Self.extractPagecount(jsonStr)
+        return (videos, pagecount)
+    }
+
+    /// 从 categoryContent 响应里取 pagecount；缺失或非整数返回 0。
+    private static func extractPagecount(_ jsonStr: String) -> Int {
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return 0 }
+        if let n = obj["pagecount"] as? Int { return n }
+        if let n = obj["pagecount"] as? NSNumber { return n.intValue }
+        if let s = obj["pagecount"] as? String { return Int(s) ?? 0 }
+        return 0
+    }
+
+    // MARK: - Detail
+
+    func getDetail(_ source: SourceBean, vodId: String) async throws -> VodInfo? {
+        let start = Date()
+        LogManager.logDebug("详情开始 [\(source.name)] id=\(vodId)")
+        do {
+            let r = try await detailBody(source, vodId: vodId)
+            LogManager.logDebug("详情成功 [\(source.name)] id=\(vodId) 播放线路=\(r?.playFlags.count ?? 0) (\(Self.fmt(Date().timeIntervalSince(start)))s)")
+            return r
+        } catch {
+            LogManager.logDebug("详情失败 [\(source.name)] id=\(vodId) (\(Self.fmt(Date().timeIntervalSince(start)))s): \(error)")
+            throw error
+        }
+    }
+
+    private func detailBody(_ source: SourceBean, vodId: String) async throws -> VodInfo? {
+        guard !source.api.isEmpty else { throw SourceError.emptyApi }
+
+        // 本地存储源:detail 直接返回本机文件路径的播放线路
+        if LocalSpider.isLocalSource(source) {
+            return try parseDetail(LocalSpider.detail(id: vodId), sourceKey: source.key)
+        }
+
+        // WebDAV 网盘源:detail 直接返回服务器路径的播放线路
+        if WebDAVSpider.isWebDAVSource(source) {
+            let config = try await WebDAVSpider.config(source)
+            return try parseDetail(WebDAVSpider.detail(config, id: vodId), sourceKey: source.key)
+        }
+
+        if source.type == 3 {
+            let json = try await resolveSpider(source, method: "detailContent", extra: ["ids": [vodId]])
+            return try parseDetail(json, sourceKey: source.key)
+        }
+
+        guard source.isHttpApi else { throw SourceError.invalidApi(source.api) }
+
+        let str = try await net.getString(buildURL(source.api, params: ["ac": source.type == 0 ? "videolist" : "detail", "ids": vodId]))
+        return try parseDetail(str, sourceKey: source.key)
+    }
+
+    // MARK: - Search
+
+    func search(_ source: SourceBean, keyword: String) async throws -> [Movie.Video] {
+        let start = Date()
+        LogManager.logDebug("搜索开始 [\(source.name)] 关键字=\(keyword)")
+        do {
+            let r = try await searchBody(source, keyword: keyword)
+            LogManager.logDebug("搜索成功 [\(source.name)] 结果=\(r.count) (\(Self.fmt(Date().timeIntervalSince(start)))s)")
+            return r
+        } catch {
+            LogManager.logDebug("搜索失败 [\(source.name)] 关键字=\(keyword) (\(Self.fmt(Date().timeIntervalSince(start)))s): \(error)")
+            throw error
+        }
+    }
+
+    private func searchBody(_ source: SourceBean, keyword: String) async throws -> [Movie.Video] {
+        guard !source.api.isEmpty else { throw SourceError.emptyApi }
+
+        // 本地存储源无搜索能力
+        if LocalSpider.isLocalSource(source) { return [] }
+
+        // WebDAV 网盘源无搜索能力(Android 无 searchContent 覆盖,默认返回空)
+        if WebDAVSpider.isWebDAVSource(source) { return [] }
+
+        if source.type == 3 {
+            let json = try await resolveSpider(source, method: "searchContent", extra: ["keyword": keyword, "quick": false])
+            return try parseVideoList(json, sourceKey: source.key)
+        }
+
+        guard source.isHttpApi else { throw SourceError.invalidApi(source.api) }
+
+        // Android: type=1 搜索加 ac=detail, type=4 加 ac=detail&quick=false
+        var params = ["wd": keyword, "ac": "detail"]
+        if source.type == 4 { params["quick"] = "false" }
+        let str = try await net.getString(buildURL(source.api, params: params))
+        return try parseVideoList(str, sourceKey: source.key)
+    }
+
+    /// 多源流式搜索 — 每搜完一个源立即通过 AsyncStream 回传结果。
+    ///
+    /// `sourceKeys` 是搜索页「指定搜索源」用的白名单:非空时只搜这些 key 对应的源。
+    /// 默认 nil = 全部可搜源,老调用点(首页 msearch / 详情二次搜索)行为不变。
+    func searchAllStream(keyword: String, sourceKeys: [String]? = nil) -> AsyncStream<[Movie.Video]> {
+        AsyncStream { continuation in
+            Task {
+                let allSources = await ApiConfig.shared.sourceBeanList
+                var wanted: Set<String>?
+                if let keys = sourceKeys, !keys.isEmpty { wanted = Set(keys) }
+                let sources = allSources.filter {
+                    // Android's SearchActivity searches CSP sources as well as
+                    // HTTP APIs. This is required for msearch cards emitted by
+                    // the DouDou category tabs to reach a real detail source.
+                    if let wanted, !wanted.contains($0.key) { return false }
+                    return $0.isSearchable && ($0.type == 3 || (($0.type == 1 || $0.type == 4 || $0.type == 0) && $0.isHttpApi))
+                }
+                guard !sources.isEmpty else {
+                    continuation.finish()
+                    return
+                }
+
+                await withTaskGroup(of: (String, [Movie.Video]).self) { group in
+                    for s in sources {
+                        group.addTask {
+                            let v = (try? await self.search(s, keyword: keyword)) ?? []
+                            return (s.name, v)
+                        }
+                    }
+                    for await (_, videos) in group {
+                        if !videos.isEmpty { continuation.yield(videos) }
+                    }
+                }
+                continuation.finish()
+            }
+        }
+    }
+
+    // MARK: - Play
+
+    func getPlay(_ source: SourceBean, flag: String, url: String) async throws -> [String: Any] {
+        let start = Date()
+        LogManager.logDebug("取播放开始 [\(source.name)] flag=\(flag)")
+        do {
+            let r = try await playBody(source, flag: flag, url: url)
+            LogManager.logDebug("取播放成功 [\(source.name)] flag=\(flag) url=\(LogManager.redact(r["url"] as? String ?? "")) (\(Self.fmt(Date().timeIntervalSince(start)))s)")
+            return r
+        } catch {
+            LogManager.logDebug("取播放失败 [\(source.name)] flag=\(flag) (\(Self.fmt(Date().timeIntervalSince(start)))s): \(error)")
+            throw error
+        }
+    }
+
+    private func playBody(_ source: SourceBean, flag: String, url: String) async throws -> [String: Any] {
+        // 本地存储源:直接返回 file:// 直链,不走代理
+        if LocalSpider.isLocalSource(source) {
+            let json = LocalSpider.play(flag: flag, id: url)
+            if let data = json.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return obj
+            }
+        }
+        // WebDAV 网盘源:返回内嵌凭据的直链,不走代理
+        if WebDAVSpider.isWebDAVSource(source) {
+            let config = try await WebDAVSpider.config(source)
+            let json = try WebDAVSpider.play(config, id: url)
+            if let data = json.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return obj
+            }
+        }
+        if source.type == 3 {
+            let json = try await resolveSpider(source, method: "playerContent", extra: ["flag": flag, "id": url, "vipFlags": [String]()])
+            if let data = json.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return obj
+            }
+        }
+        // 非 Spider 源直接返回
+        return ["parse": 0, "url": url, "flag": flag]
+    }
+
+    // MARK: - Parse Helpers
+
+    private func parseSortJSON(_ jsonStr: String, source: SourceBean) -> (sorts: [MovieSort.SortData], homeVideos: [Movie.Video]) {
+        var sorts: [MovieSort.SortData] = [.home()]
+        var homeVideos: [Movie.Video] = []
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (sorts, homeVideos) }
+        if let cl = obj["class"] as? [[String: Any]] {
+            for c in cl {
+                let id = c["type_id"].map { $0 is Int ? String($0 as! Int) : $0 as? String ?? "" } ?? ""
+                var sort = MovieSort.SortData(id: id, name: c["type_name"] as? String ?? "")
+                if let allFilters = obj["filters"] as? [String: Any],
+                   let groups = allFilters[id] as? [[String: Any]] {
+                    sort.filters = groups.compactMap { group in
+                        guard let key = group["key"] as? String else { return nil }
+                        let values = (group["value"] as? [[String: Any]] ?? []).map {
+                            MovieSort.SortFilter.FilterValue(
+                                n: $0["n"] as? String ?? "",
+                                v: $0["v"].map { String(describing: $0) } ?? ""
+                            )
+                        }
+                        return MovieSort.SortFilter(key: key,
+                                                    name: group["name"] as? String ?? "",
+                                                    values: values)
+                    }
+                }
+                sorts.append(sort)
+            }
+        }
+        if let list = obj["list"] as? [[String: Any]] {
+            homeVideos = list.compactMap { videoFromDict($0, sourceKey: source.key) }
+        }
+        return (sorts, homeVideos)
+    }
+
+    private func parseVideoList(_ jsonStr: String, sourceKey: String) throws -> [Movie.Video] {
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = obj["list"] as? [[String: Any]] else { return [] }
+        return list.compactMap { videoFromDict($0, sourceKey: sourceKey) }
+    }
+
+    private func parseDetail(_ jsonStr: String, sourceKey: String) throws -> VodInfo? {
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = obj["list"] as? [[String: Any]], let first = list.first,
+              let video = videoFromDict(first, sourceKey: sourceKey) else { return nil }
+        let pf = first["vod_play_from"] as? String ?? ""
+        let pu = first["vod_play_url"] as? String ?? ""
+        var info = VodInfo.from(video: video, playFrom: pf, playUrl: pu)
+        // 响应级 msg:jar 用它在安卓端 Toast + showEmpty(功能卡结果消息)。iOS 对齐。
+        info.msg = (obj["msg"] as? String) ?? ""
+        return info
+    }
+
+    private func videoFromDict(_ dict: [String: Any], sourceKey: String) -> Movie.Video? {
+        guard let dictData = try? JSONSerialization.data(withJSONObject: dict),
+              var video = try? JSONDecoder().decode(Movie.Video.self, from: dictData) else { return nil }
+        video.sourceKey = sourceKey
+        return video
+    }
+
+    private func buildURL(_ base: String, params: [String:String]) -> String {
+        guard var c = URLComponents(string: base) else { return base }
+        var existing = Set(c.queryItems?.map(\.name) ?? [])
+        var items = c.queryItems ?? []
+        for (k, v) in params where !existing.contains(k) {
+            items.append(URLQueryItem(name: k, value: v))
+            existing.insert(k)
+        }
+        c.queryItems = items
+        return c.url?.absoluteString ?? base
+    }
+
+    // MARK: - Spider Proxy
+
+    private func resolveSpider(_ source: SourceBean, method: String, extra: [String: Any] = [:]) async throws -> String {
+        let proxyUrl = UserDefaults.standard.string(forKey: "spider_proxy_url") ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        guard !proxyUrl.isEmpty else {
+            throw SourceError.parse("type=3 (JAR/Spider) 源需要配置 Spider 代理地址\n请在 设置 → Spider代理地址 中填入代理服务 URL")
+        }
+
+        // Android semantics: jar is the executable JAR URL; ext is only the
+        // Spider extension payload and must never be used as jarUrl.
+        var rawJar = source.jar ?? ""
+        if rawJar.isEmpty {
+            rawJar = await ApiConfig.shared.globalSpiderUrl
+        }
+        // Resolve relative path
+        if !rawJar.isEmpty && (rawJar.hasPrefix("./") || rawJar.hasPrefix("../") || (!rawJar.hasPrefix("http") && rawJar.contains(".jar"))) {
+            let configBase = await ApiConfig.shared.configUrl
+            if let baseURL = URL(string: configBase) {
+                let baseDir = baseURL.deletingLastPathComponent()
+                if let resolved = URL(string: rawJar, relativeTo: baseDir)?.absoluteString {
+                    rawJar = resolved
+                }
+            }
+        }
+        // 处理 Android 格式 "url;md5;hash" → 取 URL 部分
+        let jarUrl = rawJar.components(separatedBy: ";md5;").first?.trimmingCharacters(in: .whitespaces) ?? rawJar
+
+        // Relative Spider extensions are resolved against the loaded config,
+        // matching Android's config handling (for example ./libs/market.json).
+        var spiderExt = source.ext ?? ""
+        if spiderExt.hasPrefix("./") || spiderExt.hasPrefix("../") {
+            let configBase = await ApiConfig.shared.configUrl
+            if let baseURL = URL(string: configBase),
+               let resolved = URL(string: spiderExt, relativeTo: baseURL.deletingLastPathComponent())?.absoluteString {
+                spiderExt = resolved
+            }
+        }
+        var spiderApi = source.api
+        if spiderApi.hasPrefix("./") || spiderApi.hasPrefix("../") {
+            let configBase = await ApiConfig.shared.configUrl
+            if let baseURL = URL(string: configBase),
+               let resolved = URL(string: spiderApi, relativeTo: baseURL.deletingLastPathComponent())?.absoluteString {
+                spiderApi = resolved
+            }
+        }
+        // Ali 家族 token jar 的源把 ext 直接当 token 用(jar 里 Ali.init: f13.f225 = ext.trim())。
+        // 通用识别:jar 是 Token.jar(覆盖 csp_Ali / csp_KungFu404 及该 jar 内所有源),
+        // 兜底再认已知 Ali 家族 api 名,避免 jar 地址变动导致回归。
+        let apiName = source.api.replacingOccurrences(of: "csp_", with: "")
+        let isAliTokenJar = jarUrl.lowercased().contains("token.jar")
+        if (apiName == "Ali" || apiName == "KungFu404" || isAliTokenJar),
+           let token = UserDefaults.standard.string(forKey: HawkConfig.ALI_TOKEN), !token.isEmpty {
+            spiderExt = token
+        }
+
+        let body: [String: Any] = [
+            "jarUrl": jarUrl,
+            "sourceKey": source.key,
+            "api": spiderApi,
+            "ext": spiderExt
+        ].merging(extra) { $1 }
+
+        let endpoint = "\(proxyUrl)/api/spider/\(method)"
+        tvboxLog("Spider代理请求: \(method) -> \(endpoint)")
+        tvboxLog("  参数: sourceKey=\(source.key), api=\(source.api), jar=\(jarUrl.truncated(80))")
+        return try await net.postJSON(endpoint, body: body)
+    }
+}
+
+// MARK: - jar 授权推送(jarUrl 解析 / md5 jarKey)
+
+extension SourceService {
+    /// 解析 jar 源的 jarUrl,镜像 resolveSpider 的解析逻辑(source.jar ?? 全局 jar,相对路径按 config 目录展开)。
+    /// 授权推送浮层用 _jar=<md5(jarUrl)> 把 do=input 路由到对应 jar。
+    func spiderJarURL(for source: SourceBean) async -> String {
+        var rawJar = source.jar ?? ""
+        if rawJar.isEmpty {
+            rawJar = await ApiConfig.shared.globalSpiderUrl
+        }
+        if !rawJar.isEmpty && (rawJar.hasPrefix("./") || rawJar.hasPrefix("../") || (!rawJar.hasPrefix("http") && rawJar.contains(".jar"))) {
+            let configBase = await ApiConfig.shared.configUrl
+            if let baseURL = URL(string: configBase),
+               let resolved = URL(string: rawJar, relativeTo: baseURL.deletingLastPathComponent())?.absoluteString {
+                rawJar = resolved
+            }
+        }
+        return rawJar.components(separatedBy: ";md5;").first?.trimmingCharacters(in: .whitespaces) ?? rawJar
+    }
+
+    /// md5 小写 hex(与 worker/网关 MD5.string2MD5 一致),jarKey 用。
+    static func md5Hex(_ s: String) -> String {
+        let data = Data(s.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        data.withUnsafeBytes { (ptr: UnsafeRawBufferPointer) in
+            _ = CC_MD5(ptr.baseAddress, CC_LONG(data.count), &digest)
+        }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - 阿里云盘 Token 同步 / worker 缓存清理
+
+extension SourceService {
+    /// 同步阿里云盘 Token 到网关(token.txt),与设置页"配置阿里云盘 Token"一致。
+    static func syncAliToken(_ token: String) {
+        let base = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        guard let url = URL(string: base + "/api/token") else { return }
+        var request = URLRequest(url: url); request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["token": token])
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
+    /// 清空 worker 的 spider 缓存。jar 的 spider 按 sourceKey 缓存、`init` 只跑一次,
+    /// 扫码拿到新 token 后必须清一次,下一次请求才会用带 token 的 ext 重新 init。
+    static func clearSpiderCache() {
+        let base = UserDefaults.standard.string(forKey: HawkConfig.SPIDER_PROXY_URL) ?? HawkConfig.SPIDER_PROXY_DEFAULT
+        guard let url = URL(string: base + "/api/spider/clear") else { return }
+        var request = URLRequest(url: url); request.httpMethod = "POST"
+        URLSession.shared.dataTask(with: request).resume()
+    }
+}
+
+enum SourceError: LocalizedError {
+    case emptyApi, invalidApi(String), parse(String)
+    var errorDescription: String? {
+        switch self {
+        case .emptyApi: return "API地址为空"
+        case .invalidApi(let u): return "无效地址: \(u)"
+        case .parse(let m): return "解析错误: \(m)"
+        }
+    }
+}

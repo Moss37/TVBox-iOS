@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "TVBox"
+    },
+    {
+      "name": "module_desc",
+      "value": "TVBox HarmonyOS"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "TVBox"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "TVBox"
+    }
+  ]
+}

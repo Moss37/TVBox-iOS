@@ -1,0 +1,22 @@
+{
+  "images" : [
+    {
+      "filename" : "top_1920x720.png",
+      "idiom" : "tv",
+      "role" : "top-shelf",
+      "scale" : "1x",
+      "size" : "1920x720"
+    },
+    {
+      "filename" : "top_3840x1440.png",
+      "idiom" : "tv",
+      "role" : "top-shelf",
+      "scale" : "2x",
+      "size" : "1920x720"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
