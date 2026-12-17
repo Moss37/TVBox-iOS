@@ -1,0 +1,1331 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b5f59b1..b4e5716 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -331,8 +331,15 @@ if(UML_TARGET_MACOS AND (UML_BUILD_GPU OR UML_BUILD_NETWORK_PROVIDER OR UML_BUIL
+     add_subdirectory(dependencies)
+ endif()
+ 
++option(UML_KERNARIUM_HEADLESS "Build headless Android Kernarium runtime without Audio/Camera/Metal4" OFF)
++set(UML_HEADLESS_KERNEL_ELF "" CACHE FILEPATH "Prebuilt Android UML ELF kernel for headless build")
++
+ if(UML_BUILD_GPU)
+-    include(dependencies/cmake/AppleGpuDependencies.cmake)
++    if(UML_KERNARIUM_HEADLESS)
++        include(dependencies/cmake/IosSoftpipeGpuDependencies.cmake)
++    else()
++        include(dependencies/cmake/AppleGpuDependencies.cmake)
++    endif()
+ endif()
+ 
+ if(UML_BUILD_NETWORK_PROVIDER AND NOT UML_TARGET_MACOS)
+@@ -345,7 +352,7 @@ if(UML_BUILD_X86_64_GUEST AND NOT UML_TARGET_MACOS)
+     include(dependencies/cmake/IosX86Dependencies.cmake)
+ endif()
+ 
+-if(UML_BUILD_CLI OR UML_BUILD_ANDROID17_CLI OR UML_BUILD_KERNARIUM_RUNTIME)
++if(UML_BUILD_CLI OR UML_BUILD_ANDROID17_CLI OR (UML_BUILD_KERNARIUM_RUNTIME AND NOT UML_KERNARIUM_HEADLESS))
+     add_subdirectory(kernel)
+ endif()
+ if(UML_BUILD_ANDROID17_CLI AND NOT UML_TARGET_MACOS)
+diff --git a/Kernarium/Runtime/CMakeLists.txt b/Kernarium/Runtime/CMakeLists.txt
+index d49bd4c..0ff95e3 100644
+--- a/Kernarium/Runtime/CMakeLists.txt
++++ b/Kernarium/Runtime/CMakeLists.txt
+@@ -1,5 +1,81 @@
+ # SPDX-License-Identifier: GPL-2.0-or-later
+ 
++if(UML_KERNARIUM_HEADLESS)
++    if(NOT EXISTS "${UML_HEADLESS_KERNEL_ELF}")
++        message(FATAL_ERROR "UML_KERNARIUM_HEADLESS requires existing UML_HEADLESS_KERNEL_ELF")
++    endif()
++    set(KERNARIUM_RUNTIME_ANDROID_GUEST 1)
++    set(KERNARIUM_RUNTIME_GUEST_FLAVOR KERNARIUM_RUNTIME_GUEST_ANDROID)
++    set(KERNARIUM_KERNEL_RELEASE_COMPONENT 6_18)
++    set(KERNARIUM_KERNEL_PAGE_VARIANT 4K)
++    set(KERNARIUM_RUNTIME_FRAMEWORK_NAME "KRuntime_Android_6_18_4K")
++    string(REPLACE "_" "-" _kernarium_runtime_bundle_component "${KERNARIUM_RUNTIME_FRAMEWORK_NAME}")
++    set(_kernarium_kernel_image "${UML_HEADLESS_KERNEL_ELF}")
++
++    add_library(KernariumRuntime SHARED
++        KernariumAdbChannel.hpp
++        KernariumConsoleOutput.hpp
++        KernariumGuestTimeZone.hpp
++        KernariumIdentity.hpp
++        KernariumPortForwardGate.hpp
++        KernariumRuntime.h
++        KernariumHeadlessRuntime.mm
++    )
++    uml_declare_architecture_target(KernariumRuntime app)
++    target_include_directories(KernariumRuntime
++        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
++        PRIVATE
++            ${CMAKE_CURRENT_BINARY_DIR}
++            ${PROJECT_SOURCE_DIR}/darwin/api/include
++            ${PROJECT_SOURCE_DIR}/darwin/device
++            ${PROJECT_SOURCE_DIR}/darwin/device/vhost_user
++            ${PROJECT_SOURCE_DIR}/darwin/emulator/src
++            ${PROJECT_SOURCE_DIR}/darwin/device/network/slirp
++    )
++    target_link_libraries(KernariumRuntime PRIVATE
++        UML::Emulator
++        UML::ImageBoot
++        UML::GuestPageConfiguration
++        UML::DeviceGuestEnd
++        UML::ConsoleDevice
++        UML::BatteryDevice
++        UML::VsockDevice
++        UML::NetworkProvider
++        "-framework Foundation"
++        "-framework CoreFoundation"
++    )
++    target_compile_definitions(KernariumRuntime PRIVATE
++        KERNARIUM_RUNTIME_ANDROID_GUEST=1
++        KERNARIUM_RUNTIME_GUEST_FLAVOR=KERNARIUM_RUNTIME_GUEST_ANDROID
++    )
++    target_link_options(KernariumRuntime PRIVATE
++        "LINKER:-force_load,$<TARGET_FILE:uml_emulator>"
++        "LINKER:-sectcreate,__TEXT,__uml_elf,${_kernarium_kernel_image}"
++        "LINKER:-sectalign,__TEXT,__uml_elf,0x4000"
++    )
++    add_dependencies(KernariumRuntime uml_ios_network_prefix_verify)
++    set_property(TARGET KernariumRuntime APPEND PROPERTY LINK_DEPENDS "${_kernarium_kernel_image}")
++    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/KernariumRuntime.h" _kernarium_api_line REGEX "^#define KERNARIUM_RUNTIME_API_VERSION [0-9]+U$")
++    string(REGEX MATCH "VERSION ([0-9]+)U$" _ "${_kernarium_api_line}")
++    set(_kernarium_runtime_bundle_version "${CMAKE_MATCH_1}")
++    set(_kernarium_runtime_short_version "6.18")
++    set_target_properties(KernariumRuntime PROPERTIES
++        OUTPUT_NAME "${KERNARIUM_RUNTIME_FRAMEWORK_NAME}"
++        FRAMEWORK TRUE
++        FRAMEWORK_VERSION A
++        BUILD_WITH_INSTALL_RPATH TRUE
++        INSTALL_RPATH "@loader_path/.."
++        INSTALL_RPATH_USE_LINK_PATH FALSE
++        MACOSX_FRAMEWORK_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
++        MACOSX_FRAMEWORK_BUNDLE_NAME "${KERNARIUM_RUNTIME_FRAMEWORK_NAME}"
++        MACOSX_FRAMEWORK_SHORT_VERSION_STRING "${_kernarium_runtime_short_version}"
++        MACOSX_FRAMEWORK_BUNDLE_VERSION "${_kernarium_runtime_bundle_version}"
++        MACOSX_FRAMEWORK_IDENTIFIER "com.imxieyi.${_kernarium_runtime_bundle_component}"
++        PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/KernariumRuntime.h"
++    )
++    return()
++endif()
++
+ if(
+     NOT UML_APPLE_PLATFORM MATCHES "^ios"
+     OR NOT UML_BUILD_KERNEL_RUNNER
+diff --git a/cmake/toolchains/Apple.cmake b/cmake/toolchains/Apple.cmake
+index 84562b7..abb7808 100644
+--- a/cmake/toolchains/Apple.cmake
++++ b/cmake/toolchains/Apple.cmake
+@@ -13,10 +13,10 @@ if(UML_APPLE_PLATFORM STREQUAL "macos")
+     set(_uml_apple_deployment_target 27.0)
+ elseif(UML_APPLE_PLATFORM STREQUAL "ios")
+     set(_uml_apple_platform iphoneos iOS)
+-    set(_uml_apple_deployment_target 26.0)
++    set(_uml_apple_deployment_target 15.0)
+ elseif(UML_APPLE_PLATFORM STREQUAL "ios-simulator")
+     set(_uml_apple_platform iphonesimulator iOS)
+-    set(_uml_apple_deployment_target 26.0)
++    set(_uml_apple_deployment_target 15.0)
+ else()
+     message(FATAL_ERROR "Unknown UML_APPLE_PLATFORM=${UML_APPLE_PLATFORM}")
+ endif()
+diff --git a/darwin/cpu/arm64/aot/CMakeLists.txt b/darwin/cpu/arm64/aot/CMakeLists.txt
+index a4016a8..113ab7e 100644
+--- a/darwin/cpu/arm64/aot/CMakeLists.txt
++++ b/darwin/cpu/arm64/aot/CMakeLists.txt
+@@ -475,6 +475,7 @@ function(_uml_aot_add_runtime TARGET DIAGNOSTICS)
+         PRIVATE UML::BridgeAbi UML::CpuContract UML::MemoryContract
+     )
+     target_include_directories(${TARGET} PRIVATE ${PROJECT_SOURCE_DIR}/darwin)
++    target_compile_options(${TARGET} PRIVATE -march=armv8-a+crc)
+     target_compile_definitions(
+         ${TARGET}
+         PRIVATE
+diff --git a/darwin/device/gpu/CMakeLists.txt b/darwin/device/gpu/CMakeLists.txt
+index 6de2a09..bb6cc8d 100644
+--- a/darwin/device/gpu/CMakeLists.txt
++++ b/darwin/device/gpu/CMakeLists.txt
+@@ -83,6 +83,9 @@ uml_configure_gpu_component(uml_gpu_context_idle_tracker)
+ 
+ add_library(uml_gpu_renderer STATIC host_gl_provider.cpp virgl_renderer.cpp)
+ uml_configure_gpu_component(uml_gpu_renderer)
++if(UML_KERNARIUM_HEADLESS)
++    target_compile_definitions(uml_gpu_renderer PRIVATE UML_GPU_VENUS_PRODUCT=0)
++endif()
+ target_link_libraries(uml_gpu_renderer PUBLIC UML::GpuContextIdleTracker)
+ target_compile_definitions(uml_gpu_renderer PRIVATE VIRGL_RENDERER_UNSTABLE_APIS)
+ target_link_libraries(
+@@ -246,6 +249,9 @@ uml_configure_gpu_component(uml_gpu_colour_test_options)
+ 
+ add_library(uml_gpu_protocol_device STATIC virtio_gpu_device.cpp)
+ uml_configure_gpu_component(uml_gpu_protocol_device)
++if(UML_KERNARIUM_HEADLESS)
++    target_compile_definitions(uml_gpu_protocol_device PRIVATE UML_GPU_VENUS_PRODUCT=0)
++endif()
+ target_link_libraries(
+     uml_gpu_protocol_device
+     PUBLIC uml_gpu_renderer uml_gpu_display UML::GpuEdidColour UML::GpuMemoryPressure
+diff --git a/darwin/device/gpu/virgl_renderer.cpp b/darwin/device/gpu/virgl_renderer.cpp
+index 0a3e9b6..0db1a98 100644
+--- a/darwin/device/gpu/virgl_renderer.cpp
++++ b/darwin/device/gpu/virgl_renderer.cpp
+@@ -333,10 +333,14 @@ VirglRenderer::VirglRenderer()
+          */
+ #if UML_GPU_SOFTWARE_RENDERER
+         // The Simulator's Vulkan driver is lavapipe, which has no
+-        // device-memory pool.
++        // device-memory pool. Softpipe-only iOS headless builds omit Venus.
++#if defined(UML_GPU_VENUS_PRODUCT) && !UML_GPU_VENUS_PRODUCT
++        const int rendererFlags = 0;
++#else
+         const int rendererFlags =
+             VIRGL_RENDERER_VENUS |
+             VIRGL_RENDERER_RENDER_SERVER;
++#endif
+         virgl_renderer_set_host_visible_aperture_size(
+             protocol::hostVisibleSharedMemoryRegionSize);
+         deviceMemoryPool.reset();
+diff --git a/darwin/device/gpu/virtio_gpu_device.cpp b/darwin/device/gpu/virtio_gpu_device.cpp
+index 4b8b755..ebde008 100644
+--- a/darwin/device/gpu/virtio_gpu_device.cpp
++++ b/darwin/device/gpu/virtio_gpu_device.cpp
+@@ -127,7 +127,9 @@ constexpr std::uint32_t virglBindStaging = std::uint32_t {1} << 19U;
+ 
+ /* Every product offers the Venus capset; a test can withdraw it to cover the
+  * refusal of a capset the device does not offer. */
++#ifndef UML_GPU_VENUS_PRODUCT
+ #define UML_GPU_VENUS_PRODUCT 1
++#endif
+ #if UML_GPU_DEVICE_TESTING
+ #define UML_GPU_RENDERER dependencies_
+ #define UML_GPU_DISPLAY dependencies_
+diff --git a/darwin/platform/apple/host_gpu_memory.mm b/darwin/platform/apple/host_gpu_memory.mm
+index 12cec68..a6eac49 100644
+--- a/darwin/platform/apple/host_gpu_memory.mm
++++ b/darwin/platform/apple/host_gpu_memory.mm
+@@ -50,7 +50,7 @@ namespace {
+  * buffer, kept for the life of the process and never freed. */
+ struct Retirement {
+     std::mutex mutex;
+-    id<MTLResidencySet> set = nil;
++    id set = nil;
+     id<MTLBuffer> buffer = nil;
+     bool unavailable = false;
+ };
+@@ -59,53 +59,60 @@ struct Retirement {
+  * cannot make it is not asked again. */
+ bool prepare(Retirement& retirement) noexcept
+ {
+-    if (retirement.set != nil)
++    if (@available(iOS 18.0, *)) {
++        if (retirement.set != nil)
++            return true;
++        if (retirement.unavailable)
++            return false;
++        retirement.unavailable = true;
++        id<MTLDevice> const device = systemDevice();
++        if (device == nil ||
++            ![device respondsToSelector:@selector(newResidencySetWithDescriptor:error:)])
++            return false;
++        NSError* error = nil;
++        id<MTLResidencySet> const set =
++            [device newResidencySetWithDescriptor:[[MTLResidencySetDescriptor alloc] init]
++                                            error:&error];
++        id<MTLBuffer> const buffer = [device newBufferWithLength:16 * 1024
++                                                         options:MTLResourceStorageModeShared];
++        if (set == nil || buffer == nil)
++            return false;
++        [set addAllocation:buffer];
++        [set commit];
++        retirement.set = set;
++        retirement.buffer = buffer;
+         return true;
+-    if (retirement.unavailable)
+-        return false;
+-    retirement.unavailable = true;
+-    id<MTLDevice> const device = systemDevice();
+-    if (device == nil ||
+-        ![device respondsToSelector:@selector(newResidencySetWithDescriptor:error:)])
+-        return false;
+-    NSError* error = nil;
+-    id<MTLResidencySet> const set =
+-        [device newResidencySetWithDescriptor:[[MTLResidencySetDescriptor alloc] init]
+-                                        error:&error];
+-    id<MTLBuffer> const buffer = [device newBufferWithLength:16 * 1024
+-                                                     options:MTLResourceStorageModeShared];
+-    if (set == nil || buffer == nil)
+-        return false;
+-    [set addAllocation:buffer];
+-    [set commit];
+-    retirement.set = set;
+-    retirement.buffer = buffer;
+-    return true;
++    }
++    return false;
+ }
+ 
+ } // namespace
+ 
+ void retireFreedGpuMemory(std::chrono::milliseconds wait) noexcept
+ {
+-    static Retirement* const retirement = new Retirement;
+-    const std::uint64_t before = hostGraphicsFootprintBytes();
+-    @autoreleasepool {
+-        std::lock_guard lock(retirement->mutex);
+-        if (!prepare(*retirement))
+-            return;
+-        [retirement->set requestResidency];
+-        [retirement->set endResidency];
+-    }
+-    /* The footprint falls a few milliseconds after the request. */
+-    constexpr std::uint64_t fall = 1U << 20;
+-    if (before < fall)
+-        return;
+-    const auto deadline = std::chrono::steady_clock::now() + wait;
+-    while (std::chrono::steady_clock::now() < deadline) {
+-        if (hostGraphicsFootprintBytes() + fall <= before)
++    if (@available(iOS 18.0, *)) {
++        static Retirement* const retirement = new Retirement;
++        const std::uint64_t before = hostGraphicsFootprintBytes();
++        @autoreleasepool {
++            std::lock_guard lock(retirement->mutex);
++            if (!prepare(*retirement))
++                return;
++            id<MTLResidencySet> set = retirement->set;
++            [set requestResidency];
++            [set endResidency];
++        }
++        /* The footprint falls a few milliseconds after the request. */
++        constexpr std::uint64_t fall = 1U << 20;
++        if (before < fall)
+             return;
+-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        const auto deadline = std::chrono::steady_clock::now() + wait;
++        while (std::chrono::steady_clock::now() < deadline) {
++            if (hostGraphicsFootprintBytes() + fall <= before)
++                return;
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        }
+     }
++    (void)wait;
+ }
+ 
+ } // namespace uml::platform
+diff --git a/dependencies/build-ios-network.sh b/dependencies/build-ios-network.sh
+index db33234..a870847 100755
+--- a/dependencies/build-ios-network.sh
++++ b/dependencies/build-ios-network.sh
+@@ -12,7 +12,7 @@ PREFIX=${UML_IOS_NETWORK_DEPENDENCY_PREFIX:-}
+ WORK_ROOT=${UML_IOS_NETWORK_DEPENDENCY_BUILD_ROOT:-"$ROOT_DIR/.build/dependency-build/ios-network"}
+ VERIFY_SCRIPT="$ROOT_DIR/dependencies/cmake/VerifyIosNetworkPrefix.cmake"
+ JOBS=${UML_IOS_NETWORK_DEPENDENCY_JOBS:-8}
+-DEPLOYMENT_TARGET=26.0
++DEPLOYMENT_TARGET=15.0
+ PLATFORM=ios-simulator
+ VERIFY_ONLY=0
+ 
+diff --git a/dependencies/cmake/VerifyIosNetworkPrefix.cmake b/dependencies/cmake/VerifyIosNetworkPrefix.cmake
+index 1a2e20a..b7a2970 100644
+--- a/dependencies/cmake/VerifyIosNetworkPrefix.cmake
++++ b/dependencies/cmake/VerifyIosNetworkPrefix.cmake
+@@ -58,5 +58,5 @@ foreach(
+     IN
+     ITEMS libpcre2-8.a libffi.a libintl.a libglib-2.0.a libslirp.a
+ )
+-    uml_verify_apple_binary(PATH "${PREFIX}/lib/${_archive}" PLATFORM ${_mach_platform} MINOS 26.0)
++    uml_verify_apple_binary(PATH "${PREFIX}/lib/${_archive}" PLATFORM ${_mach_platform} MINOS 15.0)
+ endforeach()
+diff --git a/tools/aot/libraries.txt b/tools/aot/libraries.txt
+index 4f89413..d28a05d 100644
+--- a/tools/aot/libraries.txt
++++ b/tools/aot/libraries.txt
+@@ -1,104 +1,45 @@
+ # SPDX-License-Identifier: GPL-2.0-or-later
+ #
+-# What the AOT rewriter translates from an Android release (tools/aot/README.md).
+-# `library` names one absolute guest path; `boot` names a pattern for the
+-# boot image's compiled Java, every OAT file of the release that holds code.
+-# darwin/cpu/CMakeLists.txt and release_artifact.py read this file, and an
+-# artifact records its digest.
++# TVBox headless ART-only AOT whitelist: Bionic, ART, crypto/net/SQLite/ICU and boot*.oat.
+ 
+ library /apex/com.android.runtime/lib64/bionic/libc.so
+ library /apex/com.android.runtime/bin/linker64
+-library /apex/com.android.art/lib64/libart.so
+-library /system/lib64/libhwui.so
+-library /vendor/lib64/venus_gallium_dri.so
+-library /system/bin/surfaceflinger
+-library /system/lib64/libcrypto.so
++library /apex/com.android.runtime/lib64/bionic/libm.so
++library /system/lib64/bootstrap/libc.so
++library /system/bin/bootstrap/linker64
++library /system/lib64/liblog.so
++library /system/lib64/libz.so
++library /system/lib64/libbase.so
++library /system/lib64/libutils.so
++library /system/lib64/libcutils.so
++library /system/lib64/libselinux.so
+ library /system/lib64/libpcre2.so
++library /system/lib64/libprocessgroup.so
+ library /system/lib64/libbinder.so
+-library /system/lib64/libz.so
++library /system/lib64/libbinder_ndk.so
+ library /system/bin/toybox
+-library /system/lib64/libselinux.so
+-library /system/lib64/libtracing_perfetto.so
++library /system/bin/sh
++
++library /apex/com.android.art/lib64/libart.so
++library /apex/com.android.art/lib64/libartbase.so
+ library /apex/com.android.art/lib64/libartpalette.so
+-library /system/lib64/libutils.so
+-library /system/lib64/libcutils.so
++library /system/lib64/libartpalette-system.so
+ library /apex/com.android.art/lib64/libdexfile.so
+-library /system/lib64/libbinder_ndk.so
+-library /system/lib64/bootstrap/libc.so
+ library /apex/com.android.art/lib64/libc++.so
+-library /system/lib64/libandroidfw.so
+-library /apex/com.android.art/lib64/libartbase.so
+-library /apex/com.android.runtime/lib64/bionic/libm.so
+-library /system/lib64/libgui.so
+-library /system/lib64/libui.so
+ library /apex/com.android.art/lib64/libjavacore.so
+-library /system/bin/bootstrap/linker64
+-library /system/lib64/liblog.so
+-library /system/lib64/android.hardware.graphics.composer3-V5-ndk.so
+-library /vendor/lib64/libutils.so
+-library /system/lib64/libminikin.so
++library /apex/com.android.art/lib64/libopenjdk.so
++library /apex/com.android.art/lib64/libnativeloader.so
+ library /system/lib64/libandroid_runtime.so
+-library /system/lib64/libsqlite.so
+-library /system/lib64/libft2.so
+-# One path per distinct file: a unit binds by the content of its pages, so
+-# it serves every identical copy another APEX ships too.
+-library /apex/com.android.media.swcodec/lib64/libcodec2_soft_av1dec_gav1.so
+-library /apex/com.android.conscrypt/lib64/libcrypto.so
+-library /apex/com.android.media.swcodec/lib64/libFraunhoferAAC.so
+-library /apex/com.android.art/bin/dex2oat64
+-library /vendor/lib64/hw/vulkan.virtio.so
+-library /apex/com.android.media.swcodec/lib64/libcodec2_soft_av1dec_dav1d.so
+-library /apex/com.android.media.swcodec/lib64/libopus.so
+-library /apex/com.android.conscrypt/lib64/libssl.so
++library /system/lib64/libandroidfw.so
+ library /apex/com.android.art/lib64/liblzma.so
+-library /system/lib64/liblzma.so
+-library /apex/com.android.conscrypt/lib64/libjavacrypto.so
+ library /apex/com.android.art/lib64/liblz4.so
+-library /system/lib64/liblz4.so
+-library /apex/com.android.media.swcodec/lib64/libvpx.so
+-library /apex/com.android.media.swcodec/lib64/libcodec2_soft_avcdec.so
+-library /system/framework/oat/arm64/services.odex
+ 
+-# Native libraries the guest runs in every boot and app start, and the compiled
+-# Java of one system app; each unit is at most 10 MiB.
++library /system/lib64/libcrypto.so
++library /apex/com.android.conscrypt/lib64/libcrypto.so
++library /apex/com.android.conscrypt/lib64/libssl.so
++library /apex/com.android.conscrypt/lib64/libjavacrypto.so
++library /system/lib64/libsqlite.so
+ library /apex/com.android.i18n/lib64/libicuuc.so
+ library /apex/com.android.i18n/lib64/libicui18n.so
+-library /apex/com.android.art/lib64/libopenjdk.so
+-library /apex/com.android.art/lib64/libnativeloader.so
+-library /system/lib64/libext2fs.so
+-library /system/lib64/libvintf.so
+-library /system/lib64/libbpf.so
+-library /system/lib64/libmedia_codeclist_capabilities.so
+-library /system/lib64/libtinyxml2.so
+-library /system/lib64/libharfbuzz_ng.so
+-library /system/lib64/libbase.so
+-library /system/lib64/libartpalette-system.so
+-library /system/lib64/libstagefright.so
+-library /system/lib64/libstagefright_foundation.so
+-library /system/lib64/libsfplugin_ccodec.so
+-library /system/lib64/libstagefright_aidl_bufferpool2.so
+-library /system/lib64/libEGL.so
+-library /vendor/lib64/egl/libEGL_kernarium.so
+-library /vendor/lib64/egl/libGLESv2_kernarium.so
+-library /system/lib64/libprocessgroup.so
+-library /vendor/lib64/hw/mapper.minigbm.so
+-library /system/lib64/libperfetto.so
+-library /system/lib64/libdebugstore_cxx.so
+-library /system/lib64/libidmap2.so
+-library /system/lib64/android.hardware.media.c2-V2-ndk.so
+-library /system/lib64/libcodec2_vndk.so
+-library /system/lib64/libcodec2_aidl_client.so
+-library /system/bin/sh
+-library /system/priv-app/SettingsProvider/oat/arm64/SettingsProvider.odex
+-
+-# Small native libraries that the guest runs in every boot and app start, each
+-# the copy its processes load (zstd's is the vendor one, which the GPU drivers
+-# link; the system copy of JPEG is the platform's, the vendor one serves the
+-# camera HAL).
+-library /system/lib64/libfs_mgr_binder.so
+-library /vendor/lib64/libminigbm_gralloc.so
+-library /system/lib64/libjpeg.so
+-library /vendor/lib64/libzstd.so
+-library /system/lib64/liburingutils.so
+ 
+ boot /system/framework/arm64/boot*.oat
+diff --git a/Kernarium/Runtime/KernariumHeadlessRuntime.mm b/Kernarium/Runtime/KernariumHeadlessRuntime.mm
+new file mode 100644
+index 0000000..694fcf7
+--- /dev/null
++++ b/Kernarium/Runtime/KernariumHeadlessRuntime.mm
+@@ -0,0 +1,533 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// 无头精简版 Kernarium Android 17 iOS 运行时（iOS 16.0+ 兼容，零 GPU/Metal 4/Audio/Camera/AVFoundation 依赖）。
++
++#include "KernariumAdbChannel.hpp"
++#include "KernariumAotRelease.hpp"
++#include "KernariumConsoleOutput.hpp"
++#include "KernariumGuestTimeZone.hpp"
++#include "KernariumIdentity.hpp"
++#include "KernariumRuntime.h"
++
++#include "battery/in_process_service.hpp"
++#include "battery/protocol.hpp"
++#include "block/android_boot.hpp"
++#include "guest_end.hpp"
++#include "platform/host_environment.hpp"
++#include "start_descriptors.hpp"
++#include "uml/emulator.h"
++#include "uml_slirp_net.h"
++#include "vsock/in_process_service.hpp"
++#include "vsock/protocol.hpp"
++
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <errno.h>
++#include <filesystem>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++extern "C" {
++extern const unsigned char uml_elf_start[]
++    __asm("section$start$__TEXT$__uml_elf");
++extern const unsigned char uml_elf_end[]
++    __asm("section$end$__TEXT$__uml_elf");
++}
++
++namespace {
++
++std::mutex gEmulatorMutex;
++uml_emulator* gActiveEmulator = nullptr;
++std::mutex gVsockMutex;
++std::shared_ptr<uml::vsock::Endpoint> gActiveVsock;
++std::mutex gNetworkMutex;
++void* gActiveSlirp = nullptr;
++std::atomic<bool> gStopRequested {false};
++std::atomic<bool> gPortForwardEnabled {false};
++std::vector<uml_port_forward> gSavedForwards;
++std::mutex gForwardsMutex;
++
++uml_port_forward toSlirpForward(const kernarium_runtime_port_forward& f)
++{
++    uml_port_forward out {};
++    out.id = f.id;
++    out.host_port = f.host_port;
++    out.guest_port = f.guest_port;
++    out.protocols = f.protocols;
++    out.enabled = f.enabled;
++    out.external = f.external;
++    return out;
++}
++
++void fillRuntimeForwardState(const uml_port_forward_state& src, kernarium_runtime_port_forward_state& dst)
++{
++    dst.forward.id = src.forward.id;
++    dst.forward.host_port = src.forward.host_port;
++    dst.forward.guest_port = src.forward.guest_port;
++    dst.forward.protocols = src.forward.protocols;
++    dst.forward.enabled = src.forward.enabled;
++    dst.forward.external = src.forward.external;
++    dst.error = src.error;
++    dst.failed_protocol = src.failed_protocol;
++    dst.listening = src.listening;
++    dst.waiting_for_resume = 0;
++}
++
++class HeadlessNetwork final {
++public:
++    HeadlessNetwork()
++        : context_(uml_slirp_net_create())
++    {
++        if (context_ == nullptr)
++            throw std::bad_alloc {};
++    }
++
++    ~HeadlessNetwork()
++    {
++        {
++            std::lock_guard lock(gNetworkMutex);
++            if (gActiveSlirp == context_) gActiveSlirp = nullptr;
++        }
++        if (context_ != nullptr) {
++            uml_slirp_net_stop(context_);
++            uml_slirp_net_destroy(context_);
++        }
++    }
++
++    void publishActive()
++    {
++        std::lock_guard lock(gNetworkMutex);
++        gActiveSlirp = context_;
++        std::lock_guard fLock(gForwardsMutex);
++        (void)uml_slirp_net_enable_port_forwards(context_, gPortForwardEnabled.load() ? 1 : 0);
++        for (const auto& f : gSavedForwards) {
++            uml_port_forward_state st {};
++            (void)uml_slirp_net_change_port_forward(context_, nullptr, &f, &st);
++        }
++    }
++
++    bool setEthernetAddress(const std::array<std::uint8_t, 6>& address) noexcept
++    {
++        return uml_slirp_net_set_mac(context_, address.data()) == 0;
++    }
++
++    uml_emulator_network_callbacks callbacks() noexcept
++    {
++        return {
++            .struct_size = sizeof(uml_emulator_network_callbacks),
++            .context = context_,
++            .open = uml_slirp_net_open,
++            .irq_fd = uml_slirp_net_irq_fd,
++            .read = uml_slirp_net_read,
++            .write = uml_slirp_net_write,
++        };
++    }
++
++private:
++    void* context_ = nullptr;
++};
++
++void appendHeadlessAndroidCommandLine(
++    std::vector<std::string>& arguments,
++    const uml::android::Storage& storage,
++    uint32_t dotsPerInch,
++    uint32_t guestProcessorCount,
++    std::string_view adbPublicKey,
++    std::string_view timeZone,
++    const std::optional<std::string>& serial)
++{
++    const auto path = storage.release() / uml::android::releaseCommandLine;
++    constexpr std::string_view adbAuthorizationPrefix {"androidboot.kernarium.adb_auth="};
++    std::vector<std::string_view> launcherPrefixes {
++        uml::android::lcdDensityPrefix,
++        uml::android::hwTimeoutMultiplierPrefix,
++        adbAuthorizationPrefix,
++        kernarium::adb::keyPrefix,
++        kernarium::adb::tcpPrefix,
++        kernarium::timezone::prefix,
++        uml::android::safeModePrefix,
++    };
++    if (serial) launcherPrefixes.push_back(uml::android::serialPrefix);
++
++    for (auto& argument : uml::android::readKernelCommandLine(path, launcherPrefixes)) {
++        arguments.push_back(std::move(argument));
++    }
++    arguments.emplace_back(std::string {uml::android::lcdDensityPrefix} + std::to_string(dotsPerInch));
++    arguments.emplace_back(uml::android::hwTimeoutMultiplierArgument(guestProcessorCount));
++    arguments.emplace_back(std::string {adbAuthorizationPrefix} + "1");
++    if (!adbPublicKey.empty()) {
++        arguments.emplace_back(std::string {kernarium::adb::keyPrefix} + std::string {adbPublicKey});
++    }
++    if (!timeZone.empty()) {
++        arguments.emplace_back(std::string {kernarium::timezone::prefix} + std::string {timeZone});
++    }
++    if (serial && !serial->empty()) {
++        arguments.emplace_back(std::string {uml::android::serialPrefix} + *serial);
++    }
++}
++
++int runtimeRun(KernariumMetalView view, const kernarium_runtime_boot* boot)
++{
++    if (boot == nullptr || boot->android_release_path == nullptr || boot->android_data_disk_path == nullptr) {
++        return -UML_EMULATOR_INVALID_ARGUMENT;
++    }
++    gStopRequested.store(false, std::memory_order_release);
++
++    try {
++        const std::filesystem::path releasePath {boot->android_release_path};
++        const std::filesystem::path dataDiskPath {boot->android_data_disk_path};
++        const uint32_t guestMemoryMiB = boot->guest_memory_mib >= 256 ? boot->guest_memory_mib : 384;
++        const uint32_t guestProcessorCount = boot->guest_processor_count >= 1 ? boot->guest_processor_count : 1;
++        const uint32_t dotsPerInch = boot->dots_per_inch > 0 ? boot->dots_per_inch : 160;
++        const uint32_t dataDiskGiB = boot->android_data_gib;
++        const std::string adbKey = (boot->android_adb_public_key != nullptr) ? boot->android_adb_public_key : "";
++        const std::string timeZone = (boot->android_time_zone != nullptr) ? boot->android_time_zone : "";
++
++        const auto identityPath = dataDiskPath.parent_path() / "android-identity.json";
++        const auto installation = uml::android::prepareInstallation(
++            uml::android::readLayout(releasePath / uml::android::releaseLayout),
++            dataDiskPath,
++            dataDiskGiB,
++            {
++                .file = identityPath,
++                .stated = {std::nullopt, std::nullopt},
++                .images = {
++                    releasePath / uml::android::releaseSystemDisk,
++                    releasePath / uml::android::releaseRootBootImage,
++                },
++            });
++        const auto& identity = installation.identity.identity;
++        const uml::android::Storage storage {releasePath, dataDiskPath};
++        const auto selectedBoot = storage.selectBoot(
++            uml::android::BootMode::normal, uml::android::RootMode::off);
++
++        std::printf("Kernarium(Headless): booting Android guest mem=%uM ncpus=%u\n",
++                    guestMemoryMiB, guestProcessorCount);
++
++        HeadlessNetwork network;
++        if (identity.ethernetMac && !network.setEthernetAddress(*identity.ethernetMac)) {
++            std::fputs("Kernarium(Headless): refused ethernet MAC\n", stderr);
++            return -UML_EMULATOR_INVALID_ARGUMENT;
++        }
++        network.publishActive();
++        auto networkCallbacks = network.callbacks();
++
++        const uml_emulator_config config {
++            .abi_version = UML_EMULATOR_ABI_VERSION,
++            .struct_size = sizeof(uml_emulator_config),
++            .rootfs_path = nullptr,
++            .kernel_image = uml_elf_start,
++            .kernel_image_size = static_cast<std::size_t>(uml_elf_end - uml_elf_start),
++            .network = &networkCallbacks,
++        };
++        uml_emulator* created = nullptr;
++        const int createResult = uml_emulator_create(&config, &created);
++        if (createResult != UML_EMULATOR_OK || created == nullptr) {
++            std::fprintf(stderr, "Kernarium(Headless): emulator create failed: %d\n", createResult);
++            return createResult;
++        }
++        const auto destroy = &uml_emulator_destroy;
++        std::unique_ptr<uml_emulator, decltype(destroy)> emulator {created, destroy};
++
++        // 纯 ART 无头模式：零 GPU / 零 Display / 零 VSync / 零 Mesa 依赖
++        (void)view;
++        auto batteryService = uml::battery::makeInProcessService();
++        auto vsockService = uml::vsock::makeInProcessService();
++        uml::emulator::StartDescriptors descriptors;
++
++        std::vector<std::string> arguments;
++        arguments.emplace_back("kernarium");
++        arguments.emplace_back("mem=" + std::to_string(guestMemoryMiB) + "M");
++        arguments.emplace_back("ncpus=" + std::to_string(guestProcessorCount));
++        arguments.emplace_back("sysrq_always_enabled");
++        arguments.emplace_back("--guest-top-byte-ignore");
++        const std::string jitBudget = guestMemoryMiB <= 512 ? "33554432" : "67108864";
++        arguments.emplace_back("--jit-cache-budget=" + jitBudget);
++        arguments.emplace_back("--gadget-cache-budget=48M");
++        if (auto aotReleaseArg = kernarium::aot::releaseArgument(kernarium::aot::aotDisabled(*boot), storage);
++            !aotReleaseArg.empty()) {
++            arguments.emplace_back("--aot=auto");
++            arguments.push_back(std::move(aotReleaseArg));
++            std::fprintf(stderr, "Kernarium(Headless): AOT release bound (--aot=auto)\n");
++        }
++        arguments.emplace_back("console=ttyS0");
++        descriptors.append_virtio(
++            arguments,
++            batteryService->takeConnectionDescriptor(),
++            uml::battery::protocol::deviceId);
++        descriptors.append_virtio(
++            arguments,
++            vsockService.service->takeConnectionDescriptor(),
++            uml::vsock::protocol::deviceId);
++
++        for (auto& arg : storage.kernelArguments(selectedBoot)) {
++            arguments.push_back(std::move(arg));
++        }
++        appendHeadlessAndroidCommandLine(
++            arguments, storage, dotsPerInch, guestProcessorCount,
++            adbKey, timeZone, identity.serial);
++
++        std::vector<const char*> argPointers;
++        argPointers.reserve(arguments.size());
++        for (const auto& a : arguments) argPointers.push_back(a.c_str());
++
++        {
++            std::lock_guard lock(gEmulatorMutex);
++            gActiveEmulator = emulator.get();
++        }
++        {
++            std::lock_guard lock(gVsockMutex);
++            gActiveVsock = vsockService.endpoint;
++        }
++
++        int result = 0;
++        if (!gStopRequested.load(std::memory_order_acquire)) {
++            descriptors.release_to_kernel();
++            const char* envp[] = {nullptr};
++            result = uml_emulator_run(
++                emulator.get(),
++                static_cast<int>(argPointers.size()),
++                argPointers.data(),
++                envp);
++        }
++
++        {
++            std::lock_guard lock(gVsockMutex);
++            gActiveVsock.reset();
++        }
++        {
++            std::lock_guard lock(gEmulatorMutex);
++            gActiveEmulator = nullptr;
++        }
++        if (result == 0) {
++            (void)uml_emulator_release_guest(emulator.get());
++        }
++        return result;
++    } catch (const std::exception& e) {
++        std::fprintf(stderr, "Kernarium(Headless): startup failed: %s\n", e.what());
++        return -UML_EMULATOR_RUNTIME_ERROR;
++    } catch (...) {
++        std::fputs("Kernarium(Headless): startup failed\n", stderr);
++        return -UML_EMULATOR_RUNTIME_ERROR;
++    }
++}
++
++void runtimeRequestStop(void)
++{
++    gStopRequested.store(true, std::memory_order_release);
++    std::lock_guard lock(gEmulatorMutex);
++    if (gActiveEmulator != nullptr) {
++        uml_emulator_request_stop(gActiveEmulator);
++    }
++}
++
++int runtimeSync(kernarium_runtime_settle* /*settle*/)
++{
++    std::lock_guard lock(gEmulatorMutex);
++    return gActiveEmulator != nullptr ? uml_emulator_sync(gActiveEmulator, nullptr) : 0;
++}
++
++int runtimeQuiesce(kernarium_runtime_settle* /*settle*/)
++{
++    std::lock_guard lock(gEmulatorMutex);
++    if (gActiveEmulator == nullptr) return 0;
++    return uml_emulator_quiesce(gActiveEmulator, nullptr);
++}
++
++int runtimeQuiesceResident(kernarium_runtime_settle* /*settle*/)
++{
++    std::lock_guard lock(gEmulatorMutex);
++    if (gActiveEmulator == nullptr) return 0;
++    return uml_emulator_quiesce_resident(gActiveEmulator, nullptr);
++}
++
++void runtimeResume(void)
++{
++    std::lock_guard lock(gEmulatorMutex);
++    if (gActiveEmulator != nullptr) {
++        (void)uml_emulator_resume(gActiveEmulator);
++    }
++}
++
++void runtimeSetConsoleOutputCallback(kernarium_runtime_console_output_callback cb, void* ctx)
++{
++    kernarium::console::output().setCallback(cb, ctx);
++}
++
++int runtimeConnectVsock(uint32_t port, uint32_t timeoutMilliseconds)
++{
++    std::shared_ptr<uml::vsock::Endpoint> endpoint;
++    {
++        std::lock_guard lock(gVsockMutex);
++        endpoint = gActiveVsock;
++    }
++    if (endpoint == nullptr) return -ENODEV;
++    {
++        std::lock_guard lock(gEmulatorMutex);
++        if (gActiveEmulator != nullptr) uml_emulator_wake(gActiveEmulator);
++    }
++    return endpoint->connect(port, std::chrono::milliseconds(timeoutMilliseconds));
++}
++
++int runtimeSetGpuHold(int /*held*/) { return 0; }
++
++int runtimeSetBackgroundThrottle(int /*throttled*/)
++{
++    return 0;
++}
++
++int runtimeSetPageCacheTrimming(int enabled)
++{
++    std::lock_guard lock(gEmulatorMutex);
++    return gActiveEmulator != nullptr ? uml_emulator_set_page_cache_trimming(gActiveEmulator, enabled) : 0;
++}
++
++int runtimeSetPortForwards(
++    const kernarium_runtime_port_forward* before,
++    const kernarium_runtime_port_forward* after,
++    kernarium_runtime_port_forward_state* detail)
++{
++    uml_port_forward sb {}, sa {};
++    const uml_port_forward* pb = nullptr;
++    const uml_port_forward* pa = nullptr;
++    if (before != nullptr) { sb = toSlirpForward(*before); pb = &sb; }
++    if (after != nullptr) { sa = toSlirpForward(*after); pa = &sa; }
++
++    {
++        std::lock_guard fLock(gForwardsMutex);
++        if (before != nullptr) {
++            std::erase_if(gSavedForwards, [&](const uml_port_forward& x) { return x.id == before->id; });
++        }
++        if (after != nullptr) {
++            gSavedForwards.push_back(sa);
++        }
++    }
++
++    std::lock_guard nLock(gNetworkMutex);
++    if (gActiveSlirp != nullptr) {
++        uml_port_forward_state st {};
++        const int rc = uml_slirp_net_change_port_forward(gActiveSlirp, pb, pa, &st);
++        if (detail != nullptr) fillRuntimeForwardState(st, *detail);
++        return rc;
++    }
++    if (detail != nullptr) {
++        std::memset(detail, 0, sizeof(*detail));
++        if (after != nullptr) detail->forward = *after;
++    }
++    return 0;
++}
++
++int runtimeEnablePortForwarding(int enabled)
++{
++    gPortForwardEnabled.store(enabled != 0, std::memory_order_release);
++    std::lock_guard nLock(gNetworkMutex);
++    if (gActiveSlirp != nullptr) {
++        return uml_slirp_net_enable_port_forwards(gActiveSlirp, enabled != 0 ? 1 : 0);
++    }
++    return 0;
++}
++
++int runtimePortForwardStates(kernarium_runtime_port_forward_state* states, size_t capacity)
++{
++    std::lock_guard nLock(gNetworkMutex);
++    if (gActiveSlirp == nullptr || states == nullptr || capacity == 0) return 0;
++    std::vector<uml_port_forward_state> raw(capacity);
++    int masterEnabled = 0;
++    const int n = uml_slirp_net_port_forward_states(gActiveSlirp, raw.data(), capacity, &masterEnabled);
++    if (n <= 0) return n;
++    const size_t count = std::min(static_cast<size_t>(n), capacity);
++    for (size_t i = 0; i < count; ++i) {
++        fillRuntimeForwardState(raw[i], states[i]);
++    }
++    return static_cast<int>(count);
++}
++
++int runtimeCheckPortForwards(void)
++{
++    std::lock_guard nLock(gNetworkMutex);
++    return gActiveSlirp != nullptr ? uml_slirp_net_check_port_forwards(gActiveSlirp) : 0;
++}
++
++const kernarium_runtime_api gHeadlessRuntimeApi {
++    .abi_version = KERNARIUM_RUNTIME_API_VERSION,
++    .struct_size = sizeof(kernarium_runtime_api),
++    .guest_page_size = DARWIN_UML_GUEST_PAGE_SIZE,
++    .guest_flavor = KERNARIUM_RUNTIME_GUEST_ANDROID,
++    .run = runtimeRun,
++    .request_stop = runtimeRequestStop,
++    .sync = runtimeSync,
++    .quiesce = runtimeQuiesce,
++    .resume = runtimeResume,
++    .send_touch = nullptr,
++    .send_key = nullptr,
++    .set_console_output_callback = runtimeSetConsoleOutputCallback,
++    .send_console_input = nullptr,
++    .set_gpu_hold = runtimeSetGpuHold,
++    .set_frame_sink = nullptr,
++    .set_background_throttle = runtimeSetBackgroundThrottle,
++    .set_page_cache_trimming = runtimeSetPageCacheTrimming,
++    .set_microphone = nullptr,
++    .set_restart_callback = nullptr,
++    .guest_display_active = nullptr,
++    .plan_gpu_budget = nullptr,
++    .connect_vsock = runtimeConnectVsock,
++    .read_statistics = nullptr,
++    .read_guest_memory = nullptr,
++    .cancel_touch = nullptr,
++    .quiesce_resident = runtimeQuiesceResident,
++    .read_graphics_memory = nullptr,
++    .prepare_jit = nullptr,
++    .set_location_receiver_callback = nullptr,
++    .report_location = nullptr,
++    .set_input_connected = nullptr,
++    .send_keyboard_usage = nullptr,
++    .send_pointer = nullptr,
++    .send_mouse = nullptr,
++    .set_input_status_callback = nullptr,
++    .wake_for_input = nullptr,
++    .set_network_notice = nullptr,
++    .set_camera_state_callback = nullptr,
++    .set_camera_rotation = nullptr,
++    .plan_camera_reserve = nullptr,
++    .set_memory_pressure_callback = nullptr,
++    .set_audio_activity_callback = nullptr,
++    .set_audio_background = nullptr,
++    .get_audio_activity = nullptr,
++    .jit_matches_prepared = nullptr,
++    .hold_gpu_when_idle = nullptr,
++    .set_android_display_edges = nullptr,
++    .set_background_qos = nullptr,
++    .set_audio_media_paused = nullptr,
++    .read_gpu_waiters = nullptr,
++    .set_audio_cushion = nullptr,
++    .audio_cushion_command = nullptr,
++    .send_stylus = nullptr,
++    .set_memory_planning_limit = uml::platform::set_memory_planning_limit_bytes,
++    .set_port_forwards = runtimeSetPortForwards,
++    .enable_port_forwarding = runtimeEnablePortForwarding,
++    .port_forward_states = runtimePortForwardStates,
++    .check_port_forwards = runtimeCheckPortForwards,
++};
++
++} // namespace
++
++#define KERNARIUM_RUNTIME_STAMP_TEXT_(value) #value
++#define KERNARIUM_RUNTIME_STAMP_TEXT(value) KERNARIUM_RUNTIME_STAMP_TEXT_(value)
++
++extern "C" __attribute__((used, visibility("default"))) const char
++    kernarium_runtime_api_stamp[] =
++        "kernarium-runtime-api-version="
++        KERNARIUM_RUNTIME_STAMP_TEXT(KERNARIUM_RUNTIME_API_VERSION);
++
++extern "C" const kernarium_runtime_api* kernarium_runtime_get_api_v28(void)
++{
++    return &gHeadlessRuntimeApi;
++}
+diff --git a/dependencies/build-ios-softpipe-gpu.sh b/dependencies/build-ios-softpipe-gpu.sh
+new file mode 100755
+index 0000000..4379dbf
+--- /dev/null
++++ b/dependencies/build-ios-softpipe-gpu.sh
+@@ -0,0 +1,251 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-or-later
++# 交叉编译 iOS 15.0 arm64 纯软件渲染 GPU 栈：Mesa (softpipe, 无 LLVM/无 Metal 4/无 JIT) + libepoxy + virglrenderer (EGL only)。
++set -eu
++
++ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
++SOURCE_ROOT=${UML_DEPENDENCY_SOURCE_ROOT:-"$ROOT_DIR/external/sources"}
++PREFIX=${UML_SOFTPIPE_GPU_PREFIX:-"$ROOT_DIR/.build/dependencies/ios-device-arm64/gpu-softpipe"}
++WORK_ROOT=${UML_SOFTPIPE_GPU_BUILD_ROOT:-"$ROOT_DIR/.build/dependency-builds/ios-device-arm64/gpu-softpipe"}
++JOBS=${UML_APPLE_GPU_DEPENDENCY_JOBS:-8}
++DEPLOYMENT_TARGET=15.0
++SDK_NAME=iphoneos
++TARGET="arm64-apple-ios${DEPLOYMENT_TARGET}"
++NATIVE_TARGET="arm64-apple-macos15.0"
++
++. "$ROOT_DIR/dependencies/build-common.sh"
++
++find_tool MESON meson
++find_tool RSYNC rsync
++find_tool PKG_CONFIG pkg-config
++find_tool XCRUN xcrun
++find_tool INSTALL_NAME_TOOL install_name_tool
++find_tool OTOOL otool
++find_tool PLUTIL plutil
++find_tool PYTHON "${UML_MESA_PYTHON:-python3}"
++find_tool NINJA ninja
++find_tool BISON bison
++find_tool FLEX flex
++
++SDK_ROOT=$($XCRUN --sdk "$SDK_NAME" --show-sdk-path)
++CC=$($XCRUN --sdk "$SDK_NAME" --find clang)
++CXX=$($XCRUN --sdk "$SDK_NAME" --find clang++)
++AR=$($XCRUN --sdk "$SDK_NAME" --find ar)
++NM=$($XCRUN --sdk "$SDK_NAME" --find nm)
++RANLIB=$($XCRUN --sdk "$SDK_NAME" --find ranlib)
++STRIP=$($XCRUN --sdk "$SDK_NAME" --find strip)
++
++NATIVE_SDK_ROOT=$($XCRUN --sdk macosx --show-sdk-path)
++NATIVE_CC=$($XCRUN --sdk macosx --find clang)
++NATIVE_CXX=$($XCRUN --sdk macosx --find clang++)
++
++rm -rf -- "$WORK_ROOT" "$PREFIX"
++mkdir -p -- "$WORK_ROOT" "$PREFIX/include" "$PREFIX/lib" "$PREFIX/Frameworks"
++WORK_ROOT=$(CDPATH= cd -- "$WORK_ROOT" && pwd -P)
++STAGE=$(CDPATH= cd -- "$PREFIX" && pwd -P)
++
++SOURCES="$WORK_ROOT/sources"
++BUILDS="$WORK_ROOT/builds"
++mkdir -p -- "$SOURCES/libepoxy" "$SOURCES/virglrenderer" "$SOURCES/Mesa" "$BUILDS"
++
++$RSYNC -a --exclude .git "$SOURCE_ROOT/libepoxy/" "$SOURCES/libepoxy/"
++$RSYNC -a --exclude .git "$SOURCE_ROOT/virglrenderer/" "$SOURCES/virglrenderer/"
++$RSYNC -a --exclude .git "$SOURCE_ROOT/mesa/" "$SOURCES/Mesa/"
++
++EPOXY_CROSS="$BUILDS/meson-epoxy-ios.cross"
++VIRGL_CROSS="$BUILDS/meson-virgl-ios.cross"
++NATIVE_FILE="$BUILDS/meson-native-ios.ini"
++NO_HOST_PREFIX="/uml-prefix"
++
++cat >"$EPOXY_CROSS" <<EOF
++[properties]
++needs_exe_wrapper = true
++
++[built-in options]
++c_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-I$STAGE/include']
++cpp_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-I$STAGE/include']
++objc_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-I$STAGE/include']
++objcpp_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-I$STAGE/include']
++c_link_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-L$STAGE/lib', '-lobjc']
++cpp_link_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-L$STAGE/lib', '-lobjc']
++objc_link_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-L$STAGE/lib', '-lobjc']
++objcpp_link_args = ['-arch', 'arm64', '-target', '$TARGET', '-isysroot', '$SDK_ROOT', '-L$STAGE/lib', '-lobjc']
++
++[binaries]
++c = ['$CC']
++cpp = ['$CXX']
++objc = ['$CC']
++objcpp = ['$CXX']
++ar = ['$AR']
++nm = ['$NM']
++ranlib = ['$RANLIB']
++strip = ['$STRIP', '-x']
++pkg-config = ['$PKG_CONFIG']
++python = ['$PYTHON']
++
++[host_machine]
++system = 'ios'
++cpu_family = 'aarch64'
++cpu = 'arm64'
++endian = 'little'
++EOF
++
++awk '
++	BEGIN { quote = sprintf("%c", 39) }
++	$0 == "system = " quote "ios" quote {
++		print "system = " quote "darwin" quote
++		print "kernel = " quote "xnu" quote
++		print "subsystem = " quote "ios" quote
++		next
++	}
++	{ print }
++' "$EPOXY_CROSS" >"$VIRGL_CROSS"
++
++cat >"$NATIVE_FILE" <<EOF
++[binaries]
++c = ['$NATIVE_CC']
++cpp = ['$NATIVE_CXX']
++objc = ['$NATIVE_CC']
++objcpp = ['$NATIVE_CXX']
++ar = ['$AR']
++nm = ['$NM']
++ranlib = ['$RANLIB']
++strip = ['$STRIP', '-x']
++pkg-config = ['$PKG_CONFIG']
++python = ['$PYTHON']
++
++[built-in options]
++c_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++cpp_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++objc_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++objcpp_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++c_link_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++cpp_link_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++objc_link_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++objcpp_link_args = ['-arch', 'arm64', '-target', '$NATIVE_TARGET', '-isysroot', '$NATIVE_SDK_ROOT']
++EOF
++
++install_framework() {
++	framework_name=$1
++	source_binary=$2
++	bundle_identifier=$3
++	framework_version=${4:-1.0}
++	framework_dir="$STAGE/Frameworks/$framework_name.framework"
++	mkdir -p -- "$framework_dir"
++	install -m 0755 "$source_binary" "$framework_dir/$framework_name"
++	"$INSTALL_NAME_TOOL" -id \
++		"@rpath/$framework_name.framework/$framework_name" \
++		"$framework_dir/$framework_name"
++	cat >"$framework_dir/Info.plist" <<EOF
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>CFBundleDevelopmentRegion</key><string>en</string>
++	<key>CFBundleExecutable</key><string>$framework_name</string>
++	<key>CFBundleIdentifier</key><string>$bundle_identifier</string>
++	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
++	<key>CFBundleName</key><string>$framework_name</string>
++	<key>CFBundlePackageType</key><string>FMWK</string>
++	<key>CFBundleShortVersionString</key><string>$framework_version</string>
++	<key>CFBundleVersion</key><string>1</string>
++	<key>MinimumOSVersion</key><string>$DEPLOYMENT_TARGET</string>
++</dict>
++</plist>
++EOF
++	"$PLUTIL" -lint "$framework_dir/Info.plist" >/dev/null
++}
++
++MESA_TOOL_PATH="$(dirname -- "$MESON"):$(dirname -- "$NINJA"):$(dirname -- "$PYTHON"):/usr/bin:/bin:/usr/sbin:/sbin"
++BISON_VERSION=$("$BISON" --version 2>/dev/null | sed -n '1s/.*) //p')
++case $BISON_VERSION in
++[3-9].* | [1-9][0-9].*) ;;
++*)
++	BISON_SHIM_DIR="$BUILDS/bison-shim"
++	mkdir -p -- "$BISON_SHIM_DIR"
++	sed -e "s|@BISON@|$BISON|g" \
++		"$ROOT_DIR/dependencies/bison2-grammar-shim.sh" \
++		>"$BISON_SHIM_DIR/bison"
++	chmod 0755 "$BISON_SHIM_DIR/bison"
++	MESA_TOOL_PATH="$BISON_SHIM_DIR:$MESA_TOOL_PATH"
++	;;
++esac
++
++MESA_VERSION=$(tr -d ' \t\r\n' <"$SOURCES/Mesa/VERSION")
++MESA_GL_BUILD="$BUILDS/Mesa-gl"
++MESA_GL_IMAGE="$BUILDS/Mesa-gl-image"
++MESA_GL_STAGE="$MESA_GL_IMAGE$NO_HOST_PREFIX"
++mkdir -p -- "$MESA_GL_IMAGE"
++
++echo "=== [1/3] Building Mesa softpipe (iOS $DEPLOYMENT_TARGET arm64, no LLVM, no Metal 4) ==="
++env -i PATH="$MESA_TOOL_PATH" TMPDIR="${TMPDIR:-/tmp}" \
++	"$MESON" setup "$MESA_GL_BUILD" "$SOURCES/Mesa" \
++	--prefix "$NO_HOST_PREFIX" --libdir lib --buildtype release \
++	--wrap-mode=nodownload \
++	--cross-file "$VIRGL_CROSS" --native-file "$NATIVE_FILE" \
++	-Dplatforms=macos -Dvulkan-drivers= \
++	-Dgallium-drivers=softpipe -Dopengl=true -Degl=enabled \
++	-Dglx=disabled -Dgles1=disabled -Dgles2=disabled \
++	-Dzstd=disabled -Dllvm=disabled -Dspirv-tools=disabled
++env -i PATH="$MESA_TOOL_PATH" TMPDIR="${TMPDIR:-/tmp}" \
++	"$MESON" compile -C "$MESA_GL_BUILD" -j "$JOBS"
++env -i PATH="$MESA_TOOL_PATH" TMPDIR="${TMPDIR:-/tmp}" DESTDIR="$MESA_GL_IMAGE" \
++	"$MESON" install --no-rebuild -C "$MESA_GL_BUILD"
++
++MESA_EGL_BINARY="$MESA_GL_STAGE/lib/libEGL.1.dylib"
++MESA_GALLIUM_BINARY="$MESA_GL_STAGE/lib/libgallium-$MESA_VERSION.dylib"
++install_framework MesaGallium "$MESA_GALLIUM_BINARY" org.linux-um-darwin.mesa.Gallium "$MESA_VERSION"
++install_framework MesaEGL "$MESA_EGL_BINARY" org.linux-um-darwin.mesa.EGL "$MESA_VERSION"
++"$INSTALL_NAME_TOOL" -change \
++	"$NO_HOST_PREFIX/lib/libgallium-$MESA_VERSION.dylib" \
++	"@rpath/MesaGallium.framework/MesaGallium" \
++	"$STAGE/Frameworks/MesaEGL.framework/MesaEGL"
++
++for headers in EGL GL KHR; do
++	mkdir -p -- "$STAGE/include/$headers"
++	$RSYNC -a "$MESA_GL_STAGE/include/$headers/" "$STAGE/include/$headers/"
++done
++# 供 libepoxy/virglrenderer 链接 libEGL（实际运行时通过 @rpath/MesaEGL.framework/MesaEGL 解析）
++ln -sf "../Frameworks/MesaEGL.framework/MesaEGL" "$STAGE/lib/libEGL.dylib"
++mkdir -p -- "$STAGE/lib/pkgconfig"
++cat >"$STAGE/lib/pkgconfig/egl.pc" <<EOF
++prefix=$STAGE
++libdir=\${prefix}/lib
++includedir=\${prefix}/include
++Name: egl
++Description: Mesa EGL (softpipe)
++Version: $MESA_VERSION
++Libs: -L\${libdir} -lEGL
++Cflags: -I\${includedir}
++EOF
++
++echo "=== [2/3] Building libepoxy (iOS $DEPLOYMENT_TARGET arm64) ==="
++PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$STAGE/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR= \
++	"$MESON" setup "$BUILDS/libepoxy" "$SOURCES/libepoxy" \
++	--prefix "$STAGE" --buildtype release --cross-file "$EPOXY_CROSS" \
++	--wrap-mode=nodownload \
++	-Ddefault_library=static -Dtests=false -Dglx=no -Degl=yes -Dx11=false
++"$MESON" compile -C "$BUILDS/libepoxy" -j "$JOBS"
++"$MESON" install -C "$BUILDS/libepoxy"
++
++echo "=== [3/3] Building virglrenderer (iOS $DEPLOYMENT_TARGET arm64, EGL only) ==="
++install -m 0644 "$SOURCES/Mesa/src/gallium/drivers/zink/zink_interop_public.h" \
++	"$STAGE/include/GL/zink_interop_public.h"
++PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$STAGE/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR= \
++	"$MESON" setup "$BUILDS/virglrenderer" "$SOURCES/virglrenderer" \
++	--prefix "$NO_HOST_PREFIX" --buildtype release --cross-file "$VIRGL_CROSS" \
++	--wrap-mode=nodownload \
++	-Ddefault_library=static -Dtests=false \
++	-Dcheck-gl-errors=false -Dvideo=false \
++	-Dplatforms=egl -Dvenus=false
++"$MESON" compile -C "$BUILDS/virglrenderer" -j "$JOBS"
++VIRGL_IMAGE="$BUILDS/virglrenderer-image"
++DESTDIR="$VIRGL_IMAGE" "$MESON" install -C "$BUILDS/virglrenderer"
++$RSYNC -a "$VIRGL_IMAGE$NO_HOST_PREFIX/include/" "$STAGE/include/"
++$RSYNC -a "$VIRGL_IMAGE$NO_HOST_PREFIX/lib/" "$STAGE/lib/"
++mkdir -p -- "$STAGE/include/virgl"
++install -m 0644 "$SOURCES/virglrenderer/src/virgl_hw.h" "$STAGE/include/virgl/virgl_hw.h"
++rm -rf -- "$STAGE/lib/pkgconfig" "$STAGE/bin" "$STAGE/lib/libEGL.dylib"
++
++echo "=== DONE: iOS $DEPLOYMENT_TARGET softpipe GPU prefix ==="
++du -sh "$STAGE/Frameworks/MesaEGL.framework" "$STAGE/Frameworks/MesaGallium.framework" "$STAGE/lib/libepoxy.a" "$STAGE/lib/libvirglrenderer.a"
+diff --git a/dependencies/cmake/IosSoftpipeGpuDependencies.cmake b/dependencies/cmake/IosSoftpipeGpuDependencies.cmake
+new file mode 100644
+index 0000000..e2180f5
+--- /dev/null
++++ b/dependencies/cmake/IosSoftpipeGpuDependencies.cmake
+@@ -0,0 +1,56 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
++# 导入自编 iOS 15.0 arm64 纯软件渲染 GPU 依赖（Mesa softpipe + libepoxy + virglrenderer，零 Metal 4 / 零 LLVM / 零 KosmicKrisp）。
++include_guard(GLOBAL)
++
++set(UML_SOFTPIPE_GPU_PREFIX
++    "${PROJECT_SOURCE_DIR}/.build/dependencies/ios-device-arm64/gpu-softpipe"
++    CACHE PATH
++    "iOS 15.0 softpipe GPU dependency prefix"
++)
++set(_uml_sp_inc "${UML_SOFTPIPE_GPU_PREFIX}/include")
++set(_uml_sp_lib "${UML_SOFTPIPE_GPU_PREFIX}/lib")
++set(_uml_sp_fw "${UML_SOFTPIPE_GPU_PREFIX}/Frameworks")
++
++foreach(_f
++    "${_uml_sp_lib}/libepoxy.a"
++    "${_uml_sp_lib}/libvirglrenderer.a"
++    "${_uml_sp_fw}/MesaEGL.framework/MesaEGL"
++    "${_uml_sp_fw}/MesaGallium.framework/MesaGallium"
++)
++    if(NOT EXISTS "${_f}")
++        message(FATAL_ERROR "Missing iOS softpipe GPU dependency: ${_f}")
++    endif()
++endforeach()
++
++find_package(Threads REQUIRED)
++uml_find_sdk_library(_uml_sp_math m)
++
++add_library(uml_third_party_host_gl_mesaegl SHARED IMPORTED GLOBAL)
++set_target_properties(uml_third_party_host_gl_mesaegl PROPERTIES
++    IMPORTED_LOCATION "${_uml_sp_fw}/MesaEGL.framework/MesaEGL"
++)
++add_library(uml_third_party_host_gl_mesagallium SHARED IMPORTED GLOBAL)
++set_target_properties(uml_third_party_host_gl_mesagallium PROPERTIES
++    IMPORTED_LOCATION "${_uml_sp_fw}/MesaGallium.framework/MesaGallium"
++)
++
++add_library(uml_third_party_epoxy STATIC IMPORTED GLOBAL)
++set_target_properties(uml_third_party_epoxy PROPERTIES
++    IMPORTED_LOCATION "${_uml_sp_lib}/libepoxy.a"
++    INTERFACE_INCLUDE_DIRECTORIES "${_uml_sp_inc}"
++    INTERFACE_LINK_LIBRARIES "uml_third_party_host_gl_mesaegl;uml_third_party_host_gl_mesagallium"
++)
++add_library(UML::ThirdPartyEpoxy ALIAS uml_third_party_epoxy)
++
++add_library(uml_third_party_virglrenderer STATIC IMPORTED GLOBAL)
++set_target_properties(uml_third_party_virglrenderer PROPERTIES
++    IMPORTED_LOCATION "${_uml_sp_lib}/libvirglrenderer.a"
++    INTERFACE_INCLUDE_DIRECTORIES "${_uml_sp_inc};${_uml_sp_inc}/virgl"
++    INTERFACE_LINK_LIBRARIES "UML::ThirdPartyEpoxy;Threads::Threads;${_uml_sp_math};-framework Metal;-framework Foundation"
++)
++add_library(UML::ThirdPartyVirglrenderer ALIAS uml_third_party_virglrenderer)
++
++if(NOT TARGET uml_dependency_prefix_verify)
++    add_custom_target(uml_dependency_prefix_verify)
++endif()
++set(UML_GPU_SOFTWARE_RENDERER ON CACHE BOOL "Use Mesa softpipe software renderer" FORCE)

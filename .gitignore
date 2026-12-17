@@ -43,4 +43,5 @@ TVBox_ohos/local.properties
 # 外部三方源码与编译中间目录
 ThirdParty/
 Frameworks/Kernarium*.xcframework/
+Frameworks/Kernarium/UmlArm64Aot.framework/
 
