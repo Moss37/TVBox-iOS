@@ -133,6 +133,9 @@ final class HomeViewController: UIViewController {
 
     private let src = SourceService.shared
     private var configObserver: NSObjectProtocol?
+    private var vmStateObserver: NSObjectProtocol?
+    /// 当前是否处于等待内置虚拟机/首页分类加载阶段（用于实时刷新全屏 loading 文案）。
+    private var isAwaitingSortsLoad = false
     private var cancellables = Set<AnyCancellable>()
 
     private var clockTimer: Timer?
@@ -203,6 +206,12 @@ final class HomeViewController: UIViewController {
                 self.launchHomeLoad(.sorts(reloadHomeRec: true))
             }
         }
+        vmStateObserver = NotificationCenter.default.addObserver(forName: .spiderVMStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.switchOverlay != nil, self.isAwaitingSortsLoad else { return }
+                self.updateSwitchOverlayMessage(self.currentSortsLoadingMessage())
+            }
+        }
         // 切换配置/线路:开始 → 切空分类/内容并挂全屏 loading;结束 → 收 loading(内容由 configDidReload 重载)
         ApiConfig.shared.$isSwitchingRepo
             .receive(on: RunLoop.main)
@@ -223,7 +232,8 @@ final class HomeViewController: UIViewController {
                         hideFailOverlay()
                         // 标记进入统一加载期:直到分类加载完成后由 loadSorts 一次性收起带背景遮罩
                         startupLoading = true
-                        setSwitchOverlay(visible: true)
+                        isAwaitingSortsLoad = false
+                        setSwitchOverlay(visible: true, message: "配置拉取中…")
                     } else if !startupLoading {
                         // @Published 订阅在 run loop 上会立刻回放当前值(isSwitchingRepo 初始 false),
                         // 若不加此判,启动刚挂上的全屏 loading 会被这记 false 瞬间撤掉 → 永远看不到 loading。
@@ -236,7 +246,7 @@ final class HomeViewController: UIViewController {
         // 启动:本地有配置 → 直接全屏 loading 加载,加载出结果(成功/失败)由 loadSorts 收起。
         if hasPersistedApiUrl {
             startupLoading = true
-            setSwitchOverlay(visible: true, message: "正在加载…")
+            setSwitchOverlay(visible: true, message: "配置拉取中…")
         }
         launchHomeLoad(.sorts(reloadHomeRec: true))
     }
@@ -250,9 +260,37 @@ final class HomeViewController: UIViewController {
 
     /// 收起启动全屏 loading(加载已出结果:成功展示内容 / 失败显示空态或失败页)。
     private func hideStartupLoading() {
+        isAwaitingSortsLoad = false
         guard startupLoading else { return }
         startupLoading = false
         setSwitchOverlay(visible: false)
+    }
+
+    /// 根据当前内置虚拟机状态返回首页分类加载阶段的分段文案。
+    private func currentSortsLoadingMessage() -> String {
+        guard LocalSpiderVMManager.currentMode == .embeddedVM else {
+            return "首页分类加载中…"
+        }
+        let vm = LocalSpiderVMManager.shared
+        switch vm.state {
+        case .running:
+            return "首页分类加载中…"
+        case .downloading, .extracting, .booting:
+            return vm.currentStageMessage
+        case .stopped, .suspended:
+            return "内置虚拟机启动中…"
+        case .notInstalled:
+            return "等待内置虚拟机镜像就绪…"
+        case .failed:
+            return "内置虚拟机异常，正在重试…"
+        }
+    }
+
+    /// 仅更新已显示的全屏 loading 文案，不重置看门狗定时器。
+    private func updateSwitchOverlayMessage(_ message: String) {
+        if let label = switchOverlay?.viewWithTag(7) as? UILabel {
+            label.text = message
+        }
     }
 
     /// 首页统一白色全屏 loading 遮罩（加载动画与文案在全屏正中央居中对齐）。
@@ -280,6 +318,7 @@ final class HomeViewController: UIViewController {
                 label.textColor = .white
                 label.font = .systemFont(ofSize: 15.5, weight: .medium)
                 label.textAlignment = .center
+                label.numberOfLines = 0
                 label.tag = 7
 
                 stack.addArrangedSubview(spin)
@@ -445,7 +484,8 @@ final class HomeViewController: UIViewController {
         let cur = UserDefaults.standard.string(forKey: "api_url") ?? ""
         sourceEpoch += 1
         startupLoading = true
-        setSwitchOverlay(visible: true, message: "正在加载…")
+        isAwaitingSortsLoad = false
+        setSwitchOverlay(visible: true, message: "配置拉取中…")
         if !cur.isEmpty {
             let live = UserDefaults.standard.string(forKey: "live_api_url") ?? ""
             let resolvedLive = live.isEmpty ? cur : live
@@ -550,6 +590,7 @@ final class HomeViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         clockTimer?.invalidate()
         if let o = configObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = vmStateObserver { NotificationCenter.default.removeObserver(o) }
         homeLoadTask?.cancel()          // 页面销毁:在跑的加载与看门狗一并停掉
         homeTimeoutWatchdog?.cancel()
     }
@@ -713,10 +754,14 @@ final class HomeViewController: UIViewController {
         }
         await MainActor.run {
             emptyLabel.isHidden = true
+            isAwaitingSortsLoad = true
+            let stageMsg = currentSortsLoadingMessage()
             // 统一使用带深色背景的白色 loading 遮罩，直到分类加载完成再收起
             if switchOverlay == nil {
                 startupLoading = true
-                setSwitchOverlay(visible: true, message: "正在加载…")
+                setSwitchOverlay(visible: true, message: stageMsg)
+            } else {
+                updateSwitchOverlayMessage(stageMsg)
             }
         }
         do {

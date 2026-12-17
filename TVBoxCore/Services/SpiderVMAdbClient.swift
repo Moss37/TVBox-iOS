@@ -256,9 +256,21 @@ final class SpiderVMAdbClient {
         throw SpiderVMError.backendFailure("ADB AUTH 握手超时或被拒绝")
     }
 
-    /// 执行 shell 命令并返回 stdout/stderr 文本。
+    /// 执行 shell 命令并返回 stdout/stderr 文本（支持为 pm install 等耗时命令临时放宽读超时）。
     @discardableResult
-    func shell(_ command: String) throws -> String {
+    func shell(_ command: String, timeoutSeconds: Int = 30) throws -> String {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        if timeoutSeconds != 30 {
+            var tv = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        }
+        defer {
+            if timeoutSeconds != 30 {
+                var tv = timeval(tv_sec: 30, tv_usec: 0)
+                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            }
+        }
+        #endif
         let localId = allocLocalId()
         let dest = Data("shell:\(command)\0".utf8)
         try writePacket(cmd: Self.cmdOPEN, arg0: localId, arg1: 0, payload: dest)
@@ -593,7 +605,7 @@ final class SpiderVMVsockTCPTunnel {
     private let connectVsock: (UInt32, Int32) -> Int32
 
     private let lock = NSLock()
-    private let streamSemaphore = DispatchSemaphore(value: 6)
+    private let streamSemaphore = DispatchSemaphore(value: 12)
     private var listenFD: Int32 = -1
     private var running = false
 
@@ -803,10 +815,18 @@ extension SpiderVMAdbClient {
             var reqBuffer = Data()
             var dispatched = false
             var closed = false
+            var tunnelSocket: Int32 = -1
             let okaySem = DispatchSemaphore(value: 0)
             init(localId: UInt32, remoteId: UInt32) {
                 self.localId = localId
                 self.remoteId = remoteId
+            }
+            func closeTunnelSocket() {
+                if tunnelSocket >= 0 {
+                    Darwin.shutdown(tunnelSocket, SHUT_RDWR)
+                    Darwin.close(tunnelSocket)
+                    tunnelSocket = -1
+                }
             }
         }
 
@@ -817,6 +837,7 @@ extension SpiderVMAdbClient {
             streamsLock.lock()
             for s in streams.values {
                 s.closed = true
+                s.closeTunnelSocket()
                 s.okaySem.signal()
             }
             streams.removeAll()
@@ -841,44 +862,129 @@ extension SpiderVMAdbClient {
                 streamsLock.lock()
                 let stream = streams[localId]
                 var readyData: Data?
-                if let stream, !stream.dispatched {
-                    stream.reqBuffer.append(pkt.payload)
-                    if Self.isCompleteHTTPRequest(stream.reqBuffer) {
-                        stream.dispatched = true
-                        readyData = stream.reqBuffer
+                var tunnelFD: Int32 = -1
+                if let stream {
+                    if stream.tunnelSocket >= 0 {
+                        tunnelFD = stream.tunnelSocket
+                    } else if !stream.dispatched {
+                        stream.reqBuffer.append(pkt.payload)
+                        if Self.isCompleteHTTPRequest(stream.reqBuffer) {
+                            stream.dispatched = true
+                            readyData = stream.reqBuffer
+                        }
                     }
                 }
                 streamsLock.unlock()
 
                 if let stream {
                     try safeWrite(cmd: Self.cmdOKAY, arg0: localId, arg1: stream.remoteId, payload: Data())
-                    if let rawReq = readyData {
-                        let chunkLimit = max(4096, min(self.maxPayload, 65536))
+                    if tunnelFD >= 0 && !pkt.payload.isEmpty {
+                        // CONNECT 透明双向隧道：直接把 Guest 侧加密字节流转发到宿主机远端 TCP socket
+                        let payload = pkt.payload
                         DispatchQueue.global(qos: .userInitiated).async {
-                            let httpResp = SpiderVMHostHTTPProxyRelay.executeForwardedHTTP(rawRequest: rawReq)
-                            var offset = 0
-                            while offset < httpResp.count && !isStopped() {
-                                streamsLock.lock()
-                                let isClosed = stream.closed
-                                streamsLock.unlock()
-                                if isClosed { break }
-                                let end = min(httpResp.count, offset + chunkLimit)
-                                let slice = httpResp.subdata(in: offset..<end)
-                                do {
-                                    try safeWrite(cmd: Self.cmdWRTE, arg0: stream.localId, arg1: stream.remoteId, payload: slice)
-                                } catch {
-                                    break
+                            payload.withUnsafeBytes { raw in
+                                guard let base = raw.baseAddress else { return }
+                                var sent = 0
+                                while sent < payload.count {
+                                    let n = Darwin.write(tunnelFD, base.advanced(by: sent), payload.count - sent)
+                                    if n <= 0 { break }
+                                    sent += n
                                 }
-                                if stream.okaySem.wait(timeout: .now() + 20) == .timedOut {
-                                    break
-                                }
-                                offset = end
                             }
-                            try? safeWrite(cmd: Self.cmdCLSE, arg0: stream.localId, arg1: stream.remoteId, payload: Data())
-                            streamsLock.lock()
-                            stream.closed = true
-                            streams.removeValue(forKey: stream.localId)
-                            streamsLock.unlock()
+                        }
+                    } else if let rawReq = readyData {
+                        let chunkLimit = max(4096, min(self.maxPayload, 65536))
+                        // 检测是否为 HTTPS CONNECT 代理请求（如 CONNECT movie.douban.com:443 HTTP/1.1）
+                        if let connectTarget = Self.parseConnectTarget(rawReq) {
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                let remoteFD = Self.connectHostTCP(host: connectTarget.host, port: connectTarget.port, timeoutSec: 12)
+                                guard remoteFD >= 0 else {
+                                    let failResp = Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                                    try? safeWrite(cmd: Self.cmdWRTE, arg0: stream.localId, arg1: stream.remoteId, payload: failResp)
+                                    _ = stream.okaySem.wait(timeout: .now() + 5)
+                                    try? safeWrite(cmd: Self.cmdCLSE, arg0: stream.localId, arg1: stream.remoteId, payload: Data())
+                                    streamsLock.lock()
+                                    stream.closed = true
+                                    streams.removeValue(forKey: stream.localId)
+                                    streamsLock.unlock()
+                                    return
+                                }
+                                streamsLock.lock()
+                                if stream.closed {
+                                    streamsLock.unlock()
+                                    Darwin.close(remoteFD)
+                                    return
+                                }
+                                stream.tunnelSocket = remoteFD
+                                streamsLock.unlock()
+
+                                let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
+                                do {
+                                    try safeWrite(cmd: Self.cmdWRTE, arg0: stream.localId, arg1: stream.remoteId, payload: okResp)
+                                    if stream.okaySem.wait(timeout: .now() + 15) == .timedOut {
+                                        throw SpiderVMError.backendFailure("CONNECT OKAY timeout")
+                                    }
+                                    // 若 CONNECT 首包后面紧跟着余下字节，一并写入远端
+                                    if !connectTarget.trailing.isEmpty {
+                                        connectTarget.trailing.withUnsafeBytes { raw in
+                                            guard let base = raw.baseAddress else { return }
+                                            var sent = 0
+                                            while sent < connectTarget.trailing.count {
+                                                let n = Darwin.write(remoteFD, base.advanced(by: sent), connectTarget.trailing.count - sent)
+                                                if n <= 0 { break }
+                                                sent += n
+                                            }
+                                        }
+                                    }
+                                    // 持续把远端返回字节流推回 Guest
+                                    var buf = [UInt8](repeating: 0, count: chunkLimit)
+                                    while !isStopped() {
+                                        let n = Darwin.read(remoteFD, &buf, buf.count)
+                                        if n <= 0 { break }
+                                        streamsLock.lock()
+                                        let isClosed = stream.closed
+                                        streamsLock.unlock()
+                                        if isClosed { break }
+                                        try safeWrite(cmd: Self.cmdWRTE, arg0: stream.localId, arg1: stream.remoteId, payload: Data(buf[0..<n]))
+                                        if stream.okaySem.wait(timeout: .now() + 20) == .timedOut { break }
+                                    }
+                                } catch {
+                                    // 隧道自然关闭
+                                }
+                                try? safeWrite(cmd: Self.cmdCLSE, arg0: stream.localId, arg1: stream.remoteId, payload: Data())
+                                streamsLock.lock()
+                                stream.closed = true
+                                stream.closeTunnelSocket()
+                                streams.removeValue(forKey: stream.localId)
+                                streamsLock.unlock()
+                            }
+                        } else {
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                let httpResp = SpiderVMHostHTTPProxyRelay.executeForwardedHTTP(rawRequest: rawReq)
+                                var offset = 0
+                                while offset < httpResp.count && !isStopped() {
+                                    streamsLock.lock()
+                                    let isClosed = stream.closed
+                                    streamsLock.unlock()
+                                    if isClosed { break }
+                                    let end = min(httpResp.count, offset + chunkLimit)
+                                    let slice = httpResp.subdata(in: offset..<end)
+                                    do {
+                                        try safeWrite(cmd: Self.cmdWRTE, arg0: stream.localId, arg1: stream.remoteId, payload: slice)
+                                    } catch {
+                                        break
+                                    }
+                                    if stream.okaySem.wait(timeout: .now() + 20) == .timedOut {
+                                        break
+                                    }
+                                    offset = end
+                                }
+                                try? safeWrite(cmd: Self.cmdCLSE, arg0: stream.localId, arg1: stream.remoteId, payload: Data())
+                                streamsLock.lock()
+                                stream.closed = true
+                                streams.removeValue(forKey: stream.localId)
+                                streamsLock.unlock()
+                            }
                         }
                     }
                 }
@@ -895,6 +1001,7 @@ extension SpiderVMAdbClient {
                 streamsLock.lock()
                 if let stream = streams.removeValue(forKey: localId) {
                     stream.closed = true
+                    stream.closeTunnelSocket()
                     stream.okaySem.signal()
                 }
                 streamsLock.unlock()
@@ -921,6 +1028,60 @@ extension SpiderVMAdbClient {
             }
         }
         return data.count >= range.upperBound + contentLength
+    }
+
+    private static func parseConnectTarget(_ rawRequest: Data) -> (host: String, port: UInt16, trailing: Data)? {
+        let sep = Data([0x0D, 0x0A, 0x0D, 0x0A])
+        guard let range = rawRequest.range(of: sep) else { return nil }
+        let headerStr = String(decoding: rawRequest.subdata(in: 0..<range.lowerBound), as: UTF8.self)
+        guard let firstLine = headerStr.split(separator: "\r\n", maxSplits: 1).first else { return nil }
+        let parts = firstLine.split(separator: " ")
+        guard parts.count >= 2, parts[0].uppercased() == "CONNECT" else { return nil }
+        let hostPort = String(parts[1])
+        let host: String
+        let port: UInt16
+        if let colon = hostPort.lastIndex(of: ":") {
+            host = String(hostPort[..<colon]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            port = UInt16(hostPort[hostPort.index(after: colon)...]) ?? 443
+        } else {
+            host = hostPort
+            port = 443
+        }
+        guard !host.isEmpty else { return nil }
+        let trailing = rawRequest.subdata(in: range.upperBound..<rawRequest.count)
+        return (host, port, trailing)
+    }
+
+    private static func connectHostTCP(host: String, port: UInt16, timeoutSec: Int) -> Int32 {
+        #if os(iOS) || os(macOS) || os(tvOS)
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &res) == 0, let first = res else { return -1 }
+        defer { freeaddrinfo(first) }
+        var cur: UnsafeMutablePointer<addrinfo>? = first
+        while let info = cur {
+            let s = Darwin.socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+            if s >= 0 {
+                var tv = timeval(tv_sec: timeoutSec, tv_usec: 0)
+                setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+                setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+                var nosig: Int32 = 1
+                setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+                if Darwin.connect(s, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0 {
+                    var readTV = timeval(tv_sec: 30, tv_usec: 0)
+                    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &readTV, socklen_t(MemoryLayout<timeval>.size))
+                    return s
+                }
+                Darwin.close(s)
+            }
+            cur = info.pointee.ai_next
+        }
+        return -1
+        #else
+        return -1
+        #endif
     }
 }
 
@@ -1048,25 +1209,48 @@ final class SpiderVMHostHTTPProxyRelay {
             return buildHTTPResponse(status: 400, headers: ["Content-Type": "text/plain"], body: Data("Bad Request".utf8))
         }
         let headerStr = String(decoding: rawRequest.subdata(in: 0..<range.lowerBound), as: UTF8.self)
+        let lines = headerStr.split(separator: "\r\n")
         var reqHeaders: [String: String] = [:]
-        for line in headerStr.split(separator: "\r\n").dropFirst() {
+        var origHeaders: [(String, String)] = []
+        for line in lines.dropFirst() {
             if let colon = line.firstIndex(of: ":") {
-                let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-                let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                let rawK = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+                let k = rawK.lowercased()
+                let v = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
                 reqHeaders[k] = v
+                origHeaders.append((rawK, v))
             }
         }
-        guard let targetStr = reqHeaders["x-target-url"], let targetURL = URL(string: targetStr) else {
-            return buildHTTPResponse(status: 400, headers: ["Content-Type": "text/plain"], body: Data("Missing X-Target-URL".utf8))
+        // 同时兼容两类协议：
+        // 1) OkGoHelper 自定义转发（POST /proxy + X-Target-URL）
+        // 2) 标准 HTTP 代理请求（如 GET http://example.com/path HTTP/1.1）
+        let isCustomRelay = (reqHeaders["x-target-url"] != nil)
+        let targetStr: String
+        let method: String
+        if let customTarget = reqHeaders["x-target-url"] {
+            targetStr = customTarget
+            method = (reqHeaders["x-target-method"] ?? "GET").uppercased()
+        } else if let firstLine = lines.first {
+            let parts = firstLine.split(separator: " ")
+            guard parts.count >= 2, (parts[1].hasPrefix("http://") || parts[1].hasPrefix("https://")) else {
+                return buildHTTPResponse(status: 400, headers: ["Content-Type": "text/plain"], body: Data("Missing X-Target-URL".utf8))
+            }
+            method = String(parts[0]).uppercased()
+            targetStr = String(parts[1])
+        } else {
+            return buildHTTPResponse(status: 400, headers: ["Content-Type": "text/plain"], body: Data("Bad Request".utf8))
         }
-        let method = (reqHeaders["x-target-method"] ?? "GET").uppercased()
-        let followRedirects = (reqHeaders["x-target-follow-redirects"] ?? "1") != "0"
+        guard let targetURL = URL(string: targetStr) else {
+            return buildHTTPResponse(status: 400, headers: ["Content-Type": "text/plain"], body: Data("Invalid URL".utf8))
+        }
+        let followRedirects = isCustomRelay ? ((reqHeaders["x-target-follow-redirects"] ?? "1") != "0") : false
 
         var urlReq = URLRequest(url: targetURL)
         urlReq.httpMethod = method
         urlReq.timeoutInterval = 20
 
-        if let b64 = reqHeaders["x-target-headers"],
+        if isCustomRelay,
+           let b64 = reqHeaders["x-target-headers"],
            let decoded = Data(base64Encoded: b64),
            let dict = try? JSONSerialization.jsonObject(with: decoded) as? [String: Any] {
             for (k, v) in dict {
@@ -1075,6 +1259,14 @@ final class SpiderVMHostHTTPProxyRelay {
                     continue
                 }
                 urlReq.setValue(String(describing: v), forHTTPHeaderField: k)
+            }
+        } else if !isCustomRelay {
+            for (k, v) in origHeaders {
+                let lk = k.lowercased()
+                if lk == "host" || lk == "content-length" || lk == "accept-encoding" || lk == "connection" || lk == "proxy-connection" {
+                    continue
+                }
+                urlReq.setValue(v, forHTTPHeaderField: k)
             }
         }
         let bodyData = rawRequest.subdata(in: range.upperBound..<rawRequest.count)
@@ -1109,7 +1301,25 @@ final class SpiderVMHostHTTPProxyRelay {
             outStatus = 504
             outBody = Data("Host relay timeout".utf8)
         }
-        return buildHTTPResponse(status: outStatus, headers: outHeaders, body: outBody)
+        if isCustomRelay {
+            return buildHTTPResponse(status: outStatus, headers: outHeaders, body: outBody)
+        }
+        return buildStandardProxyResponse(status: outStatus, headers: outHeaders, body: outBody)
+    }
+
+    private static func buildStandardProxyResponse(status: Int, headers: [String: String], body: Data) -> Data {
+        var head = "HTTP/1.1 \(status) OK\r\n"
+        for (k, v) in headers {
+            let lk = k.lowercased()
+            if lk == "content-length" || lk == "transfer-encoding" || lk == "content-encoding" || lk == "connection" {
+                continue
+            }
+            head += "\(k): \(v)\r\n"
+        }
+        head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        var out = Data(head.utf8)
+        out.append(body)
+        return out
     }
 
     private static func buildHTTPResponse(status: Int, headers: [String: String], body: Data) -> Data {

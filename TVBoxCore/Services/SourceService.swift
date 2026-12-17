@@ -1,5 +1,8 @@
 import Foundation
 import CommonCrypto
+#if canImport(WebKit)
+import WebKit
+#endif
 
 actor SourceService {
     static let shared = SourceService()
@@ -286,7 +289,7 @@ actor SourceService {
     /// 默认 nil = 全部可搜源,老调用点(首页 msearch / 详情二次搜索)行为不变。
     func searchAllStream(keyword: String, sourceKeys: [String]? = nil) -> AsyncStream<[Movie.Video]> {
         AsyncStream { continuation in
-            Task {
+            let searchTask = Task {
                 let allSources = await ApiConfig.shared.sourceBeanList
                 var wanted: Set<String>?
                 if let keys = sourceKeys, !keys.isEmpty { wanted = Set(keys) }
@@ -302,18 +305,41 @@ actor SourceService {
                     return
                 }
 
+                // 纯 ART 无头模式下内存与 CPU 余量充足，搜索并发放宽至 6（对齐 WorkerExecutor 8 线程，始终为详情/播放预留 2 线程 + 6 隧道槽位）。
+                let maxConcurrency = (LocalSpiderVMManager.currentMode == .embeddedVM) ? 6 : 10
                 await withTaskGroup(of: (String, [Movie.Video]).self) { group in
-                    for s in sources {
+                    var nextIndex = 0
+                    let initialCount = min(maxConcurrency, sources.count)
+                    while nextIndex < initialCount {
+                        let s = sources[nextIndex]
+                        nextIndex += 1
                         group.addTask {
+                            guard !Task.isCancelled else { return (s.name, []) }
                             let v = (try? await self.search(s, keyword: keyword)) ?? []
                             return (s.name, v)
                         }
                     }
                     for await (_, videos) in group {
                         if !videos.isEmpty { continuation.yield(videos) }
+                        if Task.isCancelled {
+                            group.cancelAll()
+                            break
+                        }
+                        if nextIndex < sources.count {
+                            let s = sources[nextIndex]
+                            nextIndex += 1
+                            group.addTask {
+                                guard !Task.isCancelled else { return (s.name, []) }
+                                let v = (try? await self.search(s, keyword: keyword)) ?? []
+                                return (s.name, v)
+                            }
+                        }
                     }
                 }
                 continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                searchTask.cancel()
             }
         }
     }
@@ -363,7 +389,8 @@ actor SourceService {
             }
         }
 
-        // 若返回 parse == 1 且运行在内置 Android 虚拟机模式，通过 Android Chromium WebView 嗅探真实媒体流
+        // 若返回 parse == 1，优先使用 iOS 原生隐藏 WKWebView 嗅探真实媒体流（适配纯 ART 无头虚拟机且零 Guest 内存开销），
+        // 未命中时再按需回退至 Android Chromium WebView 嗅探接口。
         let needSniff: Bool = {
             if let p = playObj["parse"] as? Int { return p == 1 }
             if let p = playObj["parse"] as? String { return p == "1" }
@@ -371,13 +398,17 @@ actor SourceService {
         }()
         if needSniff,
            let pageUrl = playObj["url"] as? String,
-           pageUrl.hasPrefix("http://") || pageUrl.hasPrefix("https://"),
-           LocalSpiderVMManager.currentMode == .embeddedVM {
-            if let sniffed = await sniffViaAndroidWebView(url: pageUrl, headers: playObj["header"] as? [String: String]) {
+           pageUrl.hasPrefix("http://") || pageUrl.hasPrefix("https://") {
+            let playHeaders = playObj["header"] as? [String: String]
+            var sniffed: (url: String, headers: [String: String])? = await IOSWebViewSniffer.sniff(url: pageUrl, headers: playHeaders, timeout: 12)
+            if sniffed == nil && LocalSpiderVMManager.currentMode == .embeddedVM {
+                sniffed = await sniffViaAndroidWebView(url: pageUrl, headers: playHeaders)
+            }
+            if let sniffed {
                 playObj["url"] = sniffed.url
                 playObj["parse"] = 0
                 if !sniffed.headers.isEmpty {
-                    var merged = (playObj["header"] as? [String: String]) ?? [:]
+                    var merged = playHeaders ?? [:]
                     for (k, v) in sniffed.headers { merged[k] = v }
                     playObj["header"] = merged
                 }
@@ -583,17 +614,50 @@ actor SourceService {
         let endpoint = "\(proxyUrl)/api/spider/\(method)"
         tvboxLog("Spider代理请求: \(method) -> \(endpoint)")
         tvboxLog("  参数: sourceKey=\(source.key), api=\(spiderApi.truncated(80)), ext=\(spiderExt.truncated(80))")
-        let resp: String
+        var resp: String
         do {
             resp = try await net.postJSON(endpoint, body: body)
+            if LocalSpiderVMManager.currentMode == .embeddedVM {
+                LocalSpiderVMManager.shared.markHealthy()
+            }
         } catch {
             if LocalSpiderVMManager.currentMode == .embeddedVM {
+                let nsErr = error as NSError
+                let isConnectionDrop = nsErr.domain == NSURLErrorDomain && (
+                    nsErr.code == NSURLErrorNetworkConnectionLost ||
+                    nsErr.code == NSURLErrorCannotConnectToHost ||
+                    nsErr.code == NSURLErrorTimedOut
+                )
+                if isConnectionDrop {
+                    LocalSpiderVMManager.shared.invalidateHealthCache()
+                }
+                // 高优交互请求（详情/播放/首页/分类）遇到连接中断时，先抓日志再热拉活重试
+                if isConnectionDrop && method != "searchContent" {
+                    await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "\(method)-drop")
+                    tvboxLog("Spider代理请求: \(method) 连接中断(\(nsErr.code))，尝试热拉活内置 Worker 后重试")
+                    if (try? await LocalSpiderVMManager.shared.ensureRunning(timeout: 30)) != nil,
+                       let recovered = try? await net.postJSON(endpoint, body: body) {
+                        LocalSpiderVMManager.shared.markHealthy()
+                        return recovered
+                    }
+                }
                 await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "\(method)-err")
             }
             throw error
         }
-        if resp.isEmpty && method == "homeContent" && LocalSpiderVMManager.currentMode == .embeddedVM {
-            await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "homeContent=0B")
+        // 抢跑启动期间若 Guest 外网/配置尚未就绪导致返回空响应，短间隔快速退避重试（0.5s / 1s / 1.5s / 2s）
+        if resp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && method == "homeContent" && LocalSpiderVMManager.currentMode == .embeddedVM {
+            for (idx, delaySec) in [0.5, 1.0, 1.5, 2.0].enumerated() {
+                tvboxLog(String(format: "Spider代理请求: homeContent 返回空，%.1fs 后快速重试 (%d/4)", delaySec, idx + 1))
+                try? await Task.sleep(nanoseconds: UInt64(delaySec * 1_000_000_000))
+                if let retryResp = try? await net.postJSON(endpoint, body: body), !retryResp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    resp = retryResp
+                    break
+                }
+            }
+            if resp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "homeContent=0B")
+            }
         }
         return resp
     }
@@ -679,3 +743,207 @@ enum SourceError: LocalizedError {
         }
     }
 }
+
+// MARK: - iOS 原生隐藏 WKWebView 媒体流嗅探器（替代无头镜像中移除的 Chromium WebView）
+
+private final class IOSWebViewSniffer: NSObject {
+    static func sniff(url: String, headers: [String: String]?, timeout: TimeInterval = 12) async -> (url: String, headers: [String: String])? {
+        #if canImport(WebKit) && os(iOS)
+        guard let targetURL = URL(string: url) else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                let runner = WKSniffSession(targetURL: targetURL, headers: headers, timeout: timeout)
+                runner.start { result in
+                    continuation.resume(returning: result)
+                }
+            }
+        }
+        #else
+        return nil
+        #endif
+    }
+}
+
+#if canImport(WebKit) && os(iOS)
+@MainActor
+private final class WKSniffSession: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    private static let messageName = "tvboxSniff"
+    private static let mediaPattern = try! NSRegularExpression(
+        pattern: #"(?i)(\.m3u8|\.mp4|\.flv|\.mpd|\.m4v|\.mkv)(\?|$|#)|/hls/|playlist\.m3u8|index\.m3u8"#,
+        options: []
+    )
+    private static let ignorePattern = try! NSRegularExpression(
+        pattern: #"(?i)\.(js|css|png|jpg|jpeg|gif|webp|svg|ico|woff2?|ttf|eot|json|html?)(\?|$|#)"#,
+        options: []
+    )
+
+    private let targetURL: URL
+    private let headers: [String: String]?
+    private let timeout: TimeInterval
+    private var webView: WKWebView?
+    private var timer: Timer?
+    private var completion: (((url: String, headers: [String: String])?) -> Void)?
+    private var selfRetain: WKSniffSession?
+    private var finished = false
+
+    init(targetURL: URL, headers: [String: String]?, timeout: TimeInterval) {
+        self.targetURL = targetURL
+        self.headers = headers
+        self.timeout = timeout
+        super.init()
+    }
+
+    func start(completion: @escaping ((url: String, headers: [String: String])?) -> Void) {
+        self.completion = completion
+        self.selfRetain = self
+        tvboxLog("WKSniffer: 开始嗅探 -> \(targetURL.absoluteString.truncated(100))")
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = .all
+
+        let hookJS = """
+        (function() {
+            if (window.__tvboxSniffInstalled) return;
+            window.__tvboxSniffInstalled = true;
+            function report(u) {
+                try {
+                    if (!u || typeof u !== 'string') return;
+                    var abs = new URL(u, location.href).href;
+                    window.webkit.messageHandlers.\(Self.messageName).postMessage(abs);
+                } catch(e) {}
+            }
+            var origFetch = window.fetch;
+            if (origFetch) {
+                window.fetch = function(input) {
+                    try { report(typeof input === 'string' ? input : (input && input.url)); } catch(e) {}
+                    return origFetch.apply(this, arguments);
+                };
+            }
+            var origOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+                try { report(url); } catch(e) {}
+                return origOpen.apply(this, arguments);
+            };
+            var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+            if (desc && desc.set) {
+                Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+                    get: desc.get,
+                    set: function(v) { report(v); return desc.set.call(this, v); }
+                });
+            }
+            setInterval(function() {
+                try {
+                    var els = document.querySelectorAll('video, source');
+                    for (var i = 0; i < els.length; i++) {
+                        if (els[i].src) report(els[i].src);
+                        if (els[i].currentSrc) report(els[i].currentSrc);
+                    }
+                } catch(e) {}
+            }, 600);
+        })();
+        """
+        let userScript = WKUserScript(source: hookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        config.userContentController.addUserScript(userScript)
+        config.userContentController.add(self, name: Self.messageName)
+
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
+        wv.navigationDelegate = self
+        if let ua = headers?.first(where: { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame })?.value {
+            wv.customUserAgent = ua
+        }
+        self.webView = wv
+
+        var req = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        if let headers {
+            for (k, v) in headers {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+        }
+        wv.load(req)
+
+        timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                tvboxLog("WKSniffer: 嗅探超时未命中")
+                self?.finish(with: nil)
+            }
+        }
+    }
+
+    private func isCandidateMediaURL(_ raw: String) -> Bool {
+        guard raw.hasPrefix("http://") || raw.hasPrefix("https://") else { return false }
+        let range = NSRange(raw.startIndex..., in: raw)
+        if Self.ignorePattern.firstMatch(in: raw, options: [], range: range) != nil {
+            return false
+        }
+        return Self.mediaPattern.firstMatch(in: raw, options: [], range: range) != nil
+    }
+
+    private func handleHit(_ mediaURL: String) {
+        guard !finished else { return }
+        finished = true
+        timer?.invalidate()
+        timer = nil
+        tvboxLog("WKSniffer: 命中媒体流 -> \(mediaURL.truncated(120))")
+
+        var outHeaders: [String: String] = [
+            "Referer": targetURL.absoluteString
+        ]
+        if let ua = webView?.customUserAgent, !ua.isEmpty {
+            outHeaders["User-Agent"] = ua
+        }
+        guard let store = webView?.configuration.websiteDataStore.httpCookieStore,
+              let hitURL = URL(string: mediaURL) else {
+            deliver((mediaURL, outHeaders))
+            return
+        }
+        store.getAllCookies { [weak self] cookies in
+            let host = hitURL.host?.lowercased() ?? ""
+            let matched = cookies.filter { c in
+                let d = c.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                return host == d || host.hasSuffix("." + d)
+            }
+            if !matched.isEmpty {
+                outHeaders["Cookie"] = matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            }
+            Task { @MainActor in
+                self?.deliver((mediaURL, outHeaders))
+            }
+        }
+    }
+
+    private func finish(with result: (url: String, headers: [String: String])?) {
+        guard !finished else { return }
+        finished = true
+        deliver(result)
+    }
+
+    private func deliver(_ result: (url: String, headers: [String: String])?) {
+        timer?.invalidate()
+        timer = nil
+        webView?.stopLoading()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageName)
+        webView?.navigationDelegate = nil
+        webView = nil
+        let cb = completion
+        completion = nil
+        selfRetain = nil
+        cb?(result)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let urlStr = message.body as? String, isCandidateMediaURL(urlStr) else { return }
+        handleHit(urlStr)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let urlStr = navigationAction.request.url?.absoluteString, isCandidateMediaURL(urlStr) {
+            decisionHandler(.cancel)
+            handleHit(urlStr)
+            return
+        }
+        decisionHandler(.allow)
+    }
+}
+#endif
