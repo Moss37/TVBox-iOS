@@ -317,7 +317,7 @@ final class HomeViewController: UIViewController {
     /// 叠起来能等一两分钟;而且启动时若配置迟迟不出结果,首页是在等 `configDidReload` 通知,
     /// 压根没有任务在跑 —— 这种「转着圈但没人负责收场」的情况只有看门狗能兜住。
     private static let homeLoadBudget: TimeInterval = 60
-    private static let vmBootHomeLoadBudget: TimeInterval = 240
+    private static let vmBootHomeLoadBudget: TimeInterval = 300
 
     private var activeHomeLoadBudget: TimeInterval {
         if LocalSpiderVMManager.currentMode == .embeddedVM,

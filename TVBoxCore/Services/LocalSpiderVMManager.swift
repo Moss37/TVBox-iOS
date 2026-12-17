@@ -1135,7 +1135,7 @@ final class LocalSpiderVMManager: NSObject {
         }
 
         let startTime = Date()
-        let deadline = startTime.addingTimeInterval(max(timeout, 210))
+        let deadline = startTime.addingTimeInterval(max(timeout, 300))
         var workerProvisioningStarted = false
         var tickCount = 0
 
@@ -1204,7 +1204,7 @@ final class LocalSpiderVMManager: NSObject {
             try client.connect()
             tvboxLog("SpiderVM[ADB]: 静默密钥认证成功")
 
-            // 1. 等待 Android 完成启动 (sys.boot_completed == 1)，避免 pm install 报 "Error: device is still booting."
+            // 1. 等待 Android 完成启动 (sys.boot_completed == 1)，避免提前 am start 报 Activity/Service does not exist
             var bootCompleted = false
             for i in 0..<180 {
                 let prop = ((try? client.shell("getprop sys.boot_completed")) ?? "")
@@ -1225,7 +1225,7 @@ final class LocalSpiderVMManager: NSObject {
             tvboxLog("SpiderVM[ADB]: Guest 网络路由就绪: \(netSetup.replacingOccurrences(of: "\n", with: " | "))")
 
             // 2. 检查是否已安装最新版本的 com.tvbox.worker；未安装或旧版本则推送并覆盖安装
-            let expectedVersionCode = "versionCode=20"
+            let expectedVersionCode = "versionCode=22"
             let pkgOutput = (try? client.shell("pm path com.tvbox.worker 2>&1")) ?? ""
             let verOutput = pkgOutput.contains("package:")
                 ? ((try? client.shell("dumpsys package com.tvbox.worker 2>&1 | grep -m1 versionCode")) ?? "")
@@ -1236,9 +1236,11 @@ final class LocalSpiderVMManager: NSObject {
                     let remoteAPK = "/data/local/tmp/tvbox-worker.apk"
                     tvboxLog("SpiderVM[ADB]: 正在推送内置 tvbox-worker.apk (\(expectedVersionCode)) -> \(remoteAPK)")
                     try client.push(localURL: apkURL, remotePath: remoteAPK)
+                    // 安装前限制 dex2oat 线程为 1 并优先采用 assume-verified，避免 4GB 设备在 pm install 时因 AOT 编译触发 Jetsam
+                    _ = try? client.shell("setprop dalvik.vm.dex2oat-threads 1 2>/dev/null; true")
                     var installed = false
                     for attempt in 1...20 {
-                        let installRes = (try? client.shell("pm install -r -t \(remoteAPK) 2>&1")) ?? ""
+                        let installRes = (try? client.shell("pm install -r -t --dexopt-compiler-filter assume-verified \(remoteAPK) 2>&1 || pm install -r -t \(remoteAPK) 2>&1")) ?? ""
                         let trimmed = installRes.trimmingCharacters(in: .whitespacesAndNewlines)
                         tvboxLog("SpiderVM[ADB]: pm install (attempt \(attempt)): \(trimmed)")
                         if trimmed.contains("Success") {
@@ -1399,7 +1401,7 @@ final class LocalSpiderVMManager: NSObject {
                 defer { client.closeConnection(); cont.resume() }
                 do {
                     try client.connect()
-                    let cmd = "ps -A | grep app_process | grep -v grep | head -n 2; echo '---worker.log---'; tail -n 20 /data/local/tmp/worker.log 2>&1; echo '---crash---'; logcat -d -b crash -t 60 2>&1 | grep -E 'signal |Abort message|Cause:|#0[0-9] pc|#1[0-9] pc|#2[0-4] pc' | tail -n 30"
+                    let cmd = "ps -A | grep -E 'tvbox.worker' | grep -v grep | head -n 4; echo '---worker---'; logcat -d -s TVBoxWorker:V JarLoader:V AndroidRuntime:E System.err:W SpiderDebug:V OkGo:W 2>&1 | tail -n 50; echo '---crash---'; logcat -d -b crash -t 120 2>&1 | grep -E 'Cmdline:|signal |Abort message|Cause:|#0[0-9] pc|#1[0-9] pc|#2[0-5] pc' | tail -n 35"
                     let out = try client.shell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
                     if out.isEmpty {
                         tvboxLog("SpiderVM[GuestLog:\(reason)]: (无匹配异常行)")

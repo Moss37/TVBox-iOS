@@ -7,7 +7,7 @@ actor SourceService {
     /// 首页数据源切换/加载总超时(秒):超时直接抛失败,防止源或网关卡死时无限等待。
     private static let homeLoadTimeout: TimeInterval = 60
     /// 内置 Android 虚拟机冷启动期间的首页加载超时（需覆盖 VM 首次启动耗时）。
-    private static let vmBootHomeLoadTimeout: TimeInterval = 240
+    private static let vmBootHomeLoadTimeout: TimeInterval = 300
 
     private static func fmt(_ t: TimeInterval) -> String { String(format: "%.2f", t) }
 
