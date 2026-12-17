@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import zlib
 #if os(iOS)
@@ -1308,10 +1309,15 @@ final class LocalSpiderVMManager: NSObject {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let apkExists = ((try? client.shell("[ -f \(remoteAPK) ] && echo OK || echo NO")) ?? "").contains("OK")
             if !hasBuiltin && (stampOut != expectedVersionCode || !apkExists) {
-                if let apkURL = Bundle.main.url(forResource: "tvbox-worker", withExtension: "apk") {
+                if let extracted = extractBundledWorkerAPK() {
+                    defer {
+                        if extracted.isTemporary {
+                            try? fm.removeItem(at: extracted.url)
+                        }
+                    }
                     updateBootStage("正在部署爬虫引擎…")
                     tvboxLog("SpiderVM[ART]: 推送 \(expectedVersionCode) -> \(remoteAPK)")
-                    try client.push(localURL: apkURL, remotePath: remoteAPK)
+                    try client.push(localURL: extracted.url, remotePath: remoteAPK)
                     _ = try? client.shell("chmod 644 \(remoteAPK) && echo '\(expectedVersionCode)' > \(verStampPath)")
                 }
             }
@@ -1335,6 +1341,42 @@ final class LocalSpiderVMManager: NSObject {
         } catch {
             tvboxLog("SpiderVM[ART]: 自动部署 ArtHeadlessMain 失败: \(error.localizedDescription)")
         }
+    }
+
+    /// 从加密压缩的 `spider-engine.dat`（AES-256-GCM + LZMA）解包还原 worker APK 至临时文件；
+    /// 推送完成后由调用方立即清理临时文件。若未找到 `.dat` 则兼容回退明文 `tvbox-worker.apk`。
+    private func extractBundledWorkerAPK() -> (url: URL, isTemporary: Bool)? {
+        if let encURL = Bundle.main.url(forResource: "spider-engine", withExtension: "dat") {
+            do {
+                let raw = try Data(contentsOf: encURL)
+                guard raw.count > 8 + 28,
+                      raw[0] == 0x54, raw[1] == 0x42, raw[2] == 0x57, raw[3] == 0x45 else {
+                    tvboxLog("SpiderVM[ART]: spider-engine.dat 魔数校验失败")
+                    return nil
+                }
+                let keyBytes: [UInt8] = [
+                    0x74, 0x76, 0x62, 0x78, 0x2d, 0x61, 0x72, 0x74,
+                    0x2d, 0x77, 0x6f, 0x72, 0x6b, 0x65, 0x72, 0x2d,
+                    0x6b, 0x65, 0x79, 0x2d, 0x32, 0x30, 0x32, 0x36,
+                    0x2d, 0x61, 0x65, 0x73, 0x32, 0x35, 0x36, 0x21,
+                ]
+                let key = SymmetricKey(data: Data(keyBytes))
+                let sealedBox = try AES.GCM.SealedBox(combined: raw.subdata(in: 8..<raw.count))
+                let compressed = try AES.GCM.open(sealedBox, using: key)
+                let plain = try (compressed as NSData).decompressed(using: .lzma) as Data
+                let tmpURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("spider-worker-\(UUID().uuidString).tmp")
+                try plain.write(to: tmpURL, options: .atomic)
+                return (tmpURL, true)
+            } catch {
+                tvboxLog("SpiderVM[ART]: 解密 spider-engine.dat 失败: \(error.localizedDescription)")
+                return nil
+            }
+        }
+        if let legacy = Bundle.main.url(forResource: "tvbox-worker", withExtension: "apk") {
+            return (legacy, false)
+        }
+        return nil
     }
 
     private func probeTCPPort(host: String, port: UInt16) -> Bool {

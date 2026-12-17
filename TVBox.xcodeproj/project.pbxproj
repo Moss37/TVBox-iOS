@@ -131,8 +131,8 @@
 		A1B2C3D4E5F6012345678932 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
 		A1B2C3D4E5F6012345678933 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
 		A1B2C3D4E5F6012345678934 /* SpiderVMAdbClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */; };
-		A1B2C3D4E5F6012345678941 /* tvbox-worker.apk in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */; };
-		A1B2C3D4E5F6012345678942 /* tvbox-worker.apk in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */; };
+		A1B2C3D4E5F6012345678941 /* spider-engine.dat in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* spider-engine.dat */; };
+		A1B2C3D4E5F6012345678942 /* spider-engine.dat in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6012345678940 /* spider-engine.dat */; };
 		A56E4D62A35EC3FCD40A3098 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF92C8A4C19C4A2ED8D83F3C /* AppDelegate.swift */; };
 		A5AAB7BB3DAF0DEFBE58CAD2 /* MacLivePlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25110E0B682A4C04B5AF7B3E /* MacLivePlayerViewController.swift */; };
 		A7AE2EDCB80340032F67264C /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F9A6E6EE283567822A1252 /* Models.swift */; };
@@ -286,7 +286,7 @@
 		A1B2C3D4E5F6012345678900 /* LocalSpiderVMManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSpiderVMManager.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6012345678910 /* SpiderVMSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMSettingsViewController.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6012345678930 /* SpiderVMAdbClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpiderVMAdbClient.swift; sourceTree = "<group>"; };
-		A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */ = {isa = PBXFileReference; lastKnownFileType = file; path = "tvbox-worker.apk"; sourceTree = "<group>"; };
+		A1B2C3D4E5F6012345678940 /* spider-engine.dat */ = {isa = PBXFileReference; lastKnownFileType = file; path = "spider-engine.dat"; sourceTree = "<group>"; };
 		A1C80E4798F8B8C3F22FAD7F /* TVBox.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TVBox.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2DA1AE8184DF8DB0F55B2A6 /* TVGhostButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVGhostButton.swift; sourceTree = "<group>"; };
 		A32569C56BB8412B57ABD4B4 /* TVSettingsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsCard.swift; sourceTree = "<group>"; };
@@ -451,7 +451,7 @@
 		34AD5A8FEF7841D8E6324A4F /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				A1B2C3D4E5F6012345678940 /* tvbox-worker.apk */,
+				A1B2C3D4E5F6012345678940 /* spider-engine.dat */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -970,7 +970,7 @@
 				761AA9398EE3F4DE2687037A /* Assets.xcassets in Resources */,
 				41A9E4B2653335258D03483E /* LaunchScreen.xib in Resources */,
 				667350191C3A17501629C3BB /* Main.storyboard in Resources */,
-				A1B2C3D4E5F6012345678942 /* tvbox-worker.apk in Resources */,
+				A1B2C3D4E5F6012345678942 /* spider-engine.dat in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -997,7 +997,7 @@
 				0ECC9880E7BDFB2E28F7BBD0 /* Assets.xcassets in Resources */,
 				08A90E9C5F3F1F0357109CEE /* LaunchScreen.xib in Resources */,
 				C8A0ED91A01B7C0E3FC1D030 /* Main.storyboard in Resources */,
-				A1B2C3D4E5F6012345678941 /* tvbox-worker.apk in Resources */,
+				A1B2C3D4E5F6012345678941 /* spider-engine.dat in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
