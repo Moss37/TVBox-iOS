@@ -817,9 +817,11 @@ extension SpiderVMAdbClient {
             var closed = false
             var tunnelSocket: Int32 = -1
             let okaySem = DispatchSemaphore(value: 0)
+            let writeQueue: DispatchQueue
             init(localId: UInt32, remoteId: UInt32) {
                 self.localId = localId
                 self.remoteId = remoteId
+                self.writeQueue = DispatchQueue(label: "com.tvbox.hostrelay.write.\(localId)", qos: .userInitiated)
             }
             func closeTunnelSocket() {
                 if tunnelSocket >= 0 {
@@ -879,9 +881,9 @@ extension SpiderVMAdbClient {
                 if let stream {
                     try safeWrite(cmd: Self.cmdOKAY, arg0: localId, arg1: stream.remoteId, payload: Data())
                     if tunnelFD >= 0 && !pkt.payload.isEmpty {
-                        // CONNECT 透明双向隧道：直接把 Guest 侧加密字节流转发到宿主机远端 TCP socket
+                        // CONNECT 透明双向隧道：通过该流独立的串行队列严格按序写入远端 TCP socket，杜绝并发乱序破坏 TLS 流
                         let payload = pkt.payload
-                        DispatchQueue.global(qos: .userInitiated).async {
+                        stream.writeQueue.async {
                             payload.withUnsafeBytes { raw in
                                 guard let base = raw.baseAddress else { return }
                                 var sent = 0

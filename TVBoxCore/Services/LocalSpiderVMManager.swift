@@ -1078,6 +1078,18 @@ final class LocalSpiderVMManager: NSObject {
         tvboxLog("SpiderVM: 已挂起虚拟机以降低后台功耗")
     }
 
+    /// 回到前台时若虚拟机处于挂起态则立即恢复运行。
+    func resumeIfSuspended() {
+        guard case .suspended = state else { return }
+        do {
+            try backend.resume()
+            updateState(.running)
+            tvboxLog("SpiderVM: 回到前台，已恢复虚拟机运行")
+        } catch {
+            tvboxLog("SpiderVM: 恢复挂起虚拟机失败: \(error.localizedDescription)")
+        }
+    }
+
     /// 响应系统内存警告：节流触发 Guest 页缓存裁剪；绝不清空已加载的 Spider/DexClassLoader 缓存（避免反复重跑 40s 的 Init.init）。
     func handleMemoryWarning() {
         guard Self.currentMode == .embeddedVM else { return }
@@ -1325,10 +1337,12 @@ final class LocalSpiderVMManager: NSObject {
             let targetAPK = hasBuiltin ? "/system/etc/tvbox/tvbox-worker.apk" : remoteAPK
             updateBootStage("正在启动纯 ART 爬虫引擎…")
             let launchCmd = """
-            rm -f \(logPath); mkdir -p \(dataDir); \
+            rm -f \(logPath); mkdir -p \(dataDir)/lib; \
+            [ -f \(dataDir)/lib/libquickjs-android-wrapper.so ] || unzip -o -j \(targetAPK) 'lib/arm64-v8a/*.so' -d \(dataDir)/lib >/dev/null 2>&1 || true; \
             p=$(pidof com.tvbox.worker 2>/dev/null); [ -n "$p" ] && kill -9 $p 2>/dev/null || true; \
             nohup setsid /system/bin/app_process64 \
               -Djava.class.path=\(targetAPK) \
+              -Djava.library.path=\(dataDir)/lib \
               -Xmx192m \
               /system/bin \
               com.github.tvbox.osc.headless.ArtHeadlessMain \
@@ -1467,8 +1481,11 @@ final class LocalSpiderVMManager: NSObject {
                     let dataDir = "/data/local/tmp/tvbox-worker-data"
                     let logPath = "/data/local/tmp/art_headless.log"
                     let reviveCmd = """
+                    APK=/system/etc/tvbox/tvbox-worker.apk; [ -f \(remoteAPK) ] && APK=\(remoteAPK); \
+                    mkdir -p \(dataDir)/lib; \
+                    [ -f \(dataDir)/lib/libquickjs-android-wrapper.so ] || unzip -o -j "$APK" 'lib/arm64-v8a/*.so' -d \(dataDir)/lib >/dev/null 2>&1 || true; \
                     p=$(pidof com.tvbox.worker 2>/dev/null); [ -n "$p" ] && kill -9 $p 2>/dev/null || true; \
-                    setsid /system/bin/app_process64 -Djava.class.path=\(remoteAPK) -Xmx192m /system/bin com.github.tvbox.osc.headless.ArtHeadlessMain \(remoteAPK) \(dataDir) >\(logPath) 2>&1 </dev/null & \
+                    setsid /system/bin/app_process64 -Djava.class.path="$APK" -Djava.library.path=\(dataDir)/lib -Xmx192m /system/bin com.github.tvbox.osc.headless.ArtHeadlessMain "$APK" \(dataDir) >\(logPath) 2>&1 </dev/null & \
                     echo REVIVED_PID=$!
                     """
                     let startRes = ((try? client.shell(reviveCmd)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1501,7 +1518,7 @@ final class LocalSpiderVMManager: NSObject {
                 defer { client.closeConnection(); cont.resume() }
                 do {
                     try client.connect()
-                    let cmd = "ls -la /data/local/tmp/tvbox-worker-data/code_cache/sharedb 2>&1; p=$(grep -oE 'pid=[0-9]+' /data/local/tmp/art_headless.log | tail -1 | cut -d= -f2); echo \"ART_PID=$p\"; [ -n \"$p\" ] && logcat -d --pid=\"$p\" 2>&1 | tail -n 60 || true"
+                    let cmd = "echo \"ART_PID=$(pidof com.tvbox.worker 2>/dev/null)\"; tail -n 60 /data/local/tmp/art_headless.log 2>&1 || true"
                     let out = try client.shell(cmd).trimmingCharacters(in: .whitespacesAndNewlines)
                     if out.isEmpty {
                         tvboxLog("SpiderVM[GuestLog:\(reason)]: (无匹配异常行)")

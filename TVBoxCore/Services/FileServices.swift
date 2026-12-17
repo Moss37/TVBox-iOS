@@ -195,7 +195,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate {
 /// UI 完全复用现有目录表 + openFile 分发,不特判源。
 enum LocalSpider {
     static func isLocalSource(_ source: SourceBean) -> Bool {
-        source.type == 3 && source.api == "csp_Local"
+        source.type == 3 && (source.api == "csp_Local" || source.api == "csp_LocalFile")
     }
 
     /// 存储根:下载目录(Documents/下载),与 DownloadManager 落盘位置一致。

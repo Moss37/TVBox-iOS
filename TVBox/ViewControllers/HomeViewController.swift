@@ -219,6 +219,11 @@ final class HomeViewController: UIViewController {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if switching {
+                        // 用户主动切换新配置/线路：视为全新的加载意图，复位先前的「取消」状态并作废旧任务
+                        loadCancelledByUser = false
+                        homeLoadTask?.cancel()
+                        homeLoadTask = nil
+                        disarmHomeTimeout()
                         // 保留「主页」pill:加载过程中分类条不隐藏(仅清空内容列表)。
                         sorts = [MovieSort.SortData(id: "home", name: "主页")]
                         currentSortId = "home"; currentPage = 1; hasMore = true
