@@ -758,7 +758,7 @@ enum SourceError: LocalizedError {
 
 private final class IOSWebViewSniffer: NSObject {
     static func sniff(url: String, headers: [String: String]?, timeout: TimeInterval = 12) async -> (url: String, headers: [String: String])? {
-        #if canImport(WebKit) && os(iOS)
+        #if canImport(WebKit) && (os(iOS) || os(macOS))
         guard let targetURL = URL(string: url) else { return nil }
         return await withCheckedContinuation { continuation in
             DispatchQueue.main.async {
@@ -774,7 +774,7 @@ private final class IOSWebViewSniffer: NSObject {
     }
 }
 
-#if canImport(WebKit) && os(iOS)
+#if canImport(WebKit) && (os(iOS) || os(macOS))
 @MainActor
 private final class WKSniffSession: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private static let messageName = "tvboxSniff"
@@ -810,8 +810,10 @@ private final class WKSniffSession: NSObject, WKNavigationDelegate, WKScriptMess
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        #if os(iOS)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
+        #endif
 
         let hookJS = """
         (function() {

@@ -104,9 +104,9 @@ class LocalEntry {
 }
 
 class LocalSpiderImpl {
-  /** 对齐 iOS `isLocalSource`：type=3 且 api 正好是 `csp_Local`。 */
+  /** 对齐 iOS `isLocalSource`：type=3 且 api 为 `csp_Local` 或 `csp_LocalFile`。 */
   isLocalSource(source: SourceBean): boolean {
-    return source.type === 3 && source.api === 'csp_Local';
+    return source.type === 3 && (source.api === 'csp_Local' || source.api === 'csp_LocalFile');
   }
 
   /** 浏览根 = 下载目录，与下载落盘位置一致（下完即可在「本地文件」里看到）。 */

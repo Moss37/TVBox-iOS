@@ -13,7 +13,7 @@ final class TVSettingsCard: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor(hex: "242B44")
+        backgroundColor = UIColor(hex: "1C1F26")
         layer.cornerRadius = 8
         layer.masksToBounds = false
 
@@ -75,13 +75,13 @@ final class TVSettingsCard: UIControl {
         coordinator.addCoordinatedAnimations { [weak self] in
             guard let self else { return }
             self.transform = focused ? CGAffineTransform(scaleX: 1.05, y: 1.05) : .identity
-            self.layer.shadowOpacity = focused ? 0.5 : 0
-            self.layer.shadowRadius = 10
+            self.layer.shadowOpacity = focused ? 0.55 : 0
+            self.layer.shadowRadius = 12
             self.layer.shadowOffset = CGSize(width: 0, height: 6)
-            self.layer.borderColor = UIColor.orange.cgColor
-            self.layer.borderWidth = focused ? 2 : 0
-            if focused { self.backgroundColor = UIColor(hex: "2E3550") }
-            else { self.backgroundColor = self.destructive ? UIColor(hex: "3A2228") : UIColor(hex: "242B44") }
+            self.layer.borderColor = UIColor(hex: "1890FF").cgColor
+            self.layer.borderWidth = focused ? 2.5 : 0
+            if focused { self.backgroundColor = UIColor(hex: "262B36") }
+            else { self.backgroundColor = self.destructive ? UIColor(hex: "3A2024") : UIColor(hex: "1C1F26") }
         }
     }
 }

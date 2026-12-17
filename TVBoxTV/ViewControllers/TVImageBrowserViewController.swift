@@ -104,7 +104,7 @@ extension TVImageBrowserViewController: UICollectionViewDataSource, UICollection
     /// 焦点切页:遥控左右键在页间移动,并同步标题。
     /// tvOS 的 UIFocusUpdateContext 没有 nextFocusedIndexPath(iOS-only),改从
     /// nextFocusedItem(聚焦的单元格)反查 IndexPath。
-    func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UIFocusUpdateContext,
+    func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UICollectionViewFocusUpdateContext,
                         with coordinator: UIFocusAnimationCoordinator) {
         guard let cell = context.nextFocusedItem as? UICollectionViewCell,
               let next = collectionView.indexPath(for: cell) else { return }

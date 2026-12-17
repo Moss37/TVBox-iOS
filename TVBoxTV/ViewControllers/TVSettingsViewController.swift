@@ -42,7 +42,8 @@ final class TVSettingsViewController: UIViewController {
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
-        view.backgroundColor = UIColor(hex: "0d0d1a")
+        view.backgroundColor = UIColor(hex: "0F1115")
+        installWallpaperBackground()
 
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = false
@@ -219,6 +220,23 @@ final class TVSettingsViewController: UIViewController {
                             value: { enumValue(dohOptions, HawkConfig.DOH_URL, fallback: "关闭") },
                             action: .enumKey(key: HawkConfig.DOH_URL, options: dohOptions, reloadHome: false), destructive: false),
             ]),
+            SettingRow(weights: [1, 1, 1, 1], cards: [
+                SettingCard(label: "搜索并发",
+                            value: { Self.searchConcurrencyValue() },
+                            action: .run { [weak self] in self?.showSearchConcurrencyPicker() }, destructive: false),
+                SettingCard(label: "换张壁纸",
+                            value: { WallpaperManager.shared.hasCustomWallpaper ? "已自定义" : "默认" },
+                            action: .run { [weak self] in self?.changeWallpaperTapped() }, destructive: false),
+                SettingCard(label: "重置壁纸",
+                            value: { "" },
+                            action: .run { [weak self] in
+                                WallpaperManager.shared.resetWallpaper()
+                                self?.refresh()
+                            }, destructive: false),
+                SettingCard(label: "清理网盘Cookie",
+                            value: { "" },
+                            action: .run { [weak self] in self?.clearPanCookies() }, destructive: true),
+            ]),
             SettingRow(weights: [1, 1, 1, 1, 1], cards: [
                 SettingCard(label: "阿里云盘Token",
                             value: { Self.aliTokenValue() },
@@ -278,6 +296,47 @@ final class TVSettingsViewController: UIViewController {
     private static func aliTokenValue() -> String {
         let t = UserDefaults.standard.string(forKey: HawkConfig.ALI_TOKEN) ?? ""
         return t.isEmpty ? "未配置" : "已配置(\(t.count) 位)"
+    }
+
+    private static func searchConcurrencyValue() -> String {
+        let saved = UserDefaults.standard.integer(forKey: HawkConfig.SEARCH_CONCURRENCY)
+        return saved > 0 ? "\(SourceService.effectiveSearchConcurrency) 并发" : "默认(\(SourceService.defaultSearchConcurrency))"
+    }
+
+    private func showSearchConcurrencyPicker() {
+        let presets = [0, 4, 8, 10, 12, 16, 20]
+        let opts = presets.map { v -> String in
+            v == 0 ? "自动 (默认 \(SourceService.defaultSearchConcurrency))" : "\(v) 并发"
+        }
+        let cur = defaults.integer(forKey: HawkConfig.SEARCH_CONCURRENCY)
+        let sel = presets.firstIndex(of: cur) ?? 0
+        let picker = TVOptionPickerViewController(title: "搜索并发数", options: opts, selectedIndex: sel) { [weak self] idx in
+            guard let self, presets.indices.contains(idx) else { return }
+            let val = presets[idx]
+            if val == 0 { self.defaults.removeObject(forKey: HawkConfig.SEARCH_CONCURRENCY) }
+            else { self.defaults.set(val, forKey: HawkConfig.SEARCH_CONCURRENCY) }
+            self.refresh()
+        }
+        navigationController?.pushViewController(picker, animated: true)
+    }
+
+    private func changeWallpaperTapped() {
+        let wp = ApiConfig.shared.wallpaper.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wp.isEmpty else { return }
+        Task {
+            _ = try? await WallpaperManager.shared.refreshWallpaper(from: wp)
+            await MainActor.run { self.refresh() }
+        }
+    }
+
+    private func clearPanCookies() {
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
+        guard let url = URL(string: "\(base)/api/spider/clearCookies") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{\"drive\":\"\"}".utf8)
+        URLSession.shared.dataTask(with: req).resume()
     }
 
     // MARK: - 分发

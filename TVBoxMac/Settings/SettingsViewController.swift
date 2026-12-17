@@ -44,7 +44,7 @@ final class SettingsViewController: NSViewController {
     override func loadView() {
         let root = NSView()
         root.wantsLayer = true
-        root.layer?.backgroundColor = NSColor(hex: "0d0d1a").cgColor
+        root.layer?.backgroundColor = NSColor(hex: "0F1115").cgColor
         view = root
     }
 
@@ -186,6 +186,28 @@ final class SettingsViewController: NSViewController {
                             value: { enumValue(dohOptions, HawkConfig.DOH_URL, fallback: "关闭") },
                             action: .enumKey(key: HawkConfig.DOH_URL, options: dohOptions, reloadHome: false), destructive: false),
             ]),
+            SettingRow(weights: [1, 1, 1, 1], cards: [
+                SettingCard(label: "搜索并发",
+                            value: { Self.searchConcurrencyValue() },
+                            action: .enumKey(key: HawkConfig.SEARCH_CONCURRENCY,
+                                             options: [(title: "自动 (默认 \(SourceService.defaultSearchConcurrency))", raw: 0),
+                                                       (title: "4 并发", raw: 4), (title: "8 并发", raw: 8),
+                                                       (title: "10 并发", raw: 10), (title: "12 并发", raw: 12),
+                                                       (title: "16 并发", raw: 16), (title: "20 并发", raw: 20)],
+                                             reloadHome: false), destructive: false),
+                SettingCard(label: "换张壁纸",
+                            value: { WallpaperManager.shared.hasCustomWallpaper ? "已自定义" : "默认" },
+                            action: .run { [weak self] in self?.changeWallpaperTapped() }, destructive: false),
+                SettingCard(label: "重置壁纸",
+                            value: { "" },
+                            action: .run { [weak self] in
+                                WallpaperManager.shared.resetWallpaper()
+                                self?.refresh()
+                            }, destructive: false),
+                SettingCard(label: "清理网盘Cookie",
+                            value: { "" },
+                            action: .run { [weak self] in self?.clearPanCookies() }, destructive: true),
+            ]),
             SettingRow(weights: [1, 1, 1, 1, 1], cards: [
                 SettingCard(label: "阿里云盘Token",
                             value: { Self.aliTokenValue() },
@@ -222,6 +244,30 @@ final class SettingsViewController: NSViewController {
     private static func stepSeconds() -> Int {
         let s = UserDefaults.standard.integer(forKey: HawkConfig.PLAY_TIME_STEP)
         return s > 0 ? s : 10
+    }
+
+    private static func searchConcurrencyValue() -> String {
+        let saved = UserDefaults.standard.integer(forKey: HawkConfig.SEARCH_CONCURRENCY)
+        return saved > 0 ? "\(SourceService.effectiveSearchConcurrency) 并发" : "默认(\(SourceService.defaultSearchConcurrency))"
+    }
+
+    private func changeWallpaperTapped() {
+        let wp = ApiConfig.shared.wallpaper.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wp.isEmpty else { return }
+        Task {
+            _ = try? await WallpaperManager.shared.refreshWallpaper(from: wp)
+            await MainActor.run { self.refresh() }
+        }
+    }
+
+    private func clearPanCookies() {
+        let base = LocalSpiderVMManager.effectiveSpiderProxyURL
+        guard let url = URL(string: "\(base)/api/spider/clearCookies") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{\"drive\":\"\"}".utf8)
+        URLSession.shared.dataTask(with: req).resume()
     }
 
     private static func engineName(_ key: String) -> String {

@@ -63,14 +63,44 @@ final class TVPlayerViewController: UIViewController {
     }
 
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
-        controlsVisible ? [playButton] : [videoTapProxy]
+        if !errorView.isHidden && !retryButton.isHidden { return [retryButton] }
+        return controlsVisible ? [playButton] : [videoTapProxy]
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard presentationMode == .fullscreen, let press = presses.first else {
+            super.pressesBegan(presses, with: event)
+            return
+        }
+        switch press.type {
+        case .playPause:
+            togglePlayback()
+            showControls()
+            return
+        case .leftArrow where !controlsVisible:
+            skipBackward()
+            showControls()
+            return
+        case .rightArrow where !controlsVisible:
+            skipForward()
+            showControls()
+            return
+        case .upArrow where !controlsVisible, .downArrow where !controlsVisible:
+            showControls()
+            return
+        case .menu where controlsVisible:
+            hideControls(animated: true)
+            return
+        default:
+            super.pressesBegan(presses, with: event)
+        }
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         guard let press = presses.first, press.type == .menu else {
             return super.pressesEnded(presses, with: event)
         }
-        // Menu 始终退出(交回 nav pop);不拦截为"唤出控制条"
+        if controlsVisible { return }
         super.pressesEnded(presses, with: event)
     }
 
@@ -255,7 +285,7 @@ final class TVPlayerViewController: UIViewController {
 
         retryButton.setTitle("重试", for: .normal)
         retryButton.setTitleColor(.white, for: .normal)
-        retryButton.backgroundColor = .orange
+        retryButton.backgroundColor = UIColor(hex: "1890FF")
         retryButton.titleLabel?.font = .systemFont(ofSize: 22, weight: .bold)
         retryButton.layer.cornerRadius = 12
         retryButton.addTarget(self, action: #selector(retryTapped), for: .primaryActionTriggered)
@@ -335,8 +365,13 @@ final class TVPlayerViewController: UIViewController {
         hideTimer?.invalidate()
     }
 
-    @objc private func skipBackward() { seek(by: -15) }
-    @objc private func skipForward() { seek(by: 15) }
+    private var stepSeconds: Double {
+        let s = UserDefaults.standard.integer(forKey: HawkConfig.PLAY_TIME_STEP)
+        return Double(s > 0 ? s : 10)
+    }
+
+    @objc private func skipBackward() { seek(by: -stepSeconds) }
+    @objc private func skipForward() { seek(by: stepSeconds) }
 
     private func seek(by delta: Double) {
         engine.seek(to: engine.currentTime + delta)

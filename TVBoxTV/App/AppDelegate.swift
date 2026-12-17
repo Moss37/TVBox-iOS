@@ -10,6 +10,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         LogManager.setup()
         LogManager.lifecycle(String(describing: Self.self), #function)
+        UIApplication.shared.isIdleTimerDisabled = true
         window = UIWindow(frame: UIScreen.main.bounds)
         window?.overrideUserInterfaceStyle = .dark
 

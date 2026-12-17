@@ -9,6 +9,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         LogManager.setup()
         LogManager.lifecycle(String(describing: Self.self), #function)
+        UIApplication.shared.isIdleTimerDisabled = true
         return true
     }
 
@@ -76,21 +77,31 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        enforceKeepScreenAwake()
         if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
             self.window = appDelegate.attachAndLaunch(in: windowScene)
         }
     }
 
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        enforceKeepScreenAwake()
+        LocalSpiderVMManager.shared.resumeIfSuspended()
+    }
+
     func sceneDidBecomeActive(_ scene: UIScene) {
-        UIApplication.shared.isIdleTimerDisabled = true
+        enforceKeepScreenAwake()
+        LocalSpiderVMManager.shared.resumeIfSuspended()
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
-        UIApplication.shared.isIdleTimerDisabled = false
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        UIApplication.shared.isIdleTimerDisabled = false
         LocalSpiderVMManager.shared.suspendIfRunning()
+    }
+
+    private func enforceKeepScreenAwake() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        UIApplication.shared.isIdleTimerDisabled = true
     }
 }

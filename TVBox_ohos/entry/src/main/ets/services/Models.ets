@@ -46,6 +46,7 @@ export class HawkConfig {
   static readonly PLAY_TIME_STEP: string = 'play_time_step';
   static readonly DOH_URL: string = 'doh_url';
   static readonly SEARCH_VIEW: string = 'search_view';
+  static readonly SEARCH_CONCURRENCY: string = 'search_concurrency';
   static readonly HOME_REC: string = 'home_rec';
   static readonly SPIDER_PROXY_URL: string = 'spider_proxy_url';
   /** 默认 Spider 代理地址（LAN IP，改部署只改这一处）。 */

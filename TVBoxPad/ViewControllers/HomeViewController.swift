@@ -1,12 +1,17 @@
 import UIKit
 import Combine
 
-/// iPad 横屏安卓风首页,四行布局对齐 TVBoxOS 首页截图:
+/// iOS 手机端横屏安卓风首页 —— 对齐 iPad 首页实现(去 tab,单一首页):
 /// ① 顶栏:左侧源名(可下拉切源)+ 右侧实时时钟(yyyy/MM/dd HH:mm,每秒刷新)
 /// ② 分类条:横向滚动纯文字标签(选中=白色粗体,未选中=半透明白 0.6,无胶囊),「主页」置首、选中滚到居中
-/// ③ 导航行:历史 / 直播 / 搜索 / 推送 / 收藏 / 设置(对应 UserFragment 的 tvUserHome 六项),
+/// ③ 导航行:历史 / 直播 / 搜索 / 配置 / 线路 / 推送 / 收藏 / 设置,
 ///    图标在左 + 文字在右,置于 #6C3D3D3D 圆角半透明框内,内容自适应宽度、整体靠左,点击 push 二级页
 /// ④ 节目列表:5 列海报网格,无推荐位/未配置时兜底豆瓣热播榜(sourceEpoch 竞态守卫、目录源下钻、DouDou 元数据走搜索)。
+/// ⑤ 加载上限:任何一轮首页加载最多 30 秒(见「首页加载超时」一节),超时即停 —— 取消请求、
+///    作废在途结果、收起转圈,改挂「首页加载超时」页(重新加载/取消),不留无限转圈的死界面。
+///    失败页的「取消」= 本次加载彻底结束、直接回到首页(见 `failCancelTapped`:连底下那层
+///    「正在加载…」遮罩、看门狗、后台配置加载发来的那条重载通知一并停掉,绝不自动重来)。
+/// 与 iPad 的唯一差异:设置入口用共享的 `SettingsViewController`(iPad 用 PadSettingsViewController)。
 final class HomeViewController: UIViewController {
     private var sorts: [MovieSort.SortData] = [MovieSort.SortData(id: "home", name: "主页")]
     /// 上次应用配置的 api_url:返回首页时若已变化 → 由首页重新加载配置 + 分类
@@ -30,79 +35,75 @@ final class HomeViewController: UIViewController {
         b.contentHorizontalAlignment = .left
         b.setTitle("TVBox", for: .normal)
         b.setTitleColor(.white, for: .normal)
-        b.titleLabel?.font = .systemFont(ofSize: 18, weight: .bold)
-        b.setImage(UIImage(systemName: "chevron.down"), for: .normal)
-        b.tintColor = UIColor.white.withAlphaComponent(0.5)
-        b.semanticContentAttribute = .forceRightToLeft
-        // ⚠️ 别在这里 addTarget:存储属性的初始化闭包里没有实例 self,`self` 会被解析成
-        // `HomeViewController.self`(元类型),点按时等于给类对象发 switchSource → 直接崩。
-        // 事件绑定放到 viewDidLoad 里做。
+        b.titleLabel?.font = .systemFont(ofSize: 19, weight: .bold)
+        b.titleLabel?.lineBreakMode = .byTruncatingTail
         return b
     }()
 
-    /// 右上角实时时钟(对齐安卓首页 SimpleDateFormat("yyyy/MM/dd HH:mm"),每秒刷新)
+    /// 右上角实时时钟（对齐影视仓 `yyyy年MM月dd日 HH:mm:ss`，每秒刷新）
     private let clockLabel: UILabel = {
         let l = UILabel()
         l.textColor = .white
-        l.font = .monospacedDigitSystemFont(ofSize: 22, weight: .regular)
+        l.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
         l.textAlignment = .right
         return l
     }()
 
     private let categoryBar: UICollectionView = {
         let l = UICollectionViewFlowLayout(); l.scrollDirection = .horizontal
-        l.minimumInteritemSpacing = 0; l.minimumLineSpacing = 0
-        l.sectionInset = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        l.minimumInteritemSpacing = 4; l.minimumLineSpacing = 4
+        l.sectionInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: l)
-        // 吸顶那一行,底必须不透明:折叠后列表内容与导航行都要从它底下穿过去,透明会露出海报。
-        cv.backgroundColor = UIColor(hex: "0d0d1a"); cv.showsHorizontalScrollIndicator = false
+        cv.backgroundColor = .clear; cv.showsHorizontalScrollIndicator = false
+        cv.contentInsetAdjustmentBehavior = .never
         cv.register(CategoryPillCell.self, forCellWithReuseIdentifier: "c")
         return cv
     }()
 
-    // ③ 导航行(历史/直播/搜索/推送/收藏/设置):横向滚动 + 靠左排列的圆角框
+    // ③ 导航行(历史/直播/搜索/配置/线路/本地/收藏/推送/设置):对齐影视仓 9 按钮圆角深灰块
     private let navScroll: UIScrollView = {
         let s = UIScrollView()
         s.showsHorizontalScrollIndicator = false
-        // 底同样不透明:这一行藏起来之前,列表要从它底下滑过去。
-        s.backgroundColor = UIColor(hex: "0d0d1a")
+        s.backgroundColor = .clear
+        s.contentInsetAdjustmentBehavior = .never
         return s
     }()
     private let navStack: UIStackView = {
         let s = UIStackView()
         s.axis = .horizontal
-        s.spacing = 16
+        s.spacing = 8
         s.alignment = .center
         return s
     }()
     private let navSpecs: [(icon: String, title: String)] = [
         ("clock.arrow.circlepath", "历史"),
-        ("dot.radiowaves.left.and.right", "直播"),
+        ("play.tv", "直播"),
         ("magnifyingglass", "搜索"),
-        ("slider.horizontal.3", "配置"),    // 配置地址列表管理弹窗
-        ("network", "线路"),                // 多仓线路切换弹窗
-        ("paperplane.fill", "推送"),
-        ("star", "收藏"),
+        ("house", "配置"),
+        ("arrow.triangle.2.circlepath", "线路"),
+        ("folder", "本地"),
+        ("heart", "收藏"),
+        ("bolt.fill", "推送"),
         ("gearshape", "设置"),
     ]
 
     private let collectionView: UICollectionView = {
         let l = UICollectionViewFlowLayout()
-        l.minimumInteritemSpacing = 12; l.minimumLineSpacing = 20
-        // 与手机端一致:bottom 只留呼吸位。原来的 120 是给已删除的底部 TabBar 让位的,
-        // 现在首页底部无任何常驻控件,留着就是尾部一大片空白;home 指示器的 20pt 由
-        // adjustedContentInset 自动补(竖向滚动会并入纵向安全区)。
-        l.sectionInset = UIEdgeInsets(top: 14, left: 14, bottom: 24, right: 14)
+        l.minimumInteritemSpacing = 12; l.minimumLineSpacing = 14
+        l.sectionInset = UIEdgeInsets(top: 10, left: 20, bottom: 20, right: 20)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: l)
         cv.backgroundColor = .clear; cv.register(VodCardCell.self, forCellWithReuseIdentifier: "v")
-        // 与手机端同一处理:关掉指示条的安全区自动补偿,竖向滚动条贴 frame 右边缘。
-        // iPad 横屏左右安全区本来就是 0,这里主要是与手机端保持一致 —— 一旦跑在带 Home 指示器
-        // 之外还有侧边安全区的形态(如 Stage Manager 下的窄窗)也不会把滚动条推到卡片上。
         cv.automaticallyAdjustsScrollIndicatorInsets = false
         return cv
     }()
 
-    private let indicator = UIActivityIndicatorView(style: .large)
+    private let categoryLoadingIndicator: UIActivityIndicatorView = {
+        let v = UIActivityIndicatorView(style: .large)
+        v.color = .white
+        v.hidesWhenStopped = true
+        return v
+    }()
+    private var categoryRequestToken = 0
     private let emptyLabel: UILabel = {
         let l = UILabel(); l.text = "暂无数据\n请在设置中配置接口地址"; l.textColor = .gray
         l.textAlignment = .center; l.numberOfLines = 2; l.font = .systemFont(ofSize: 17)
@@ -116,42 +117,53 @@ final class HomeViewController: UIViewController {
     private var failOverlay: UIView?
     private var startupLoading = false   // 启动时本地有配置 → 全屏 loading;加载出结果(成功/失败)后收起
 
+    /// 首页加载 30 秒上限的状态(详见「首页加载超时」一节):
+    /// 当前在跑的那一轮加载(超时时取消它,底层请求随之中断)、这一轮的序号(防止旧轮收尾时
+    /// 误清新一轮的状态)、看门狗任务、以及看门狗的代际令牌(防误报)。
+    private var homeLoadTask: Task<Void, Never>?
+    private var homeLoadSeq = 0
+    private var homeTimeoutWatchdog: Task<Void, Never>?
+    private var homeTimeoutToken = 0
+    /// 超时失败页上「重新加载」走哪条重试路径(整条配置流程 / 只重试豆瓣热播)。
+    private var timeoutRetryKind: FailKind = .config
+    /// 用户在失败页点过「取消」= 本次加载作罢(见 `failCancelTapped`)。置起来之后:
+    /// 停在首页期间不再被 `.configDidReload` 自动拉起新一轮;但**离开首页再回来**(或换源/重试)
+    /// 算新的意图,`viewWillAppear` 会据此重新加载并复位本标志。
+    private var loadCancelledByUser = false
+
     private let src = SourceService.shared
     private var configObserver: NSObjectProtocol?
+    private var vmStateObserver: NSObjectProtocol?
+    /// 当前是否处于等待内置虚拟机/首页分类加载阶段（用于实时刷新全屏 loading 文案）。
+    private var isAwaitingSortsLoad = false
     private var cancellables = Set<AnyCancellable>()
 
     private var clockTimer: Timer?
     private let clockFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "yyyy/MM/dd HH:mm"   // 对齐安卓首页时钟(无星期)
+        f.dateFormat = "yyyy年MM月dd日 HH:mm:ss"   // 对齐影视仓顶部时钟格式
         return f
     }()
 
-    // MARK: - 折叠顶栏(与手机端同一套手势:上滑收顶栏,分类条吸顶)
+    // MARK: - 顶栏布局（主页三行固定 / 其他分类仅保留分类行悬浮顶边）
 
-    private let headerH: CGFloat = 54
-    private let categoryH: CGFloat = 60
-    private let navH: CGFloat = 74
-    /// 可折叠高度 = 顶栏(源名+时钟) + 导航行(历史/直播/搜索…)。
-    /// 分类条(主页/电影/剧集…)不参与折叠:滑到安全区顶端后吸住,导航行缩到它背后。
-    private var collapsibleH: CGFloat { headerH + navH }
-    /// 列表让给顶栏三段的内容内边距。列表铺满全屏、靠 contentInset 起始于导航行下方,
-    /// 这样折叠时只改三段的 frame,不动列表 frame(改 frame 会触发整网格重排 → 掉帧)。
-    private var listInsetTop: CGFloat { headerH + categoryH + navH }
-    /// 当前折叠量,0…collapsibleH,由列表 contentOffset 驱动。
-    private var collapsed: CGFloat = 0
+    private let headerH: CGFloat = 38
+    private let categoryH: CGFloat = 34
+    private let navH: CGFloat = 54
+    private var isHomeTab: Bool { currentSortId == "home" }
 
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
-        view.backgroundColor = UIColor(hex: "0d0d1a")
+        view.backgroundColor = .black
+        installWallpaperBackground()
 
-        headerBar.backgroundColor = UIColor(hex: "1a1a2e")
+        headerBar.backgroundColor = .clear
         headerBar.addSubview(sourceBtn)
-        sourceBtn.addTarget(self, action: #selector(switchSource), for: .touchUpInside)
+        sourceBtn.isUserInteractionEnabled = false
         headerBar.addSubview(clockLabel)
         categoryBar.delegate = self; categoryBar.dataSource = self
         collectionView.delegate = self; collectionView.dataSource = self
@@ -167,18 +179,37 @@ final class HomeViewController: UIViewController {
 
         // 列表在最底层:顶栏三段要浮在它上面(折叠时内容从三段底下穿过去)。
         // 分类条放最后一个加:它是吸顶那一行,导航行折叠时要缩到它背后被盖住。
-        [collectionView, headerBar, navScroll, categoryBar, indicator, emptyLabel].forEach { view.addSubview($0) }
-        indicator.tintColor = .orange
+        [collectionView, headerBar, navScroll, categoryBar, categoryLoadingIndicator, emptyLabel].forEach { view.addSubview($0) }
         emptyLabel.isHidden = true
         // sorts 初始即含「主页」:先刷新一次分类条,加载过程中主页 pill 一直可见(不隐藏)。
         categoryBar.reloadData()
 
         startClock()
 
-        configObserver = NotificationCenter.default.addObserver(forName: .configDidReload, object: nil, queue: .main) { [weak self] _ in
+        configObserver = NotificationCenter.default.addObserver(forName: .configDidReload, object: nil, queue: .main) { [weak self] note in
+            let switchError = note.userInfo?["error"] as? String
             Task { @MainActor [weak self] in
-                self?.refreshSourceName()
-                await self?.loadSorts()
+                guard let self else { return }
+                self.refreshSourceName()
+                if let err = switchError, !err.isEmpty {
+                    let singleLine = err.replacingOccurrences(of: "\n", with: " · ")
+                    self.showHomeToast("线路加载失败：\(singleLine)")
+                }
+                // 用户刚在失败页点过「取消」:AppDelegate 那条后台配置加载不受首页控制,它结束时
+                // 照样广播这条通知 —— 不拦的话「取消」之后又自动重来一轮(取消应当直接回到首页)。
+                // 想再加载:换源、失败页重试,或离开首页再回来(`viewWillAppear` 会重来一轮)。
+                if self.loadCancelledByUser {
+                    tvboxLog("首页加载", "本次加载已被用户取消,忽略配置重载通知")
+                    self.hideStartupLoading()
+                    return
+                }
+                self.launchHomeLoad(.sorts(reloadHomeRec: true))
+            }
+        }
+        vmStateObserver = NotificationCenter.default.addObserver(forName: .spiderVMStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.switchOverlay != nil, self.isAwaitingSortsLoad else { return }
+                self.updateSwitchOverlayMessage(self.currentSortsLoadingMessage())
             }
         }
         // 切换配置/线路:开始 → 切空分类/内容并挂全屏 loading;结束 → 收 loading(内容由 configDidReload 重载)
@@ -188,6 +219,11 @@ final class HomeViewController: UIViewController {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if switching {
+                        // 用户主动切换新配置/线路：视为全新的加载意图，复位先前的「取消」状态并作废旧任务
+                        loadCancelledByUser = false
+                        homeLoadTask?.cancel()
+                        homeLoadTask = nil
+                        disarmHomeTimeout()
                         // 保留「主页」pill:加载过程中分类条不隐藏(仅清空内容列表)。
                         sorts = [MovieSort.SortData(id: "home", name: "主页")]
                         currentSortId = "home"; currentPage = 1; hasMore = true
@@ -199,7 +235,10 @@ final class HomeViewController: UIViewController {
                         categoryBar.reloadData(); collectionView.reloadData()
                         expandHeader()        // 切配置/线路:顶栏复位,免得停在折叠态
                         hideFailOverlay()
-                        setSwitchOverlay(visible: true)
+                        // 标记进入统一加载期:直到分类加载完成后由 loadSorts 一次性收起带背景遮罩
+                        startupLoading = true
+                        isAwaitingSortsLoad = false
+                        setSwitchOverlay(visible: true, message: "配置拉取中…")
                     } else if !startupLoading {
                         // @Published 订阅在 run loop 上会立刻回放当前值(isSwitchingRepo 初始 false),
                         // 若不加此判,启动刚挂上的全屏 loading 会被这记 false 瞬间撤掉 → 永远看不到 loading。
@@ -212,9 +251,9 @@ final class HomeViewController: UIViewController {
         // 启动:本地有配置 → 直接全屏 loading 加载,加载出结果(成功/失败)由 loadSorts 收起。
         if hasPersistedApiUrl {
             startupLoading = true
-            setSwitchOverlay(visible: true, message: "正在加载…")
+            setSwitchOverlay(visible: true, message: "配置拉取中…")
         }
-        Task { await loadSorts() }
+        launchHomeLoad(.sorts(reloadHomeRec: true))
     }
 
     /// 本地是否已持久化点播配置(启动是否要挂全屏 loading)。
@@ -226,36 +265,77 @@ final class HomeViewController: UIViewController {
 
     /// 收起启动全屏 loading(加载已出结果:成功展示内容 / 失败显示空态或失败页)。
     private func hideStartupLoading() {
+        isAwaitingSortsLoad = false
         guard startupLoading else { return }
         startupLoading = false
         setSwitchOverlay(visible: false)
     }
 
-    /// 全屏切换/启动 loading 遮罩:显示时盖住整个首页,隐藏时移除。
+    /// 根据当前内置虚拟机状态返回首页分类加载阶段的分段文案。
+    private func currentSortsLoadingMessage() -> String {
+        guard LocalSpiderVMManager.currentMode == .embeddedVM else {
+            return "首页分类加载中…"
+        }
+        let vm = LocalSpiderVMManager.shared
+        switch vm.state {
+        case .running:
+            return "首页分类加载中…"
+        case .downloading, .extracting, .booting:
+            return vm.currentStageMessage
+        case .stopped, .suspended:
+            return "内置虚拟机启动中…"
+        case .notInstalled:
+            return "等待内置虚拟机镜像就绪…"
+        case .failed:
+            return "内置虚拟机异常，正在重试…"
+        }
+    }
+
+    /// 仅更新已显示的全屏 loading 文案，不重置看门狗定时器。
+    private func updateSwitchOverlayMessage(_ message: String) {
+        if let label = switchOverlay?.viewWithTag(7) as? UILabel {
+            label.text = message
+        }
+    }
+
+    /// 首页统一白色全屏 loading 遮罩（加载动画与文案在全屏正中央居中对齐）。
     private func setSwitchOverlay(visible: Bool, message: String? = nil) {
         if visible {
+            armHomeTimeout()
             if switchOverlay == nil {
                 let overlay = UIView()
-                overlay.backgroundColor = UIColor(hex: "0d0d1a").withAlphaComponent(0.88)
-                // 遮罩可能在 0×0 时加入;autoresizing 跟随父视图撑大(与 Mac 同款修法,不依赖 viewDidLayoutSubviews)。
+                overlay.backgroundColor = UIColor.black.withAlphaComponent(0.88)
                 overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+                let stack = UIStackView()
+                stack.axis = .vertical
+                stack.alignment = .center
+                stack.spacing = 12
+                stack.translatesAutoresizingMaskIntoConstraints = false
+                overlay.addSubview(stack)
+
                 let spin = UIActivityIndicatorView(style: .large)
-                spin.color = .orange
+                spin.color = .white
                 spin.startAnimating()
+
                 let label = UILabel()
                 label.text = message ?? "正在切换配置…"
                 label.textColor = .white
-                label.font = .systemFont(ofSize: 16)
+                label.font = .systemFont(ofSize: 15.5, weight: .medium)
+                label.textAlignment = .center
+                label.numberOfLines = 0
                 label.tag = 7
-                overlay.addSubview(spin); overlay.addSubview(label)
-                spin.translatesAutoresizingMaskIntoConstraints = false
-                label.translatesAutoresizingMaskIntoConstraints = false
+
+                stack.addArrangedSubview(spin)
+                stack.addArrangedSubview(label)
+
                 NSLayoutConstraint.activate([
-                    spin.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-                    spin.centerYAnchor.constraint(equalTo: overlay.centerYAnchor, constant: -14),
-                    label.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-                    label.topAnchor.constraint(equalTo: spin.bottomAnchor, constant: 12),
+                    stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                    stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+                    stack.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 24),
+                    stack.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -24),
                 ])
+
                 overlay.frame = view.bounds
                 view.addSubview(overlay)
                 switchOverlay = overlay
@@ -265,9 +345,122 @@ final class HomeViewController: UIViewController {
                 view.bringSubviewToFront(o)
             }
         } else {
+            disarmHomeTimeout()
             switchOverlay?.removeFromSuperview()
             switchOverlay = nil
         }
+    }
+
+    // MARK: - 首页加载超时(30 秒上限)
+
+    /// 首页加载的墙钟上限(秒):**一轮**加载(配置 → 分类 → 首页推荐内容)最多等这么久,
+    /// 到点仍没出结果就停止本次加载 —— 见 `homeLoadDidTimeout`。
+    ///
+    /// 为什么在这一层还要再罩一道:`ApiConfig.loadConfigs` 与 `SourceService.getSort` 各自
+    /// 已有 30 秒的**请求级**上限,但一轮首页加载会串起「配置 + 分类 + 豆瓣热播」好几个请求,
+    /// 叠起来能等一两分钟;而且启动时若配置迟迟不出结果,首页是在等 `configDidReload` 通知,
+    /// 压根没有任务在跑 —— 这种「转着圈但没人负责收场」的情况只有看门狗能兜住。
+    private static let homeLoadBudget: TimeInterval = 60
+    private static let vmBootHomeLoadBudget: TimeInterval = 300
+
+    private var activeHomeLoadBudget: TimeInterval {
+        if LocalSpiderVMManager.currentMode == .embeddedVM,
+           !LocalSpiderVMManager.shared.state.isRunning {
+            return Self.vmBootHomeLoadBudget
+        }
+        return Self.homeLoadBudget
+    }
+
+    /// 一轮首页加载要跑的流程。集中成枚举、而不是各处 `Task { await … }`:
+    /// 这样每条加载路径都必然经过 `launchHomeLoad`,不会漏挂上限。
+    private enum HomeLoadKind {
+        case sorts(reloadHomeRec: Bool)   // 启动 / 配置重载通知 / 分类失败重试
+        case configReload                 // 返回首页发现配置变了、配置加载失败后重试
+        case switchSource(SourceBean)     // 顶栏切数据源
+        case douban(epoch: Int)           // 失败页「重新加载」重试豆瓣热播
+    }
+
+    /// 开一轮带上限的首页加载。**所有会让首页转圈的加载都从这里进**,不要再直接
+    /// `Task { await loadSorts() }` —— 那样就绕过了 30 秒上限。
+    private func launchHomeLoad(_ kind: HomeLoadKind) {
+        homeLoadTask?.cancel()   // 同一时刻只留一轮在跑(新一轮开始 = 旧一轮作废)
+        loadCancelledByUser = false   // 又要加载了 → 上一次「取消」作罢的状态清掉
+        switch kind {
+        case .douban: timeoutRetryKind = .douban
+        default: timeoutRetryKind = .config
+        }
+        armHomeTimeout()
+        homeLoadSeq += 1
+        let seq = homeLoadSeq
+        homeLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            switch kind {
+            case .sorts(let reloadHomeRec): await self.loadSorts(reloadHomeRec: reloadHomeRec)
+            case .configReload: await self.reloadForConfigChange()
+            case .switchSource(let s): await self.switchHomeSource(s)
+            case .douban(let epoch): await self.loadDoubanFallback(epoch: epoch)
+            }
+            self.homeLoadFinished(seq)
+        }
+    }
+
+    /// 一轮加载跑完(成功/失败/被取消都算)。两个细节:
+    /// ① `seq` 守卫 —— 被取消的旧轮稍后才恢复执行时,不能把新一轮的任务句柄/看门狗清掉;
+    /// ② **只有界面上已经不转圈了才撤看门狗** —— 启动时配置尚未出结果,`loadSorts` 会早退
+    ///    但全屏 loading 仍挂着(等 `configDidReload` 再来一轮),那种情况必须让看门狗接着守,
+    ///    否则又回到「转圈挂死」。
+    private func homeLoadFinished(_ seq: Int) {
+        guard seq == homeLoadSeq else { return }
+        homeLoadTask = nil
+        if switchOverlay == nil { disarmHomeTimeout() }
+    }
+
+    /// 起(重起)看门狗:从现在起算 `homeLoadBudget` 秒。每个加载阶段开始时调一次;
+    /// 用户主动重试也重新计时(重试是新的一次加载,不该继承上一次已耗掉的时间)。
+    private func armHomeTimeout() {
+        homeTimeoutToken += 1
+        let token = homeTimeoutToken
+        let budget = activeHomeLoadBudget
+        let ns = UInt64(budget * 1_000_000_000)
+        homeTimeoutWatchdog?.cancel()
+        homeTimeoutWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled, let self, token == self.homeTimeoutToken else { return }
+            self.homeLoadDidTimeout(budget: budget)
+        }
+    }
+
+    /// 撤看门狗。**有加载在跑时不撤** —— 撤遮罩 ≠ 加载结束:
+    /// 比如没配置地址时启动,`isSwitchingRepo` 的初值回放会立刻撤掉遮罩,
+    /// 若那时就把看门狗撤了,这一轮豆瓣热播卡住就再也没人收场。真正的收尾在 `homeLoadFinished`。
+    private func disarmHomeTimeout() {
+        guard homeLoadTask == nil else { return }
+        homeTimeoutWatchdog?.cancel()
+        homeTimeoutWatchdog = nil
+    }
+
+    /// 超时收尾,即「限时 30 秒、超时停止」的停止动作:
+    /// ① `sourceEpoch += 1` 作废在途结果(各分支都有 `epoch == sourceEpoch` 守卫,晚到的数据不会再改界面);
+    /// ② 取消这一轮任务 —— `URLSession` 响应任务取消,底层请求随即断开,不在后台继续占连接;
+    /// ③ 收起全屏 loading / 停小转圈 / 解开分页锁,界面回到可操作状态;
+    /// ④ 改挂「首页加载超时」失败页,留「重新加载 / 取消」两个出口(取消后已有列表照旧可用)。
+    private func homeLoadDidTimeout(budget: TimeInterval = homeLoadBudget) {
+        let sec = Int(budget)
+        tvboxLog("首页加载超时", "\(sec) 秒未完成,已停止本次加载")
+        Task { await LocalSpiderVMManager.shared.dumpGuestWorkerLogs(reason: "首页超时") }
+        sourceEpoch += 1
+        homeLoadTask?.cancel()
+        homeLoadTask = nil
+        disarmHomeTimeout()
+        isLoading = false
+        // 配置这一轮也算「已出结果」(等不下去了),否则下一轮 loadSorts 会以为配置还在加载而不收 loading。
+        ApiConfig.shared.configDidLoad = true
+        // 不用 hideStartupLoading():切线路的遮罩由 isSwitchingRepo 驱动、不带 startupLoading 标记,
+        // 那条路超时时也得把遮罩撤掉,否则失败页底下压着一层转圈。
+        startupLoading = false
+        setSwitchOverlay(visible: false)
+        showFailOverlay(message: "已超过 \(sec) 秒仍未加载完成,已停止本次加载。\n请检查网络或配置地址后重试。",
+                        title: "首页加载超时", kind: timeoutRetryKind)
     }
 
     /// 首页始终隐藏系统导航栏(顶栏由自绘 headerBar 承担);推送二级页时按需恢复。
@@ -275,15 +468,17 @@ final class HomeViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
-        // 返回首页时若需要重载配置:①地址已变化;②地址没变但配置还没加载出来(homeSource 空 = 前次失败/未加载)。
+        // 返回首页时若需要重载配置:①地址已变化;②地址没变但配置还没加载出来(homeSource 空 = 前次失败/未加载);
+        // ③上一轮被用户在失败页取消掉了 —— 离开首页再回来算新的意图,给它一次新的加载机会
+        //   (取消后停在首页期间不自动重来,那条路在 `.configDidReload` 观察者里被拦下)。
         // 设置页只保存地址,加载由首页在此显式驱动(不依赖 configDidReload 通知时序)。
         let cur = UserDefaults.standard.string(forKey: "api_url") ?? ""
         let curLive = UserDefaults.standard.string(forKey: "live_api_url") ?? ""
         let configNotLoaded = !cur.isEmpty && ApiConfig.shared.homeSourceBean == nil && !startupLoading
-        guard cur != appliedConfigURL || curLive != appliedLiveURL || configNotLoaded else { return }
+        guard cur != appliedConfigURL || curLive != appliedLiveURL || configNotLoaded || loadCancelledByUser else { return }
         appliedConfigURL = cur
         appliedLiveURL = curLive
-        Task { await reloadForConfigChange() }
+        launchHomeLoad(.configReload)   // 内部会把 loadCancelledByUser 复位
     }
 
     /// 返回首页时配置需要(重新)加载:先加载配置(重复加载同地址幂等),成功再重载首页分类;
@@ -294,13 +489,16 @@ final class HomeViewController: UIViewController {
         let cur = UserDefaults.standard.string(forKey: "api_url") ?? ""
         sourceEpoch += 1
         startupLoading = true
-        setSwitchOverlay(visible: true, message: "正在加载…")
+        isAwaitingSortsLoad = false
+        setSwitchOverlay(visible: true, message: "配置拉取中…")
         if !cur.isEmpty {
             let live = UserDefaults.standard.string(forKey: "live_api_url") ?? ""
             let resolvedLive = live.isEmpty ? cur : live
             do {
                 try await ApiConfig.shared.loadConfigs(vodApiUrl: cur, liveApiUrl: resolvedLive)
             } catch {
+                // 被 30 秒看门狗取消:超时页已经挂上了,别再用「配置加载失败(cancelled)」把它盖掉。
+                guard !Task.isCancelled else { return }
                 // 失败:标 configDidLoad 走失败页,不让 loading 挂死;不清空已有列表。
                 ApiConfig.shared.configDidLoad = true
                 hideStartupLoading()
@@ -315,82 +513,79 @@ final class HomeViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let top = view.safeAreaInsets.top
         let W = view.bounds.width
 
         layoutHeaderStack()
-
-        // 列表铺满安全区顶端以下的全部空间,顶部三段的高度用 contentInset 让出来。
-        // 展开态观感与旧版一致(首行仍在导航行下方 14pt),但折叠时不需要改列表 frame。
-        collectionView.frame = CGRect(x: 0, y: top, width: W, height: view.bounds.height - top)
-        if collectionView.contentInset.top != listInsetTop {
-            // 首次/旋转后设内边距:同时把 offset 顶到内容起点,否则列表会停在被内边距顶出的空白处。
-            collectionView.contentInset.top = listInsetTop
-            collectionView.verticalScrollIndicatorInsets.top = listInsetTop
-            collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
-        }
 
         let lay = collectionView.collectionViewLayout as! UICollectionViewFlowLayout
         lay.itemSize = gridItemSize()
 
-        indicator.center = view.center
-        emptyLabel.frame = CGRect(x: 40, y: view.bounds.midY - 30, width: W - 80, height: 60)
+        categoryLoadingIndicator.center = collectionView.center
+        emptyLabel.frame = CGRect(x: 40, y: collectionView.frame.midY - 30, width: W - 80, height: 60)
         switchOverlay?.frame = view.bounds
         failOverlay?.frame = view.bounds
     }
 
-    /// 顶栏三段的定位:整体按 `collapsed` 上移。分类条移到安全区顶端即停(吸顶),
-    /// 顶栏先滑出屏幕,导航行随后缩进分类条背后并同步渐隐。
-    /// 单独抽出来是因为滑动时每帧都要调,不能走 `setNeedsLayout` —— 那会连带重排整个网格。
+    /// 对齐影视仓顶栏布局：
+    /// - 主页：标题行、分类行、导航行三行固定不动，仅下方列表独立滚动；
+    /// - 其他分类：隐藏标题行与导航行，仅保留分类行悬浮最顶边，下方列表紧接其下独立滚动。
     private func layoutHeaderStack() {
         let top = view.safeAreaInsets.top
+        let side = max(20, max(view.safeAreaInsets.left, view.safeAreaInsets.right))
         let W = view.bounds.width
-        let dy = collapsed
+        let H = view.bounds.height
 
-        headerBar.frame = CGRect(x: 0, y: top - dy, width: W, height: headerH)
-        sourceBtn.frame = CGRect(x: 16, y: 9, width: min(320, W - 32 - 240), height: 36)
-        clockLabel.frame = CGRect(x: W - 16 - 240, y: 7, width: 240, height: 40)
+        headerBar.frame = CGRect(x: 0, y: top, width: W, height: headerH)
+        let clockW: CGFloat = 220
+        sourceBtn.frame = CGRect(x: side, y: 4, width: max(120, W - side * 2 - clockW - 12), height: headerH - 8)
+        clockLabel.frame = CGRect(x: W - side - clockW, y: 4, width: clockW, height: headerH - 8)
 
-        // 分类条:跟着顶栏上移,顶到安全区顶端就吸住不再动。
-        categoryBar.frame = CGRect(x: 0, y: max(top, top + headerH - dy), width: W, height: categoryH)
+        let showFullHeader = isHomeTab
+        headerBar.isHidden = !showFullHeader
+        headerBar.alpha = showFullHeader ? 1 : 0
+        navScroll.isHidden = !showFullHeader
+        navScroll.alpha = showFullHeader ? 1 : 0
 
-        // 导航行:靠左排列,自适应宽度,超宽则横向滚动。始终按完整 dy 平移,于是 dy 走满
-        // collapsibleH 时它的底边正好退到分类条底边(top + categoryH),整条缩在分类条背后。
-        navScroll.frame = CGRect(x: 0, y: top + headerH + categoryH - dy, width: W, height: navH)
+        if showFullHeader {
+            categoryBar.frame = CGRect(x: 0, y: top + headerH, width: W, height: categoryH)
+            navScroll.frame = CGRect(x: 0, y: top + headerH + categoryH, width: W, height: navH)
+        } else {
+            categoryBar.frame = CGRect(x: 0, y: top + 6, width: W, height: categoryH)
+            navScroll.frame = CGRect(x: 0, y: top + 6 + categoryH, width: W, height: navH)
+        }
+
+        if let catLay = categoryBar.collectionViewLayout as? UICollectionViewFlowLayout,
+           catLay.sectionInset.left != side {
+            catLay.sectionInset = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
+            catLay.invalidateLayout()
+        }
+
         let chipsW = navStack.arrangedSubviews.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width }
         let spacingW = CGFloat(max(0, navStack.arrangedSubviews.count - 1)) * navStack.spacing
         let stackW = chipsW + spacingW
-        let chipH: CGFloat = 52
-        navStack.frame = CGRect(x: 16, y: (navH - chipH) / 2, width: stackW, height: chipH)
-        navScroll.contentSize = CGSize(width: 16 + stackW + 16, height: navH)
+        let chipH: CGFloat = 42
+        navStack.frame = CGRect(x: side, y: (navH - chipH) / 2, width: stackW, height: chipH)
+        navScroll.contentSize = CGSize(width: side + stackW + side, height: navH)
 
-        // 渐隐分两段:顶栏在前 headerH 里隐掉,导航行在分类条吸顶之后的 navH 里隐掉。
-        // alpha 归零后 UIKit 也不再把点击派发给它们,藏起来的导航按钮不会被误触。
-        headerBar.alpha = 1 - min(1, max(0, dy / headerH))
-        navScroll.alpha = 1 - min(1, max(0, (dy - headerH) / navH))
+        let listTop = showFullHeader ? navScroll.frame.maxY : (categoryBar.frame.maxY + 4)
+        let newListFrame = CGRect(x: 0, y: listTop, width: W, height: max(0, H - listTop))
+        if collectionView.frame != newListFrame {
+            collectionView.frame = newListFrame
+        }
+        collectionView.clipsToBounds = true
+
+        if let gridLay = collectionView.collectionViewLayout as? UICollectionViewFlowLayout,
+           gridLay.sectionInset.left != side {
+            gridLay.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+        }
+
+        categoryLoadingIndicator.center = collectionView.center
     }
 
-    /// 顶栏复位展开 + 列表回到内容起点。换分类/换源后列表内容重建,
-    /// 若还停在折叠态而新内容又不够长,顶栏就再也滑不回来了。
+    /// 切换分类或换源后刷新顶栏显隐状态并将列表滚回顶部。
     private func expandHeader() {
-        collapsed = 0
         layoutHeaderStack()
-        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
-    }
-
-    /// 列表上滑 → 顶栏跟手上移直至移出屏幕;分类条(主页那一行)到顶端后吸住,
-    /// 导航行(历史/直播那一行)继续上移、缩进分类条背后并渐隐,列表内容从吸顶行底下滑过。
-    /// 下拉回到顶部时原样降回来。折叠量完全跟随 contentOffset,不做惯性/吸附动画(跟手最直观)。
-    func scrollViewDidScroll(_ sv: UIScrollView) {
-        // 分类条与导航行也是 UIScrollView,它们的横向滚动不能触发折叠。
-        guard sv === collectionView else { return }
-        // 用 adjustedContentInset 而不是 listInsetTop:automatic 模式下系统还会叠加安全区,
-        // 写死数值会让折叠起点偏移。
-        let y = sv.contentOffset.y + sv.adjustedContentInset.top
-        let c = min(max(0, y), collapsibleH)
-        guard abs(c - collapsed) > 0.5 else { return }   // 亚像素抖动不重排
-        collapsed = c
-        layoutHeaderStack()
+        collectionView.setContentOffset(.zero, animated: false)
     }
 
     override var prefersStatusBarHidden: Bool { true }
@@ -400,6 +595,9 @@ final class HomeViewController: UIViewController {
         LogManager.lifecycle(String(describing: Self.self), #function)
         clockTimer?.invalidate()
         if let o = configObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = vmStateObserver { NotificationCenter.default.removeObserver(o) }
+        homeLoadTask?.cancel()          // 页面销毁:在跑的加载与看门狗一并停掉
+        homeTimeoutWatchdog?.cancel()
     }
 
     // MARK: - 时钟
@@ -421,19 +619,15 @@ final class HomeViewController: UIViewController {
 
     @objc private func navTapped(_ sender: UIButton) {
         switch sender.tag {
-        case 0: pushWithBar(HistoryViewController())          // 历史(需系统导航栏标题)
-        case 1: navigationController?.pushViewController(LiveViewController(), animated: true)   // 直播(自管导航栏)
-        case 2: navigationController?.pushViewController(SearchViewController(), animated: true) // 搜索(自管导航栏)
-        case 3: showConfigManage()                            // 配置:api_history 地址列表管理弹窗
-        case 4: showRoutePicker()                             // 线路:多仓 name 列表,选中切换
-        case 5:                                                // 推送(安卓 PushActivity 网页推送,iPad 版未接入)
-            let alert = UIAlertController(title: "网页推送",
-                                         message: "电视盒子的「推送」是在网关网页里把链接推送到设备上播放的玩法;iPad 版暂未接入。",
-                                         preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "知道了", style: .default))
-            present(alert, animated: true)
-        case 6: pushWithBar(FavoritesViewController())        // 收藏(需系统导航栏标题)
-        case 7: pushWithBar(PadSettingsViewController())      // 设置(iPad 专用页,安卓风分组;需系统导航栏标题)
+        case 0: navigationController?.pushViewController(HistoryViewController(), animated: true)     // 历史
+        case 1: navigationController?.pushViewController(LiveViewController(), animated: true)        // 直播
+        case 2: navigationController?.pushViewController(SearchViewController(), animated: true)      // 搜索
+        case 3: showConfigManage()                                                                    // 配置
+        case 4: showRoutePicker()                                                                     // 线路
+        case 5: navigationController?.pushViewController(DriveViewController(), animated: true)       // 本地（存储空间）
+        case 6: navigationController?.pushViewController(FavoritesViewController(), animated: true)   // 收藏
+        case 7: navigationController?.pushViewController(PushViewController(), animated: true)        // 推送
+        case 8: navigationController?.pushViewController(SettingsViewController(), animated: true)    // 设置
         default: break
         }
     }
@@ -447,47 +641,37 @@ final class HomeViewController: UIViewController {
 
     // MARK: - 配置 / 线路 弹窗
 
-    /// 配置:api_history 地址列表管理(formSheet 弹窗,列表 + 底部输入添加 + 滑动删除)。
+    /// 配置：影视仓居中白色圆角浮层弹窗（左侧二维码 + 右侧仓库列表与删除按钮 + 底部名字/链接输入）。
     private func showConfigManage() {
-        let nav = UINavigationController(rootViewController: ConfigManageViewController())
-        nav.modalPresentationStyle = .formSheet
-        present(nav, animated: true)
+        present(ConfigManageViewController(), animated: true)
     }
 
-    /// 线路:当前多仓展开的 名称+链接 列表,点行即切到哪条(保留线路列表,可来回切)。
+    /// 线路：影视仓居中白色圆角浮层弹窗（当前仓库展开的线路列表，选中项亮蓝+橙色对勾）。
     private func showRoutePicker() {
         let hasAny = !ApiConfig.shared.multiRepoList.isEmpty
             || (UserDefaults.standard.string(forKey: HawkConfig.API_URL)?.isEmpty == false)
         guard hasAny else {
             let a = UIAlertController(title: "线路",
-                                      message: "暂无线路\n请先在 设置 里配置点播接口(支持多仓地址)",
+                                      message: "暂无线路\n请先点击「配置」添加点播仓库地址",
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "知道了", style: .default))
             present(a, animated: true)
             return
         }
-        let nav = UINavigationController(rootViewController: RouteManageViewController())
-        nav.modalPresentationStyle = .formSheet
-        present(nav, animated: true)
+        present(RouteManageViewController(), animated: true)
     }
 
     // MARK: - Data
 
     private func videos() -> [Movie.Video] { currentSortId == "home" ? homeVideos : categoryVideos }
 
-    /// 海报网格尺寸:按目标卡宽(`PadMetrics.posterTargetWidth`)自适应列数。
-    ///
-    /// 原来写死 `/5`(对齐安卓 TVBoxOS `isBaseOnWidth() ? 5 : 6`),但安卓那个 5 列是按
-    /// ~1280dp 的电视屏调的;iPad 11" 全屏横屏 1194pt 下 5 列会得到 223×391pt 的巨型卡片,
-    /// 一屏只剩两行。改为按宽度算列数(11" → 6 列,12.9" → 7 列),列数夹在 5–8 之间。
+    /// 5 列海报网格尺寸（对齐影视仓 423:554 ≈ 1:1.31 比例）
     private func gridItemSize() -> CGSize {
         let lay = collectionView.collectionViewLayout as! UICollectionViewFlowLayout
-        let avail = collectionView.bounds.width - lay.sectionInset.left - lay.sectionInset.right
-        let grid = PadMetrics.grid(availableWidth: avail,
-                                   spacing: lay.minimumInteritemSpacing,
-                                   targetWidth: PadMetrics.posterTargetWidth,
-                                   minColumns: 5, maxColumns: 8)
-        return CGSize(width: grid.itemWidth, height: grid.itemWidth * 1.75)
+        let width = collectionView.bounds.width - lay.sectionInset.left - lay.sectionInset.right
+                    - 4 * lay.minimumInteritemSpacing
+        let w = floor(max(60, width / 5))
+        return CGSize(width: w, height: floor(w * 1.31))
     }
 
     func refreshSourceName() {
@@ -504,44 +688,44 @@ final class HomeViewController: UIViewController {
             guard !sources.isEmpty else {
                 let alert = UIAlertController(title: nil, message: "暂无可用数据源\n请先配置接口地址", preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "去设置", style: .default) { [weak self] _ in
-                    self?.pushWithBar(PadSettingsViewController())
+                    self?.pushWithBar(SettingsViewController())
                 })
                 alert.addAction(UIAlertAction(title: "取消", style: .cancel))
                 present(alert, animated: true)
                 return
             }
-            let alert = UIAlertController(title: "选择数据源", message: nil, preferredStyle: .actionSheet)
-            alert.popoverPresentationController?.sourceView = sourceBtn
-            alert.popoverPresentationController?.sourceRect = sourceBtn.bounds
             let currentKey = await ApiConfig.shared.homeSourceBean?.key
-            for s in sources {
-                let marked = s.key == currentKey ? " ✓" : ""
-                alert.addAction(UIAlertAction(title: "\(s.name) [\(s.typeDesc)]\(marked)", style: .default) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        // 切源:全局 loading(与切换配置同款全屏遮罩);主页豆瓣列表保持不变
-                        // (不清空 homeVideos、loadSorts 不重拉推荐内容,只有分类条换成新源的)。
-                        self.startupLoading = true
-                        self.setSwitchOverlay(visible: true, message: "正在切换数据源…")
-                        await ApiConfig.shared.setHomeSource(s)
-                        self.refreshSourceName()
-                        self.sourceEpoch += 1
-                        self.hideFailOverlay()
-                        self.sorts = [MovieSort.SortData(id: "home", name: "主页")]
-                        self.categoryVideos = []
-                        self.currentSortId = "home"; self.currentPage = 1
-                        self.hasMore = true; self.isLoading = false
-                        self.collectionView.reloadData(); self.categoryBar.reloadData()
-                        self.expandHeader()   // 换源:列表换新内容,顶栏复位
-                        tvboxLog("切换数据源", s.name)
-                        await self.loadSorts(reloadHomeRec: false)
-                        self.hideStartupLoading()   // 兜底:loadSorts 因 epoch 竞态早退时也保证收起遮罩
-                    }
-                })
+            await MainActor.run {
+                let picker = HomeSourcePickerDialog(sources: sources, currentKey: currentKey) { [weak self] selected in
+                    self?.launchHomeLoad(.switchSource(selected))
+                }
+                present(picker, animated: false)
             }
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            present(alert, animated: true)
         }
+    }
+
+    /// 切数据源(整轮受 30 秒上限约束,入口是 `launchHomeLoad(.switchSource:)`):
+    /// 全局 loading(与切换配置同款全屏遮罩);主页豆瓣列表保持不变
+    /// (不清空 homeVideos、loadSorts 不重拉推荐内容,只有分类条换成新源的)。
+    @MainActor
+    private func switchHomeSource(_ s: SourceBean) async {
+        startupLoading = true
+        setSwitchOverlay(visible: true, message: "正在切换数据源…")
+        await ApiConfig.shared.setHomeSource(s)
+        refreshSourceName()
+        sourceEpoch += 1
+        hideFailOverlay()
+        sorts = [MovieSort.SortData(id: "home", name: "主页")]
+        categoryVideos = []
+        currentSortId = "home"; currentPage = 1
+        hasMore = true; isLoading = false
+        categoryRequestToken += 1
+        categoryLoadingIndicator.stopAnimating()
+        collectionView.reloadData(); categoryBar.reloadData()
+        expandHeader()   // 换源:列表换新内容,顶栏复位
+        tvboxLog("切换数据源", s.name)
+        await loadSorts(reloadHomeRec: false)
+        hideStartupLoading()   // 兜底:loadSorts 因 epoch 竞态早退时也保证收起遮罩
     }
 
     /// reloadHomeRec=false:切源专用 —— 只更新分类条,不重拉/不清空首页推荐内容(主页豆瓣列表保持不变)。
@@ -570,11 +754,21 @@ final class HomeViewController: UIViewController {
             // 启动 loading:配置加载已出结果(成功则此处不会走到)才收起,避免配置仍在加载时提前闪空态
             await MainActor.run {
                 if configWasLoaded { hideStartupLoading() }
-                indicator.stopAnimating()
             }
             return
         }
-        await MainActor.run { indicator.startAnimating(); emptyLabel.isHidden = true }
+        await MainActor.run {
+            emptyLabel.isHidden = true
+            isAwaitingSortsLoad = true
+            let stageMsg = currentSortsLoadingMessage()
+            // 统一使用带深色背景的白色 loading 遮罩，直到分类加载完成再收起
+            if switchOverlay == nil {
+                startupLoading = true
+                setSwitchOverlay(visible: true, message: stageMsg)
+            } else {
+                updateSwitchOverlayMessage(stageMsg)
+            }
+        }
         do {
             let r = try await src.getSort(srcBean)
             guard epoch == sourceEpoch else { return }
@@ -589,8 +783,11 @@ final class HomeViewController: UIViewController {
             // 首页推荐内容源(对齐安卓 HOME_REC:0 豆瓣热播 / 1 站点推荐 / 2 观看历史)
             // 切源(reloadHomeRec=false)时不重拉:主页豆瓣列表保持不变。
             if reloadHomeRec { await loadHomeRecommendation(sourceHome: r.homeVideos, epoch: epoch) }
-            await MainActor.run { hideStartupLoading(); indicator.stopAnimating() }
+            await MainActor.run { hideStartupLoading() }
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as NSError).code == NSURLErrorCancelled {
+                return
+            }
             guard epoch == sourceEpoch else { return }
             // 拉取失败按 HOME_REC 处理(豆瓣→热播榜,站点推荐→空,历史→观看历史),避免白屏;确保「主页」分类存在
             await MainActor.run {
@@ -601,7 +798,7 @@ final class HomeViewController: UIViewController {
                 }
             }
             if reloadHomeRec { await loadHomeRecommendation(sourceHome: [], epoch: epoch) }
-            await MainActor.run { hideStartupLoading(); indicator.stopAnimating() }
+            await MainActor.run { hideStartupLoading() }
         }
     }
 
@@ -617,6 +814,9 @@ final class HomeViewController: UIViewController {
                 hideFailOverlay()
             }
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as NSError).code == NSURLErrorCancelled {
+                return
+            }
             guard epoch == sourceEpoch else { return }
             await MainActor.run {
                 showFailOverlay(message: error.localizedDescription)
@@ -632,7 +832,8 @@ final class HomeViewController: UIViewController {
     private var currentFailKind: FailKind = .douban
 
     /// 显示失败页(全屏遮罩,与切换 loading 同款):失败提示 + 重新加载/取消。
-    /// 取消 → 撤掉遮罩回到主页(已有列表不清空);重新加载 → 切到 loading 态重试。
+    /// 取消 → 本次加载彻底结束、回到首页(细节见 `failCancelTapped`,已有列表不清空);
+    /// 重新加载 → 切到 loading 态重试(重新计 30 秒)。
     private func showFailOverlay(message: String, title: String = "豆瓣热播加载失败", kind: FailKind = .douban) {
         currentFailKind = kind
         if failOverlay == nil {
@@ -640,7 +841,7 @@ final class HomeViewController: UIViewController {
             overlay.backgroundColor = UIColor(hex: "0d0d1a").withAlphaComponent(0.92)
 
             let spin = UIActivityIndicatorView(style: .large)
-            spin.color = .orange
+            spin.color = .white
             spin.tag = 1   // loading 态:spin
 
             let loadingLabel = UILabel()
@@ -726,25 +927,88 @@ final class HomeViewController: UIViewController {
         failOverlay = nil
     }
 
-    /// 重新加载:失败页切到 loading 态再重试;成功 → 收起,失败 → 回到失败态(新错误)。
-    @objc private func failReloadTapped() {
-        guard let overlay = failOverlay else { return }
-        setFailMode(overlay: overlay, loading: true)
-        let epoch = sourceEpoch
-        Task { @MainActor [weak self] in
-            switch self?.currentFailKind {
-            case .config: await self?.reloadForConfigChange()     // 配置加载失败 → 整条配置加载流程重跑
-            default: await self?.loadDoubanFallback(epoch: epoch)
+    private func showHomeToast(_ text: String) {
+        let tag = 98765
+        view.viewWithTag(tag)?.removeFromSuperview()
+
+        let container = UIView()
+        container.tag = tag
+        container.backgroundColor = UIColor(white: 0.12, alpha: 0.94)
+        container.layer.cornerRadius = 10
+        container.layer.borderWidth = 1
+        container.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.alpha = 0
+
+        let label = UILabel()
+        label.text = text
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 13.5, weight: .medium)
+        label.numberOfLines = 3
+        label.textAlignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        view.addSubview(container)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            container.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            container.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -28),
+            container.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.8),
+        ])
+
+        UIView.animate(withDuration: 0.2) { container.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+            UIView.animate(withDuration: 0.25, animations: { container.alpha = 0 }) { _ in
+                container.removeFromSuperview()
             }
         }
     }
 
+    /// 重新加载:失败页切到 loading 态再重试;成功 → 收起,失败 → 回到失败态(新错误)。
+    /// 重试同样受 30 秒上限约束(`launchHomeLoad` 会重新起看门狗)。
+    @objc private func failReloadTapped() {
+        guard let overlay = failOverlay else { return }
+        setFailMode(overlay: overlay, loading: true)
+        switch currentFailKind {
+        case .config: launchHomeLoad(.configReload)          // 配置加载失败/超时 → 整条配置加载流程重跑
+        case .douban: launchHomeLoad(.douban(epoch: sourceEpoch))
+        }
+    }
+
+    /// 「取消」= **本次首页加载彻底结束,直接回到首页**,不再自动重来。
+    /// 光 `hideFailOverlay()` 是不够的,那样看起来就是「点了取消又重新加载」——三件事都得做:
+    /// ① 撤掉压在失败页**底下**的「正在加载…」全屏遮罩 —— 启动时配置还没出结果,`loadSorts` 是
+    ///    故意不收这层遮罩的(留给 `configDidReload` 那轮收),失败页只是盖在它上面;
+    ///    只撤失败页,取消后立刻又是满屏转圈。
+    /// ② 停掉这一轮任务与看门狗 —— 否则 30 秒到点还会再弹一次「首页加载超时」。
+    /// ③ 拦住后面的 `.configDidReload` —— 后台那条配置加载(AppDelegate)不受首页控制,它结束时
+    ///    (成功、失败都会)广播这条通知,不拦就会在用户取消后自动再跑一轮。
+    /// 取消后不清空已有列表;列表本来就空则显示「暂无数据」提示,而不是一片黑。
+    /// 想再加载有三条路:换源、失败页「重新加载」、离开首页再回来(见 `viewWillAppear`)。
     @objc private func failCancelTapped() {
+        tvboxLog("首页加载", "用户取消本次加载")
+        loadCancelledByUser = true            // 停在首页期间不再被通知拉起新一轮
+        sourceEpoch += 1                      // 作废在途结果(晚到的数据不再改界面)
+        homeLoadTask?.cancel()
+        homeLoadTask = nil
+        disarmHomeTimeout()                   // 必须在 homeLoadTask 置 nil 之后(它有 task==nil 守卫)
+        isLoading = false
+        // 「不等了」:否则下一轮 loadSorts 会以为配置仍在加载而不收遮罩。
+        ApiConfig.shared.configDidLoad = true
+        startupLoading = false
+        setSwitchOverlay(visible: false)
         hideFailOverlay()
+        Task { @MainActor [weak self] in await self?.refreshEmptyState() }
     }
 
     /// 切换失败页的 loading/failure 两态:loading = spin + 加载文案;failure = 标题/详情 + 按钮行。
+    /// loading 态也算「首页在加载」,一并纳入 30 秒上限(点「重新加载」后卡住同样会超时收场)。
     private func setFailMode(overlay: UIView, loading: Bool) {
+        loading ? armHomeTimeout() : disarmHomeTimeout()
         for v in overlay.subviews {
             switch v.tag {
             case 1, 100: v.isHidden = !loading            // spin(1)/loadingLabel(100) 仅 loading 显示
@@ -809,20 +1073,48 @@ final class HomeViewController: UIViewController {
                 emptyLabel.isHidden = true
                 return
             }
-            emptyLabel.text = (srcBean == nil) ? "暂无数据\n请在设置中配置接口地址" : "暂无数据"
+            // 地址空 = 真的没配;地址有、srcBean 仍空 = 配置没加载成功(失败/超时/被取消),
+            // 这时不能让用户去「配置接口地址」——他已经配了,要的是重试。
+            if srcBean != nil {
+                emptyLabel.text = "暂无数据"
+            } else if (UserDefaults.standard.string(forKey: "api_url") ?? "").isEmpty {
+                emptyLabel.text = "暂无数据\n请在设置中配置接口地址"
+            } else {
+                emptyLabel.text = "暂无数据\n配置未加载成功,可换源或进设置重试"
+            }
             emptyLabel.isHidden = false
         }
     }
 
+    /// 分类内容加载(含无限滚动翻页)。同样限时 `homeLoadBudget` 秒:
+    /// 超时抛 `NetworkError.timeout` → 走 catch 解开分页锁并弹「加载失败」,不留一个永远转不动的列表。
+    /// (这里不挂全屏遮罩,所以走请求级超时而不是看门狗,免得滚动翻页时突然盖一层超时页。)
     private func loadCategory(page: Int) async {
         let epoch = sourceEpoch
+        let reqToken = await MainActor.run { categoryRequestToken }
         guard let srcBean = await ApiConfig.shared.homeSourceBean, let sort = selectedSort, sort.id != "home", !isLoading else { return }
-        await MainActor.run { isLoading = true }
+        await MainActor.run {
+            isLoading = true
+            if page == 1 { categoryLoadingIndicator.startAnimating() }
+        }
         do {
-            let (videos, pagecount) = try await src.getCategoryList(srcBean, sort: sort, page: page)
-            guard epoch == sourceEpoch else { return }
+            let (videos, pagecount) = try await withTimeout(Self.homeLoadBudget) { [src] in
+                try await src.getCategoryList(srcBean, sort: sort, page: page)
+            }
+            // 代际或分类已变(换源/切配置/切分类/超时作废):结果丢弃
+            let stillValid = await MainActor.run { epoch == sourceEpoch && reqToken == categoryRequestToken }
+            guard stillValid else {
+                await MainActor.run {
+                    if epoch != sourceEpoch {
+                        isLoading = false
+                        categoryLoadingIndicator.stopAnimating()
+                    }
+                }
+                return
+            }
             await MainActor.run {
                 isLoading = false
+                if page == 1 { categoryLoadingIndicator.stopAnimating() }
                 if page == 1 { categoryVideos = videos } else { categoryVideos.append(contentsOf: videos) }
                 currentPage = page
                 hasMore = (pagecount > 0 && page < pagecount) || (pagecount == 0 && !videos.isEmpty)
@@ -837,14 +1129,29 @@ final class HomeViewController: UIViewController {
             }
             await refreshEmptyState()
         } catch {
-            guard epoch == sourceEpoch else { return }
-            await MainActor.run { isLoading = false; showError(error) }
+            let stillValid = await MainActor.run { epoch == sourceEpoch && reqToken == categoryRequestToken }
+            guard stillValid else {
+                await MainActor.run {
+                    if epoch != sourceEpoch {
+                        isLoading = false
+                        categoryLoadingIndicator.stopAnimating()
+                    }
+                }
+                return
+            }
+            await MainActor.run {
+                isLoading = false
+                if page == 1 { categoryLoadingIndicator.stopAnimating() }
+                showError(error)
+            }
         }
     }
 
     private func showError(_ e: Error) {
         let alert = UIAlertController(title: "加载失败", message: e.localizedDescription, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in Task { await self?.loadSorts() } })
+        alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
+            self?.launchHomeLoad(.sorts(reloadHomeRec: true))
+        })
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(alert, animated: true)
     }
@@ -878,17 +1185,35 @@ extension HomeViewController: UICollectionViewDelegate, UICollectionViewDataSour
     }
     func collectionView(_ cv: UICollectionView, didSelectItemAt i: IndexPath) {
         if cv == categoryBar {
-            LogManager.action(String(describing: Self.self), "切换分类: \(sorts[i.item].name)")
-            let sort = sorts[i.item]; currentSortId = sort.id
+            let sort = sorts[i.item]
+            // 对齐影视仓：处于「主页」时再次点击「主页」弹出首页数据源选择弹窗
+            if sort.id == "home" && currentSortId == "home" {
+                switchSource()
+                return
+            }
+            LogManager.action(String(describing: Self.self), "切换分类: \(sort.name)")
+            currentSortId = sort.id
+            categoryRequestToken += 1
+            isLoading = false
             cv.reloadData(); categoryVideos = []; collectionView.reloadData()
             emptyLabel.isHidden = true
             expandHeader()          // 换分类:列表重头开始,顶栏一并降回来
             centerSelectedCategory()
-            if sort.id != "home" { Task { await loadCategory(page: 1) } }
-            else { Task { await refreshEmptyState() } }
+            if sort.id != "home" {
+                categoryLoadingIndicator.startAnimating()
+                Task { await loadCategory(page: 1) }
+            } else {
+                categoryLoadingIndicator.stopAnimating()
+                Task { await refreshEmptyState() }
+            }
         } else {
             let video = videos()[i.item]
             LogManager.action(String(describing: Self.self), "选中: \(video.name)")
+            // Spider 动作卡片（如「我的云盘┃配置」中的清除夸父Cookie / 登入自己网盘等）
+            if !video.action.isEmpty {
+                handleSpiderCardAction(video)
+                return
+            }
             let normalizedID = video.id.trimmingCharacters(in: .whitespacesAndNewlines)
             // 目录型源(folder/cover):点击进入子目录列表
             if video.tag == "folder" || video.tag == "cover" {
@@ -919,36 +1244,34 @@ extension HomeViewController: UICollectionViewDelegate, UICollectionViewDataSour
         Task { await loadCategory(page: currentPage + 1) }
     }
 
+    func scrollViewDidScroll(_ sv: UIScrollView) {
+        // 对齐影视仓：主页三行固定、其他分类仅保留分类行悬浮顶边，列表滚动不再触发顶栏折叠。
+    }
+
     func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
         if cv == collectionView { return gridItemSize() }
         guard cv == categoryBar, indexPath.item < sorts.count else { return .zero }
-        // 纯文字标签:以「选中(粗体)」度量取宽,避免选中态切换时布局跳动
         let name = sorts[indexPath.item].name as NSString
-        let font = UIFont.systemFont(ofSize: 20, weight: .bold)
+        let font = UIFont.systemFont(ofSize: 15, weight: .bold)
         let textWidth = name.size(withAttributes: [.font: font]).width
-        return CGSize(width: max(72, ceil(textWidth) + 36), height: 60)
+        return CGSize(width: max(54, ceil(textWidth) + 26), height: categoryH)
     }
 }
 
-// MARK: - Category Pill Cell(与手机端同一套:选中=青色圆角底+白粗体,未选中=半透明白 0.6)
+// MARK: - Category Text Cell(选中=影视仓青蓝 #0980A8 圆角胶囊 + 白字粗体,未选中=无底灰白字)
 
 private final class CategoryPillCell: UICollectionViewCell {
-    /// 选中态:青色(#00E5FF)圆角底 + 白字粗体;未选中:无底 + 60% 白常规字重。
-    /// 注:白字压在这么亮的青底上对比度只有约 1.6:1,真机上会显得发飘;
-    /// 想让白字达到 WCAG AA(4.5:1),把 selectedBG 换成更深的青,如 #007A85。
-    private static let selectedBG = UIColor(hex: "00E5FF")
-    private static let normalColor = UIColor.white.withAlphaComponent(0.6)
+    private static let selectedBG = UIColor(hex: "0980A8")
+    private static let normalColor = UIColor.white.withAlphaComponent(0.75)
 
-    /// 圆角底色块。单独一层而不是直接染 contentView:分类条 minimumInteritemSpacing = 0,
-    /// 铺满 cell 的底色会与相邻项贴死,这里靠 inset 留出呼吸位。
     private let pill = UIView()
     private let label = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         pill.clipsToBounds = true
-        contentView.addSubview(pill)      // 先加底色块,文字压在它上面
+        contentView.addSubview(pill)
         contentView.addSubview(label)
         label.textAlignment = .center
     }
@@ -958,42 +1281,615 @@ private final class CategoryPillCell: UICollectionViewCell {
     func configure(_ name: String, selected: Bool) {
         label.text = name
         label.textColor = selected ? .white : Self.normalColor
-        label.font = .systemFont(ofSize: 20, weight: selected ? .bold : .regular)
+        label.font = .systemFont(ofSize: 15, weight: selected ? .bold : .regular)
         pill.backgroundColor = selected ? Self.selectedBG : .clear
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // 平板端 cell 高 60(手机 40),纵向多收 10 让胶囊高 40,与导航行的 52 高按钮成比例。
-        pill.frame = contentView.bounds.insetBy(dx: 6, dy: 10)
+        pill.frame = contentView.bounds.insetBy(dx: 2, dy: 4)
         pill.layer.cornerRadius = pill.bounds.height / 2
         label.frame = contentView.bounds
     }
 }
 
-// MARK: - 导航行圆角框按钮(安卓 tvUserHome 单项:图标在左 + 文字在右,#6C3D3D3D 圆角框)
+// MARK: - 导航行圆角深灰块按钮（对齐影视仓 `home_tab_container` 单项：8pt 圆角、#1E1E1E 底、白字白图标）
 
 private final class NavChipButton: UIButton {
     init(icon: String, title: String) {
         super.init(frame: .zero)
-        let cfg = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         setImage(UIImage(systemName: icon, withConfiguration: cfg), for: .normal)
-        setTitle(" " + title, for: .normal)   // 前置空格给图标/文字留间距(对齐安卓 marginLeft 10)
-        setTitleColor(UIColor(hex: "CCFFFFFF"), for: .normal)
-        tintColor = UIColor(hex: "CCFFFFFF")   // SF Symbol 图标着色
-        titleLabel?.font = .systemFont(ofSize: 19, weight: .semibold)
-        backgroundColor = UIColor(hex: "6C3D3D3D")   // 圆角半透明框(对齐 shape_user_focus)
-        layer.cornerRadius = 18
+        setTitle(" " + title, for: .normal)
+        setTitleColor(.white, for: .normal)
+        tintColor = .white
+        titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        backgroundColor = UIColor(hex: "1E1E1E")
+        layer.cornerRadius = 8
         clipsToBounds = true
-        contentEdgeInsets = UIEdgeInsets(top: 10, left: 18, bottom: 10, right: 20)
+        contentEdgeInsets = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 固定高度 52,宽度随内容(图标+文字+contentEdgeInsets)自适应。
     override var intrinsicContentSize: CGSize {
         var s = super.intrinsicContentSize
-        s.height = 52
+        s.width = max(s.width, 68)
+        s.height = 40
         return s
+    }
+}
+
+// MARK: - Spider 动作卡片（我的云盘┃配置，对齐影视仓全部 7 项功能与弹窗）
+
+extension HomeViewController {
+    private static let panDriveSortOptions: [String] = [
+        "优汐 | 夸父 | 嘟嘟 | 阿狸",
+        "优汐 | 嘟嘟 | 夸父 | 阿狸",
+        "夸父 | 嘟嘟 | 优汐 | 阿狸",
+        "夸父 | 优汐 | 嘟嘟 | 阿狸",
+        "嘟嘟 | 夸父 | 优汐 | 阿狸",
+        "嘟嘟 | 优汐 | 夸父 | 阿狸",
+    ]
+
+    private static let panLineSortOptions: [String] = [
+        "原画or无限 ┃ 智能",
+        "智能 ┃ 原画or无限",
+        "单 原画or无限",
+        "单 智能",
+        "叠加不限速优汐智在前",
+    ]
+
+    private func handleSpiderCardAction(_ video: Movie.Video) {
+        let act = video.action.trimmingCharacters(in: .whitespacesAndNewlines)
+        LogManager.action(String(describing: Self.self), "执行云盘配置动作: \(video.name) (\(act))")
+        switch act {
+        case "LoginShow":
+            presentPanLoginDialog()
+        case "ucClean":
+            cleanSinglePanCookie(drive: "uc", domains: ["uc.cn"], label: "优汐 Cookie")
+        case "quarkClean":
+            cleanSinglePanCookie(drive: "quark", domains: ["quark.cn"], label: "夸父 Cookie")
+        case "BdClean":
+            cleanSinglePanCookie(drive: "baidu", domains: ["baidu.com"], label: "嘟嘟 Cookie")
+        case "aliClean":
+            UserDefaults.standard.removeObject(forKey: HawkConfig.ALI_TOKEN)
+            cleanSinglePanCookie(drive: "ali", domains: ["aliyundrive.com", "alipan.com"], label: "阿狸 Token")
+        case "panSortShow":
+            let curIdx = UserDefaults.standard.integer(forKey: "tvbox_pan_drive_sort")
+            let dlg = PanSingleChoiceDialog(
+                title: "网盘排序",
+                options: Self.panDriveSortOptions,
+                selectedIndex: curIdx
+            ) { [weak self] idx in
+                UserDefaults.standard.set(idx, forKey: "tvbox_pan_drive_sort")
+                self?.showHomeToast("已设置网盘排序：\(Self.panDriveSortOptions[idx])")
+            }
+            present(dlg, animated: false)
+        case "panSourceSortShow":
+            let curIdx = UserDefaults.standard.integer(forKey: "tvbox_pan_line_sort")
+            let dlg = PanSingleChoiceDialog(
+                title: "网盘线路前后排序",
+                options: Self.panLineSortOptions,
+                selectedIndex: curIdx
+            ) { [weak self] idx in
+                UserDefaults.standard.set(idx, forKey: "tvbox_pan_line_sort")
+                self?.showHomeToast("已设置线路排序：\(Self.panLineSortOptions[idx])")
+            }
+            present(dlg, animated: false)
+        default:
+            if act.lowercased().contains("clean") {
+                cleanSinglePanCookie(drive: "all", domains: ["quark.cn", "uc.cn", "aliyundrive.com", "alipan.com", "baidu.com"], label: video.name)
+            } else {
+                showHomeToast("已触发「\(video.name)」")
+            }
+        }
+    }
+
+    private func cleanSinglePanCookie(drive: String, domains: [String], label: String) {
+        SpiderAuthAlert.clearAllAuthorized()
+        if let cookies = HTTPCookieStorage.shared.cookies {
+            for c in cookies where domains.contains(where: { c.domain.lowercased().contains($0) }) {
+                HTTPCookieStorage.shared.deleteCookie(c)
+            }
+        }
+        let endpoint = "\(LocalSpiderVMManager.effectiveSpiderProxyURL)/api/spider/clearCookies"
+        let body: [String: Any] = drive == "all" ? [:] : ["drive": drive]
+        Task {
+            _ = try? await NetworkManager.shared.postJSON(endpoint, body: body, timeout: 8)
+            await MainActor.run { [weak self] in
+                self?.showHomeToast("清除成功")
+                tvboxLog("云盘配置", "已清理 \(label) (drive=\(drive))")
+            }
+        }
+    }
+
+    private func presentPanLoginDialog() {
+        let dlg = PanLoginConfigDialog(
+            onLoginDrive: { [weak self] drive, refresh in
+                self?.triggerPanDriveLogin(drive: drive, completion: refresh)
+            },
+            onToggleToast: { [weak self] msg in
+                self?.showHomeToast(msg)
+            }
+        )
+        present(dlg, animated: false)
+    }
+
+    private func triggerPanDriveLogin(drive: String, completion: @escaping () -> Void) {
+        // 夸父(quark) / 优汐(uc) / 嘟嘟(baidu) / 阿狸(ali) 全部走通用官方 OAuth 扫码登录弹窗
+        let playHint: String
+        let okToast: String
+        switch drive {
+        case "uc":
+            playHint = "drive.uc.cn"
+            okToast = "优汐（UC 网盘）登录成功"
+        case "baidu":
+            playHint = "pan.baidu.com"
+            okToast = "嘟嘟（百度网盘）登录成功"
+        case "ali":
+            playHint = "www.alipan.com"
+            okToast = "阿狸（阿里云盘）登录成功"
+        default:
+            playHint = "pan.quark.cn"
+            okToast = "夸父（夸克网盘）登录成功"
+        }
+        let presenter = presentedViewController ?? self
+        Task { [weak self] in
+            guard let self, let bean = await ApiConfig.shared.homeSourceBean else { return }
+            let jarUrl = await SourceService.shared.spiderJarURL(for: bean)
+            let jarKey = SourceService.md5Hex(jarUrl)
+            let proxyUrl = LocalSpiderVMManager.effectiveSpiderProxyURL
+            await MainActor.run {
+                SpiderAuthAlert.present(
+                    from: presenter,
+                    proxyUrl: proxyUrl,
+                    jarUrl: jarUrl,
+                    jarKey: jarKey,
+                    sourceKey: bean.key,
+                    api: bean.api,
+                    ext: bean.ext ?? "",
+                    playUrl: playHint,
+                    onDone: { [weak self] in
+                        self?.showHomeToast(okToast)
+                        completion()
+                    },
+                    onCancel: {
+                        completion()
+                    }
+                )
+            }
+        }
+    }
+}
+
+// MARK: - 影视仓样式「登入自己网盘」弹窗（对齐实机截图：标题 + 4 行网盘登录态/启停开关 + 取消）
+
+private final class PanLoginConfigDialog: UIViewController {
+    private struct DriveSpec {
+        let key: String
+        let title: String
+    }
+
+    private let drives: [DriveSpec] = [
+        DriveSpec(key: "quark", title: "我的夸父"),
+        DriveSpec(key: "uc", title: "我的优汐"),
+        DriveSpec(key: "baidu", title: "我的嘟嘟"),
+        DriveSpec(key: "ali", title: "我的阿狸"),
+    ]
+
+    private let onLoginDrive: (String, @escaping () -> Void) -> Void
+    private let onToggleToast: (String) -> Void
+
+    private var loginStatus: [String: Bool] = [:]
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private var leftButtons: [UIButton] = []
+    private var rightButtons: [UIButton] = []
+    private let cancelButton = UIButton(type: .system)
+
+    init(onLoginDrive: @escaping (String, @escaping () -> Void) -> Void,
+         onToggleToast: @escaping (String) -> Void) {
+        self.onLoginDrive = onLoginDrive
+        self.onToggleToast = onToggleToast
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 6
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = "已登录+启用中(可进入和搜索自己盘)"
+        titleLabel.textColor = UIColor(hex: "444444")
+        titleLabel.font = .systemFont(ofSize: 17, weight: .medium)
+        titleLabel.textAlignment = .center
+        cardView.addSubview(titleLabel)
+
+        for (idx, _) in drives.enumerated() {
+            let lBtn = UIButton(type: .system)
+            lBtn.tag = idx
+            lBtn.setTitleColor(.white, for: .normal)
+            lBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            lBtn.layer.cornerRadius = 4
+            lBtn.clipsToBounds = true
+            lBtn.addTarget(self, action: #selector(leftTapped(_:)), for: .touchUpInside)
+            cardView.addSubview(lBtn)
+            leftButtons.append(lBtn)
+
+            let rBtn = UIButton(type: .system)
+            rBtn.tag = idx
+            rBtn.setTitleColor(.white, for: .normal)
+            rBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            rBtn.layer.cornerRadius = 4
+            rBtn.clipsToBounds = true
+            rBtn.addTarget(self, action: #selector(rightTapped(_:)), for: .touchUpInside)
+            cardView.addSubview(rBtn)
+            rightButtons.append(rBtn)
+        }
+
+        cancelButton.setTitle("取消", for: .normal)
+        cancelButton.setTitleColor(UIColor(hex: "009688"), for: .normal)
+        cancelButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        cancelButton.addTarget(self, action: #selector(dismissSelf), for: .touchUpInside)
+        cardView.addSubview(cancelButton)
+
+        refreshButtons()
+        fetchPanStatus()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let safe = view.safeAreaInsets
+        let maxW = view.bounds.width - max(safe.left, safe.right) * 2 - 48
+        let cardW = min(max(300, maxW), 560)
+        let rowH: CGFloat = 44
+        let gapY: CGFloat = 10
+        let padX: CGFloat = 14
+        let cardH = 54 + CGFloat(drives.count) * (rowH + gapY) + 46
+        cardView.frame = CGRect(
+            x: floor((view.bounds.width - cardW) / 2),
+            y: floor((view.bounds.height - cardH) / 2),
+            width: cardW,
+            height: cardH
+        )
+        titleLabel.frame = CGRect(x: padX, y: 12, width: cardW - padX * 2, height: 30)
+
+        let innerW = cardW - padX * 2
+        let rightW: CGFloat = 92
+        let leftW = innerW - rightW - 8
+        for idx in drives.indices {
+            let y = 52 + CGFloat(idx) * (rowH + gapY)
+            leftButtons[idx].frame = CGRect(x: padX, y: y, width: leftW, height: rowH)
+            rightButtons[idx].frame = CGRect(x: padX + leftW + 8, y: y, width: rightW, height: rowH)
+        }
+        cancelButton.frame = CGRect(x: cardW - padX - 68, y: cardH - 42, width: 68, height: 34)
+    }
+
+    private func isEnabled(drive: String) -> Bool {
+        UserDefaults.standard.bool(forKey: "tvbox_pan_enabled_\(drive)")
+    }
+
+    private func fetchPanStatus() {
+        let endpoint = "\(LocalSpiderVMManager.effectiveSpiderProxyURL)/api/spider/panStatus"
+        Task {
+            var map: [String: Bool] = [:]
+            if let str = try? await NetworkManager.shared.postJSON(endpoint, body: [:], timeout: 6),
+               let data = str.data(using: .utf8),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                for d in drives {
+                    map[d.key] = (obj[d.key] as? Bool) == true
+                }
+            }
+            if !(UserDefaults.standard.string(forKey: HawkConfig.ALI_TOKEN) ?? "").isEmpty {
+                map["ali"] = true
+            }
+            if !(UserDefaults.standard.string(forKey: "tvbox_baidu_cookie") ?? "").isEmpty {
+                map["baidu"] = true
+            }
+            await MainActor.run { [weak self] in
+                self?.loginStatus = map
+                self?.refreshButtons()
+            }
+        }
+    }
+
+    private func refreshButtons() {
+        for (idx, d) in drives.enumerated() {
+            let loggedIn = loginStatus[d.key] == true
+            let enabled = isEnabled(drive: d.key)
+            leftButtons[idx].setTitle("\(d.title)- \(loggedIn ? "已登录" : "未登录")", for: .normal)
+            leftButtons[idx].backgroundColor = loggedIn ? UIColor(hex: "4CAF50") : UIColor(hex: "E27C74")
+            rightButtons[idx].setTitle(enabled ? "启用中" : "停用中", for: .normal)
+            rightButtons[idx].backgroundColor = enabled ? UIColor(hex: "4CAF50") : UIColor(hex: "E27C74")
+        }
+    }
+
+    @objc private func leftTapped(_ sender: UIButton) {
+        let d = drives[sender.tag]
+        sender.backgroundColor = UIColor(hex: "2484C6")
+        onLoginDrive(d.key) { [weak self] in
+            self?.fetchPanStatus()
+        }
+    }
+
+    @objc private func rightTapped(_ sender: UIButton) {
+        let d = drives[sender.tag]
+        let next = !isEnabled(drive: d.key)
+        UserDefaults.standard.set(next, forKey: "tvbox_pan_enabled_\(d.key)")
+        refreshButtons()
+        onToggleToast("\(d.title)：\(next ? "已启用" : "已停用")")
+    }
+
+    @objc private func dismissSelf() {
+        dismiss(animated: false)
+    }
+}
+
+// MARK: - 影视仓样式白色单选列表弹窗（网盘排序 / 网盘线路前后排序）
+
+private final class PanSingleChoiceDialog: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let dialogTitle: String
+    private let options: [String]
+    private var selectedIndex: Int
+    private let onPick: (Int) -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private let tableView = UITableView(frame: .zero, style: .plain)
+
+    init(title: String, options: [String], selectedIndex: Int, onPick: @escaping (Int) -> Void) {
+        self.dialogTitle = title
+        self.options = options
+        self.selectedIndex = max(0, min(selectedIndex, max(0, options.count - 1)))
+        self.onPick = onPick
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 4
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = dialogTitle
+        titleLabel.textColor = UIColor(hex: "222222")
+        titleLabel.font = .systemFont(ofSize: 18, weight: .medium)
+        cardView.addSubview(titleLabel)
+
+        tableView.backgroundColor = .white
+        tableView.separatorStyle = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.rowHeight = 48
+        cardView.addSubview(tableView)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let safe = view.safeAreaInsets
+        let availW = view.bounds.width - max(safe.left, safe.right) * 2 - 48
+        let availH = view.bounds.height - safe.top - safe.bottom - 40
+        let cardW = min(max(300, availW), 560)
+        let cardH = min(56 + CGFloat(options.count) * 48 + 12, min(availH, 360))
+        cardView.frame = CGRect(
+            x: floor((view.bounds.width - cardW) / 2),
+            y: floor((view.bounds.height - cardH) / 2),
+            width: cardW,
+            height: cardH
+        )
+        titleLabel.frame = CGRect(x: 22, y: 14, width: cardW - 44, height: 32)
+        tableView.frame = CGRect(x: 0, y: 54, width: cardW, height: cardH - 58)
+    }
+
+    @objc private func dismissSelf() {
+        dismiss(animated: false)
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        options.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "opt") ?? UITableViewCell(style: .default, reuseIdentifier: "opt")
+        cell.textLabel?.text = options[indexPath.row]
+        cell.textLabel?.textColor = UIColor(hex: "222222")
+        cell.textLabel?.font = .systemFont(ofSize: 15.5)
+        cell.selectionStyle = .gray
+        cell.backgroundColor = (indexPath.row == selectedIndex) ? UIColor(hex: "ECECEC") : .white
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let idx = indexPath.row
+        dismiss(animated: false) { [onPick] in
+            onPick(idx)
+        }
+    }
+}
+
+// MARK: - 影视仓样式「请选择首页数据源」白色圆角 2 列弹窗
+
+private final class HomeSourcePickerDialog: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout {
+    private let sources: [SourceBean]
+    private let currentKey: String?
+    private let onSelect: (SourceBean) -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let titleLabel = UILabel()
+    private let gridView: UICollectionView = {
+        let layout = UICollectionViewFlowLayout()
+        layout.minimumInteritemSpacing = 10
+        layout.minimumLineSpacing = 10
+        let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        cv.backgroundColor = .clear
+        cv.showsVerticalScrollIndicator = true
+        cv.register(HomeSourceOptionCell.self, forCellWithReuseIdentifier: "cell")
+        return cv
+    }()
+
+    init(sources: [SourceBean], currentKey: String?, onSelect: @escaping (SourceBean) -> Void) {
+        self.sources = sources
+        self.currentKey = currentKey
+        self.onSelect = onSelect
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissSelf)))
+        view.addSubview(dimView)
+
+        cardView.backgroundColor = .white
+        cardView.layer.cornerRadius = 18
+        cardView.clipsToBounds = true
+        view.addSubview(cardView)
+
+        titleLabel.text = "请选择首页数据源"
+        titleLabel.textColor = UIColor(hex: "222222")
+        titleLabel.font = .systemFont(ofSize: 17, weight: .medium)
+        titleLabel.textAlignment = .center
+        cardView.addSubview(titleLabel)
+
+        gridView.dataSource = self
+        gridView.delegate = self
+        cardView.addSubview(gridView)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        dimView.frame = view.bounds
+        let safe = view.safeAreaInsets
+        let availW = view.bounds.width - max(safe.left, safe.right) * 2 - 48
+        let availH = view.bounds.height - safe.top - safe.bottom - 36
+        let cardW = min(max(300, availW), 560)
+        let rows = max(1, (sources.count + 1) / 2)
+        let neededGridH = CGFloat(rows) * 44 + CGFloat(max(0, rows - 1)) * 10
+        let cardH = min(max(140, neededGridH + 74), min(availH, 370))
+        cardView.frame = CGRect(
+            x: floor((view.bounds.width - cardW) / 2),
+            y: floor((view.bounds.height - cardH) / 2),
+            width: cardW,
+            height: cardH
+        )
+        titleLabel.frame = CGRect(x: 16, y: 14, width: cardW - 32, height: 28)
+        gridView.frame = CGRect(x: 14, y: 52, width: cardW - 28, height: cardH - 66)
+        gridView.collectionViewLayout.invalidateLayout()
+    }
+
+    @objc private func dismissSelf() {
+        dismiss(animated: false)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        sources.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "cell", for: indexPath) as! HomeSourceOptionCell
+        let src = sources[indexPath.item]
+        cell.configure(name: src.name, selected: src.key == currentKey)
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        let src = sources[indexPath.item]
+        dismiss(animated: false) { [onSelect] in
+            onSelect(src)
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let w = floor((collectionView.bounds.width - 10) / 2)
+        return CGSize(width: max(100, w), height: 44)
+    }
+}
+
+private final class HomeSourceOptionCell: UICollectionViewCell {
+    private let stack = UIStackView()
+    private let checkIcon = UIImageView()
+    private let titleLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = UIColor(hex: "666B75")
+        contentView.layer.cornerRadius = 6
+        contentView.clipsToBounds = true
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        checkIcon.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg)
+        checkIcon.tintColor = UIColor(hex: "FF6A00")
+        checkIcon.setContentHuggingPriority(.required, for: .horizontal)
+        checkIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 14.5, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.textAlignment = .center
+
+        stack.addArrangedSubview(checkIcon)
+        stack.addArrangedSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -10),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet {
+            contentView.backgroundColor = isHighlighted ? UIColor(hex: "1696FF") : UIColor(hex: "666B75")
+        }
+    }
+
+    func configure(name: String, selected: Bool) {
+        titleLabel.text = name
+        checkIcon.isHidden = !selected
+        contentView.backgroundColor = UIColor(hex: "666B75")
     }
 }

@@ -16,12 +16,15 @@ class TVFocusableView: UIButton {
             if focused {
                 self.transform = CGAffineTransform(scaleX: self.focusScale, y: self.focusScale)
                 self.layer.shadowColor = UIColor.black.cgColor
-                self.layer.shadowOpacity = 0.6
+                self.layer.shadowOpacity = 0.65
                 self.layer.shadowRadius = self.focusShadowRadius
-                self.layer.shadowOffset = CGSize(width: 0, height: 12)
+                self.layer.shadowOffset = CGSize(width: 0, height: 10)
+                self.layer.borderColor = UIColor(hex: "1890FF").cgColor
+                self.layer.borderWidth = 2.5
             } else {
                 self.transform = .identity
                 self.layer.shadowOpacity = 0
+                self.layer.borderWidth = 0
             }
         }
     }

@@ -62,6 +62,7 @@ export default class EntryAbility extends UIAbility {
     let win: window.Window;
     try {
       win = windowStage.getMainWindowSync();
+      win.setWindowKeepScreenOn(true);
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'getMainWindowSync failed: %{public}s', JSON.stringify(e));
       return;

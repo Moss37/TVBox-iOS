@@ -18,8 +18,8 @@ final class TVPosterCardCell: UICollectionViewCell {
 
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
-        imageView.layer.cornerRadius = 6
-        imageView.backgroundColor = UIColor.white.withAlphaComponent(0.05)
+        imageView.layer.cornerRadius = 8
+        imageView.backgroundColor = UIColor(hex: "1C1F26")
         contentView.addSubview(imageView)
 
         styleBadge(topBadge, font: .systemFont(ofSize: 16, weight: .semibold), bg: UIColor(hex: "99000000"))
@@ -104,13 +104,14 @@ final class TVPosterCardCell: UICollectionViewCell {
         coordinator.addCoordinatedAnimations { [weak self] in
             guard let self else { return }
             if focused {
-                self.transform = CGAffineTransform(scaleX: 1.08, y: 1.08)
+                self.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
                 self.layer.shadowColor = UIColor.black.cgColor
-                self.layer.shadowOpacity = 0.7
-                self.layer.shadowRadius = 16
+                self.layer.shadowOpacity = 0.72
+                self.layer.shadowRadius = 18
                 self.layer.shadowOffset = CGSize(width: 0, height: 10)
-                self.layer.borderColor = UIColor.orange.cgColor
-                self.layer.borderWidth = 2
+                self.layer.cornerRadius = 8
+                self.layer.borderColor = UIColor(hex: "1890FF").cgColor
+                self.layer.borderWidth = 3
             } else {
                 self.transform = .identity
                 self.layer.shadowOpacity = 0

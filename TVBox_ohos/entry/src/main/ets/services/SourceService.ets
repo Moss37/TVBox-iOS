@@ -523,16 +523,27 @@ class SourceServiceImpl {
     if (sources.length === 0) {
       return;
     }
-    const jobs: Promise<void>[] = sources.map((s: SourceBean): Promise<void> =>
-      this.search(s, keyword).then((videos: MovieVideo[]): void => {
-        if (!handle.isCancelled && videos.length > 0) {
-          onBatch(videos);
+    const savedConc: number = Prefs.getInt(HawkConfig.SEARCH_CONCURRENCY, 0);
+    const maxConcurrency: number = savedConc > 0 ? Math.min(Math.max(savedConc, 1), 32) : 16;
+    let nextIdx: number = 0;
+    const workerCount: number = Math.min(maxConcurrency, sources.length);
+    const workers: Promise<void>[] = [];
+    for (let w: number = 0; w < workerCount; w++) {
+      workers.push((async (): Promise<void> => {
+        while (!handle.isCancelled && nextIdx < sources.length) {
+          const s: SourceBean = sources[nextIdx++];
+          try {
+            const videos: MovieVideo[] = await this.search(s, keyword);
+            if (!handle.isCancelled && videos.length > 0) {
+              onBatch(videos);
+            }
+          } catch {
+            // 单源失败不影响其它源
+          }
         }
-      }).catch((): void => {
-        // 单源失败不影响其它源（对齐 iOS 的 `try? ... ?? []`）。
-        // search() 内部已经记过失败日志，这里静默吞掉，避免同一次失败刷两行。
-      }));
-    await Promise.all(jobs);
+      })());
+    }
+    await Promise.all(workers);
   }
 
   // MARK: - 取播放地址（playerContent）

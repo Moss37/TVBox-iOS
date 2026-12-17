@@ -114,9 +114,10 @@ final class TVHomeViewController: UIViewController {
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
-        view.backgroundColor = UIColor(hex: "0d0d1a")
+        view.backgroundColor = UIColor(hex: "0F1115")
+        installWallpaperBackground()
 
-        headerBar.backgroundColor = UIColor(hex: "1a1a2e")
+        headerBar.backgroundColor = UIColor.black.withAlphaComponent(0.32)
         headerBar.addSubview(sourceBtn)
         headerBar.addSubview(clockLabel)
         categoryBar.delegate = self; categoryBar.dataSource = self

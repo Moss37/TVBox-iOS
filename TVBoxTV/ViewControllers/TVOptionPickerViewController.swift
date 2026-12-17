@@ -41,6 +41,7 @@ final class TVOptionPickerViewController: UIViewController {
     }()
 
     private let navTitle: String
+    private var didScrollToSelected = false
 
     init(title: String, options: [String], selectedIndex: Int = -1, onSelect: ((Int) -> Void)?) {
         self.navTitle = title
@@ -54,7 +55,8 @@ final class TVOptionPickerViewController: UIViewController {
     override func viewDidLoad() {
         LogManager.lifecycle(String(describing: Self.self), #function)
         super.viewDidLoad()
-        view.backgroundColor = UIColor(hex: "0d0d1a")
+        view.backgroundColor = UIColor(hex: "0F1115")
+        installWallpaperBackground()
 
         titleLabel.text = navTitle
         collectionView.delegate = self; collectionView.dataSource = self
@@ -77,6 +79,12 @@ final class TVOptionPickerViewController: UIViewController {
         let w = (W - pad - (cols - 1) * gap) / cols
         lay.itemSize = CGSize(width: w, height: 56)
         collectionView.frame = CGRect(x: 0, y: top, width: W, height: view.bounds.height - top)
+        if !didScrollToSelected, collectionView.bounds.height > 0,
+           selectedIndex >= 0, selectedIndex < options.count {
+            didScrollToSelected = true
+            collectionView.layoutIfNeeded()
+            collectionView.scrollToItem(at: IndexPath(item: selectedIndex, section: 0), at: .centeredVertically, animated: false)
+        }
     }
 
     @objc private func goBack() {
@@ -96,6 +104,10 @@ extension TVOptionPickerViewController: UICollectionViewDelegate, UICollectionVi
         LogManager.action(String(describing: Self.self), "选择: \(options[i.item])")
         onSelect?(i.item)
         navigationController?.popViewController(animated: true)
+    }
+    func indexPathForPreferredFocusedView(in collectionView: UICollectionView) -> IndexPath? {
+        guard selectedIndex >= 0, selectedIndex < options.count else { return nil }
+        return IndexPath(item: selectedIndex, section: 0)
     }
 }
 
