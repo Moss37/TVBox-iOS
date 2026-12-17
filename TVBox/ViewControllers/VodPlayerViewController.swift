@@ -132,6 +132,7 @@ final class VodPlayerViewController: UIViewController, AVPictureInPictureControl
 
     private(set) var presentationMode: PresentationMode = .embedded
     var currentTime: Double { engine.currentTime }
+    var hasLoadedMedia: Bool { pendingURL != nil }
 
     override var canBecomeFirstResponder: Bool { true }
 

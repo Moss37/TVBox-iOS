@@ -482,9 +482,13 @@ final class DetailViewController: UIViewController {
         selectEpisode(index: selectedEpisodeIdx)
     }
 
-    /// 「全屏」:没起播过先起播再进全屏(对齐安卓 tvPlay 的 toggleFullPreview + jumpToPlay);
-    /// 伪视频 / 下载型 / 待授权的地址不进全屏,交给既有分支弹提示。
+    /// 「全屏」:已加载/正在播放真实流时直接进全屏；没起播过先起播再进全屏(对齐安卓 tvPlay 的 toggleFullPreview + jumpToPlay);
+    /// 未起播的伪视频 / 下载型 / 待授权网盘地址不进全屏,交给既有分支弹提示。
     private func tapPrimary() {
+        if vodPlayerViewController.hasLoadedMedia {
+            enterFullscreen()
+            return
+        }
         let url = currentEpisodeURL()
         let needsInterception = url.contains("play404")
             || (isDownloadPseudoSource && isDownloadTypeURL(url))
