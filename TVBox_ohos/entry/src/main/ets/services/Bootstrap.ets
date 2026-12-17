@@ -33,6 +33,7 @@ import { NetworkMonitor } from './NetworkMonitor';
 import { HawkConfig } from './Models';
 import { ApiConfig } from './ApiConfig';
 import { AppEvents, CONFIG_DID_RELOAD } from './AppEvents';
+import { WallpaperService } from './WallpaperService';
 import { describeError } from './Http';
 
 /**
@@ -120,8 +121,9 @@ class BootstrapImpl {
       LogManager.logError(`网络监听启动失败: ${err}`);
     }
 
-    // 5. 首帧路由所需的标志。
+    // 5. 首帧路由所需的标志与壁纸版本号。
     this.refreshConfigured();
+    WallpaperService.syncStorage();
 
     this.finished = true;
     this.banner();
@@ -165,6 +167,7 @@ class BootstrapImpl {
       return;
     }
     ApiConfig.configDidLoad = true;
+    WallpaperService.ensureInitialWallpaper();
     AppEvents.post(CONFIG_DID_RELOAD);
   }
 

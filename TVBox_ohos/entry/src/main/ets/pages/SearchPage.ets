@@ -1,5 +1,7 @@
-import { ApiConfig } from '../services/ApiConfig';
+import { ApiConfig, SourceNameCache } from '../services/ApiConfig';
 import { AppEvents, CONFIG_DID_RELOAD, EventToken } from '../services/AppEvents';
+import { NetworkManager } from '../services/Http';
+import { parseObject, getArray, getString, JsonObject } from '../services/Json';
 import { HawkConfig, MovieVideo, SourceBean } from '../services/Models';
 import { Prefs } from '../services/Preferences';
 import { SearchAllHandle, SourceService } from '../services/SourceService';
@@ -10,7 +12,15 @@ import { SearchSpec } from '../common/SearchSpec';
 import { EmptyState } from '../components/EmptyState';
 import { PosterCard } from '../components/PosterCard';
 import { SearchSourcePicker } from '../components/SearchSourcePicker';
+import { WallpaperBackground } from '../components/WallpaperBackground';
 
+/**
+ * 影视仓 2.0 搜索页，对齐 iOS 2.0 `SearchViewController.swift`：
+ * - 底层挂载全局 `WallpaperBackground`；
+ * - 顶部紧凑搜索栏：输入框、搜索、指定搜索源、缩略图/列表视图切换；
+ * - 输入内容时实时防抖拉取热门联想词（腾讯视频 Smartbox + 豆瓣热词本地过滤兜底）；
+ * - 影视仓双栏布局：左侧「搜索联想 / 豆瓣热搜 / 搜索历史」，右侧「多源并发搜索结果网格/列表」。
+ */
 @Component
 struct SearchPage {
   @Prop initialKeyword: string = '';
@@ -19,20 +29,24 @@ struct SearchPage {
   @State private sources: SourceBean[] = [];
   @State private selectedKeys: string[] = [];
   @State private hotTerms: MovieVideo[] = [];
+  @State private suggestions: string[] = [];
   @State private history: string[] = [];
   @State private results: MovieVideo[] = [];
   @State private loading: boolean = false;
   @State private searched: boolean = false;
-  @State private message: string = '';
+  @State private viewMode: number = 0; // 0=缩略图, 1=文字列表
   @State private pickerVisible: boolean = false;
   private active: boolean = false;
   private searchEpoch: number = 0;
   private hotEpoch: number = 0;
+  private suggestEpoch: number = 0;
+  private suggestTimer: number = -1;
   private handle: SearchAllHandle | null = null;
   private eventToken: EventToken = 0;
 
   aboutToAppear(): void {
     this.active = true;
+    this.viewMode = Prefs.getInt(HawkConfig.SEARCH_VIEW, 0);
     this.keyword = this.initialKeyword;
     this.history = SearchSpec.history();
     this.reloadSources();
@@ -47,6 +61,11 @@ struct SearchPage {
     this.active = false;
     this.searchEpoch = this.searchEpoch + 1;
     this.hotEpoch = this.hotEpoch + 1;
+    this.suggestEpoch = this.suggestEpoch + 1;
+    if (this.suggestTimer >= 0) {
+      clearTimeout(this.suggestTimer);
+      this.suggestTimer = -1;
+    }
     this.cancelHandle();
     if (this.eventToken !== 0) {
       AppEvents.off(CONFIG_DID_RELOAD, this.eventToken);
@@ -75,13 +94,69 @@ struct SearchPage {
     this.hotEpoch = epoch;
     SourceService.getDoubanHot().then((videos: MovieVideo[]): void => {
       if (this.active && epoch === this.hotEpoch) {
-        this.hotTerms = videos.slice();
+        this.hotTerms = videos.slice(0, 20);
       }
-    }).catch((_err: Object): void => {
+    }).catch((): void => {
       if (this.active && epoch === this.hotEpoch) {
         this.hotTerms = [];
       }
     });
+  }
+
+  private scheduleSuggest(raw: string): void {
+    if (this.suggestTimer >= 0) {
+      clearTimeout(this.suggestTimer);
+      this.suggestTimer = -1;
+    }
+    const q: string = raw.trim();
+    if (q.length === 0) {
+      this.suggestions = [];
+      return;
+    }
+    const epoch: number = this.suggestEpoch + 1;
+    this.suggestEpoch = epoch;
+    this.suggestTimer = setTimeout((): void => {
+      this.fetchSuggestions(q, epoch);
+    }, 260);
+  }
+
+  private async fetchSuggestions(q: string, epoch: number): Promise<void> {
+    const localHits: string[] = [];
+    const lower: string = q.toLowerCase();
+    for (const h of this.hotTerms) {
+      if (h.name.toLowerCase().includes(lower) && localHits.indexOf(h.name) < 0) {
+        localHits.push(h.name);
+      }
+    }
+    try {
+      const url: string = `https://pbaccess.video.qq.com/trpc.videosearch.smartboxServer.HttpRss/Smartbox?query=${encodeURIComponent(q)}&isneedqc=true&plat=2&ver=0`;
+      const text: string = await NetworkManager.getString(url, { timeoutMs: 4000, retries: 0 });
+      if (!this.active || epoch !== this.suggestEpoch) {
+        return;
+      }
+      const root: JsonObject | null = parseObject(text);
+      const out: string[] = [];
+      if (root !== null) {
+        const list: Object[] = getArray(root, 'smartboxItemList');
+        for (const item of list) {
+          if (typeof item === 'object' && item !== null) {
+            const title: string = getString(item as JsonObject, 'basicDoc.title').trim() ||
+              getString(item as JsonObject, 'title').trim();
+            if (title.length > 0 && out.indexOf(title) < 0) {
+              out.push(title);
+            }
+          }
+          if (out.length >= 12) {
+            break;
+          }
+        }
+      }
+      this.suggestions = out.length > 0 ? out : localHits.slice(0, 10);
+    } catch (_e) {
+      if (this.active && epoch === this.suggestEpoch) {
+        this.suggestions = localHits.slice(0, 10);
+      }
+    }
   }
 
   private cancelHandle(): void {
@@ -91,349 +166,341 @@ struct SearchPage {
     }
   }
 
-  private sourceName(key: string): string {
-    const source: SourceBean | undefined = this.sources.find(
-      (item: SourceBean): boolean => item.key === key);
-    return source === undefined ? key : source.name;
-  }
-
-  private pickerChanged(keys: string[]): void {
-    const available: string[] = this.sources.map((source: SourceBean): string => source.key);
-    this.selectedKeys = SearchSpec.saveSelection(keys, available);
-  }
-
   private startSearch(raw: string): void {
-    // 每一次明确提交都终止上一代，包括空关键词/全不选等校验失败，旧结果不能继续回写。
+    const q: string = raw.trim();
+    if (q.length === 0) {
+      return;
+    }
+    this.keyword = q;
+    this.activeKeyword = q;
+    this.suggestions = [];
+    this.history = SearchSpec.addHistory(q);
     this.cancelHandle();
-    this.searchEpoch = this.searchEpoch + 1;
-    this.loading = false;
-    const value: string = raw.trim();
-    if (value.length === 0) {
-      this.message = '请输入要搜索的内容';
-      return;
-    }
-    if (this.selectedKeys.length === 0) {
-      this.message = SearchSpec.NO_SOURCE_MESSAGE;
-      return;
-    }
-    const epoch: number = this.searchEpoch;
-    this.keyword = value;
-    this.activeKeyword = value;
+    const epoch: number = this.searchEpoch + 1;
+    this.searchEpoch = epoch;
     this.results = [];
     this.searched = true;
     this.loading = true;
-    this.message = '';
-    this.history = SearchSpec.addHistory(value);
-    const whitelist: string[] = this.selectedKeys.slice();
-    const handle: SearchAllHandle = SourceService.searchAllStream(
-      value,
+
+    const keys: string[] = this.selectedKeys.slice();
+    if (keys.length === 0) {
+      this.loading = false;
+      return;
+    }
+
+    const h: SearchAllHandle = SourceService.searchAllStream(
+      q,
       (batch: MovieVideo[]): void => {
-        if (!this.active || epoch !== this.searchEpoch) {
+        if (!this.active || epoch !== this.searchEpoch || batch.length === 0) {
           return;
         }
-        this.results = this.mergeResults(this.results, batch);
+        const merged: MovieVideo[] = this.results.slice();
+        for (const item of batch) {
+          merged.push(item);
+        }
+        this.results = merged;
       },
-      whitelist);
-    this.handle = handle;
-    handle.done.then((): void => {
-      if (!this.active || epoch !== this.searchEpoch) {
-        return;
-      }
-      this.loading = false;
-      if (this.handle === handle) {
-        this.handle = null;
-      }
-    }).catch((_err: Object): void => {
+      keys
+    );
+    this.handle = h;
+    h.done.then((): void => {
       if (this.active && epoch === this.searchEpoch) {
         this.loading = false;
-        this.message = '搜索失败，请稍后重试';
+        this.handle = null;
+      }
+    }).catch((): void => {
+      if (this.active && epoch === this.searchEpoch) {
+        this.loading = false;
+        this.handle = null;
       }
     });
   }
 
-  private mergeResults(current: MovieVideo[], batch: MovieVideo[]): MovieVideo[] {
-    const out: MovieVideo[] = current.slice();
-    for (const video of batch) {
-      const exists: boolean = out.some((item: MovieVideo): boolean =>
-        item.sourceKey === video.sourceKey && item.id === video.id && item.name === video.name);
-      if (!exists) {
-        out.push(video);
-      }
-    }
-    return out;
-  }
-
-  private useTerm(term: string): void {
-    this.keyword = term;
-    this.startSearch(term);
-  }
-
   private openResult(video: MovieVideo): void {
-    const id: string = video.id.trim();
-    if (id.length === 0 || id.toLowerCase().startsWith('msearch:')) {
-      RouterModule.push(RouteName.SEARCH, new SearchRouteParam(video.name));
-      return;
-    }
     RouterModule.push(RouteName.DETAIL, new DetailRouteParam(video));
   }
 
-  private clearHistory(): void {
-    SearchSpec.clearHistory();
-    this.history = [];
+  private pickerChanged(keys: string[]): void {
+    const available: string[] = this.sources.map((s: SourceBean): string => s.key);
+    this.selectedKeys = SearchSpec.saveSelection(keys, available);
   }
 
-  private sourceButtonTitle(): string {
-    const available: string[] = this.sources.map((source: SourceBean): string => source.key);
-    return SearchSpec.sourceButtonTitle(
-      this.selectedKeys, available, (key: string): string => this.sourceName(key));
+  private sourceLabel(key: string): string {
+    return SourceNameCache.get(key) ?? key;
   }
 
-  @Builder
-  private searchControls() {
-    Column({ space: 12 }) {
-      TextInput({ text: this.keyword, placeholder: '请输入要搜索的内容' })
-        .fontColor(AppTheme.TEXT)
-        .placeholderColor(AppTheme.TEXT_MUTED)
-        .backgroundColor(AppTheme.SURFACE_RAISED)
-        .onChange((value: string): void => {
-          this.keyword = value;
-        })
-      Row({ space: 8 }) {
-        Button('搜索')
-          .fontColor(AppTheme.ACCENT_DARK)
-          .backgroundColor(AppTheme.ACCENT)
-          .layoutWeight(1)
-          .onClick((): void => this.startSearch(this.keyword))
-        Button(this.sourceButtonTitle())
-          .fontColor(this.selectedKeys.length === 0 ? AppTheme.DANGER : AppTheme.TEXT)
-          .backgroundColor(AppTheme.SURFACE_RAISED)
-          .layoutWeight(1)
-          .onClick((): void => {
-            this.pickerVisible = true;
-          })
-      }
-      Grid() {
-        ForEach(SearchSpec.KEYS, (key: string) => {
-          GridItem() {
-            Button(key)
-              .width('100%')
-              .height(36)
-              .fontSize(13)
-              .fontColor(AppTheme.TEXT)
-              .backgroundColor(AppTheme.SURFACE_RAISED)
-              .onClick((): void => {
-                this.keyword = `${this.keyword}${key}`;
-              })
-          }
-        }, (key: string): string => key)
-      }
-      .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-      .columnsGap(5)
-      .rowsGap(5)
-    }
-    .width('100%')
-  }
-
-  @Builder
-  private hotColumn() {
-    Column({ space: 10 }) {
-      Text('热门搜索')
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(AppTheme.TEXT)
-        .width('100%')
-      Scroll() {
-        Column({ space: 7 }) {
-          ForEach(this.hotTerms, (video: MovieVideo, index: number) => {
-            Row({ space: 10 }) {
-              Text(`${index + 1}`)
-                .fontSize(12)
-                .fontColor(index < 3 ? AppTheme.ACCENT_DARK : AppTheme.TEXT_MUTED)
-                .width(24)
-                .height(24)
-                .textAlign(TextAlign.Center)
-                .backgroundColor(index < 3 ? AppTheme.ACCENT : AppTheme.SURFACE_RAISED)
-                .borderRadius(5)
-              Text(video.name)
-                .fontSize(14)
-                .fontColor(AppTheme.TEXT)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-            }
-            .width('100%')
-            .padding({ top: 9, bottom: 9 })
-            .focusable(true)
-            .onClick((): void => this.useTerm(video.name))
-          }, (video: MovieVideo, index: number): string => `${index}::${video.name}`)
-        }
-        .width('100%')
-      }
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  private historyOrResults() {
-    Column({ space: 10 }) {
-      Row() {
-        Text(this.searched ? `搜索结果${this.loading ? '（搜索中…）' : ''}` : '搜索历史')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppTheme.TEXT)
-          .layoutWeight(1)
-        if (!this.searched && this.history.length > 0) {
-          Button('清空')
-            .fontSize(12)
-            .fontColor(AppTheme.TEXT_MUTED)
-            .backgroundColor(AppTheme.SURFACE_RAISED)
-            .onClick((): void => this.clearHistory())
-        }
-      }
-      .width('100%')
-
-      if (this.message.length > 0) {
-        Text(this.message)
-          .fontSize(13)
-          .fontColor(AppTheme.DANGER)
-          .maxLines(4)
-          .width('100%')
-      }
-
-      if (this.searched) {
-        if (this.results.length > 0) {
-          if (Prefs.getInt(HawkConfig.SEARCH_VIEW, 0) === 1) {
-            Grid() {
-              ForEach(this.results, (video: MovieVideo) => {
-                GridItem() {
-                  PosterCard({
-                    imageUrl: video.pic,
-                    title: video.name,
-                    note: video.note,
-                    badge: this.sourceName(video.sourceKey),
-                    onActivate: (): void => this.openResult(video)
-                  })
-                }
-              }, (video: MovieVideo): string =>
-                `${video.sourceKey}::${video.id}::${video.name}::${video.pic}`)
-            }
-            .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
-            .columnsGap(10)
-            .rowsGap(12)
-            .layoutWeight(1)
-          } else {
-            Scroll() {
-              Column({ space: 4 }) {
-                ForEach(this.results, (video: MovieVideo) => {
-                  Row({ space: 12 }) {
-                    Text(this.sourceName(video.sourceKey))
-                      .fontSize(12)
-                      .fontColor(AppTheme.ACCENT)
-                      .width('22%')
-                      .maxLines(1)
-                    Text(video.name)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(AppTheme.TEXT)
-                      .layoutWeight(1)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(video.note)
-                      .fontSize(12)
-                      .fontColor(AppTheme.TEXT_MUTED)
-                      .maxLines(1)
-                  }
-                  .width('100%')
-                  .padding({ top: 11, bottom: 11, left: 8, right: 8 })
-                  .backgroundColor(AppTheme.SURFACE_RAISED)
-                  .borderRadius(6)
-                  .focusable(true)
-                  .onClick((): void => this.openResult(video))
-                }, (video: MovieVideo): string =>
-                  `${video.sourceKey}::${video.id}::${video.name}`)
-              }
-              .width('100%')
-            }
-            .layoutWeight(1)
-          }
-        } else if (!this.loading) {
-          EmptyState({ title: '未找到结果', detail: `没有找到“${this.activeKeyword}”的相关内容` })
-            .layoutWeight(1)
-        }
-      } else if (this.history.length > 0) {
-        Scroll() {
-          Column({ space: 6 }) {
-            ForEach(this.history, (item: string) => {
-              Text(item)
-                .fontSize(14)
-                .fontColor(AppTheme.TEXT)
-                .width('100%')
-                .padding({ top: 11, bottom: 11, left: 8, right: 8 })
-                .backgroundColor(AppTheme.SURFACE_RAISED)
-                .borderRadius(7)
-                .focusable(true)
-                .onClick((): void => this.useTerm(item))
-            }, (item: string): string => item)
-          }
-          .width('100%')
-        }
-        .layoutWeight(1)
-      } else {
-        EmptyState({ title: '暂无搜索历史', detail: '可从热门搜索或左侧键盘开始' })
-          .layoutWeight(1)
-      }
-    }
-    .width('100%')
-    .height('100%')
+  private concurrencyValue(): number {
+    const v: number = Prefs.getInt(HawkConfig.SEARCH_CONCURRENCY, 16);
+    return Math.max(1, Math.min(32, v));
   }
 
   build() {
     NavDestination() {
       Stack() {
-        Column({ space: 14 }) {
-          Row({ space: 14 }) {
-            Button('返回')
-              .fontColor(AppTheme.TEXT)
-              .backgroundColor(AppTheme.SURFACE_RAISED)
+        WallpaperBackground()
+
+        Column({ space: 12 }) {
+          // 顶部搜索栏
+          Row({ space: 10 }) {
+            Button('‹ 返回')
+              .height(38)
+              .fontSize(14)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#29FFFFFF')
+              .borderRadius(19)
+              .padding({ left: 14, right: 14 })
               .onClick((): void => {
                 RouterModule.pop();
               })
-            Text('搜索')
-              .fontSize(25)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(AppTheme.TEXT)
+
+            TextInput({ placeholder: '输入片名、演员或关键词搜索…', text: this.keyword })
+              .layoutWeight(1)
+              .height(38)
+              .fontSize(14)
+              .fontColor('#FFFFFF')
+              .placeholderColor('#9AA0AE')
+              .backgroundColor('#26FFFFFF')
+              .borderRadius(19)
+              .padding({ left: 16, right: 16 })
+              .onChange((val: string): void => {
+                this.keyword = val;
+                this.scheduleSuggest(val);
+              })
+              .onSubmit((): void => {
+                this.startSearch(this.keyword);
+              })
+
+            Button('搜索')
+              .height(38)
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#1890FF')
+              .borderRadius(19)
+              .padding({ left: 18, right: 18 })
+              .onClick((): void => this.startSearch(this.keyword))
+
+            Button(`搜索源 (${this.selectedKeys.length}/${this.sources.length})`)
+              .height(38)
+              .fontSize(13)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#29FFFFFF')
+              .borderRadius(19)
+              .padding({ left: 14, right: 14 })
+              .onClick((): void => {
+                this.pickerVisible = true;
+              })
+
+            Button(this.viewMode === 0 ? '缩略图' : '文字列表')
+              .height(38)
+              .fontSize(13)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#29FFFFFF')
+              .borderRadius(19)
+              .padding({ left: 14, right: 14 })
+              .onClick((): void => {
+                this.viewMode = this.viewMode === 0 ? 1 : 0;
+                Prefs.setInt(HawkConfig.SEARCH_VIEW, this.viewMode);
+              })
           }
           .width('100%')
 
-          Row({ space: 18 }) {
-            Column() {
-              this.searchControls()
+          // 双栏主体：左侧联想/热搜/历史 + 右侧结果
+          Row({ space: 16 }) {
+            // 左侧栏
+            Column({ space: 10 }) {
+              if (this.suggestions.length > 0) {
+                Text('搜索联想')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#91CAFF')
+                  .width('100%')
+                List({ space: 6 }) {
+                  ForEach(this.suggestions, (s: string) => {
+                    ListItem() {
+                      Text(s)
+                        .fontSize(13)
+                        .fontColor('#FFFFFF')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                        .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                        .backgroundColor('#261890FF')
+                        .borderRadius(8)
+                        .onClick((): void => this.startSearch(s))
+                    }
+                  }, (s: string): string => `sug_${s}`)
+                }
+                .layoutWeight(1)
+                .scrollBar(BarState.Off)
+              } else {
+                if (this.history.length > 0) {
+                  Row() {
+                    Text('搜索历史')
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor('#FFFFFF')
+                      .layoutWeight(1)
+                    Text('清空')
+                      .fontSize(12)
+                      .fontColor('#FF7875')
+                      .onClick((): void => {
+                        SearchSpec.clearHistory();
+                        this.history = [];
+                      })
+                  }
+                  .width('100%')
+
+                  List({ space: 6 }) {
+                    ForEach(this.history.slice(0, 8), (item: string) => {
+                      ListItem() {
+                        Text(item)
+                          .fontSize(13)
+                          .fontColor('#E6FFFFFF')
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .width('100%')
+                          .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                          .backgroundColor('#24FFFFFF')
+                          .borderRadius(8)
+                          .onClick((): void => this.startSearch(item))
+                      }
+                    }, (item: string): string => `his_${item}`)
+                  }
+                  .constraintSize({ maxHeight: 150 })
+                  .scrollBar(BarState.Off)
+                }
+
+                Text('豆瓣热搜')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#FFFFFF')
+                  .width('100%')
+
+                List({ space: 6 }) {
+                  ForEach(this.hotTerms, (hot: MovieVideo, idx: number) => {
+                    ListItem() {
+                      Row({ space: 8 }) {
+                        Text(`${idx + 1}`)
+                          .fontSize(12)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(idx < 3 ? '#FAAD14' : '#9AA0AE')
+                          .width(18)
+                        Text(hot.name)
+                          .fontSize(13)
+                          .fontColor('#F5F7FA')
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+                      }
+                      .width('100%')
+                      .padding({ left: 8, right: 8, top: 7, bottom: 7 })
+                      .backgroundColor('#1EFFFFFF')
+                      .borderRadius(8)
+                      .onClick((): void => this.startSearch(hot.name))
+                    }
+                  }, (hot: MovieVideo, idx: number): string => `hot_${idx}_${hot.name}`)
+                }
+                .layoutWeight(1)
+                .scrollBar(BarState.Off)
+              }
             }
             .width('27%')
+            .constraintSize({ minWidth: 200, maxWidth: 280 })
             .height('100%')
             .padding(14)
-            .backgroundColor(AppTheme.SURFACE)
-            .borderRadius(10)
+            .backgroundColor('#26141820')
+            .borderRadius(12)
+            .border({ width: 0.5, color: '#26FFFFFF' })
 
-            Column() {
-              this.hotColumn()
-            }
-            .width('24%')
-            .height('100%')
-            .padding(14)
-            .backgroundColor(AppTheme.SURFACE)
-            .borderRadius(10)
+            // 右侧结果区
+            Column({ space: 10 }) {
+              Row({ space: 10 }) {
+                Text(this.searched ? `“${this.activeKeyword}” 共 ${this.results.length} 条结果` : '搜索结果')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#FFFFFF')
+                  .layoutWeight(1)
 
-            Column() {
-              this.historyOrResults()
+                if (this.loading) {
+                  Row({ space: 6 }) {
+                    LoadingProgress().width(18).height(18).color('#1890FF')
+                    Text(`正在并发搜索 (${this.concurrencyValue()} 并发)…`)
+                      .fontSize(12)
+                      .fontColor('#91CAFF')
+                  }
+                }
+              }
+              .width('100%')
+
+              if (this.results.length > 0) {
+                if (this.viewMode === 0) {
+                  Grid() {
+                    ForEach(this.results, (video: MovieVideo, idx: number) => {
+                      GridItem() {
+                        PosterCard({
+                          imageUrl: video.pic,
+                          title: video.name,
+                          note: video.note,
+                          badge: this.sourceLabel(video.sourceKey),
+                          onActivate: (): void => this.openResult(video)
+                        })
+                      }
+                    }, (video: MovieVideo, idx: number): string => `${idx}::${video.sourceKey}::${video.id}`)
+                  }
+                  .columnsTemplate('1fr 1fr 1fr 1fr')
+                  .columnsGap(12)
+                  .rowsGap(14)
+                  .layoutWeight(1)
+                } else {
+                  List({ space: 8 }) {
+                    ForEach(this.results, (video: MovieVideo, idx: number) => {
+                      ListItem() {
+                        Row({ space: 12 }) {
+                          Text(video.name)
+                            .fontSize(14)
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor('#FFFFFF')
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            .layoutWeight(1)
+                          if (video.note.length > 0) {
+                            Text(video.note)
+                              .fontSize(12)
+                              .fontColor('#91CAFF')
+                              .maxLines(1)
+                          }
+                          Text(this.sourceLabel(video.sourceKey))
+                            .fontSize(11)
+                            .fontColor('#CBD2DF')
+                            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                            .backgroundColor('#2EFFFFFF')
+                            .borderRadius(6)
+                        }
+                        .width('100%')
+                        .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+                        .backgroundColor('#24FFFFFF')
+                        .borderRadius(8)
+                        .onClick((): void => this.openResult(video))
+                      }
+                    }, (video: MovieVideo, idx: number): string => `l_${idx}::${video.sourceKey}::${video.id}`)
+                  }
+                  .layoutWeight(1)
+                }
+              } else if (this.searched && !this.loading) {
+                EmptyState({ title: '未找到相关片源', detail: `没有找到“${this.activeKeyword}”的搜索结果，可尝试调整搜索源` })
+                  .layoutWeight(1)
+              } else if (!this.searched) {
+                EmptyState({ title: '全网聚合搜索', detail: '输入片名或点击左侧热搜/历史立即开始多源并发搜索' })
+                  .layoutWeight(1)
+              }
             }
             .layoutWeight(1)
             .height('100%')
             .padding(14)
-            .backgroundColor(AppTheme.SURFACE)
-            .borderRadius(10)
+            .backgroundColor('#26141820')
+            .borderRadius(12)
+            .border({ width: 0.5, color: '#26FFFFFF' })
           }
           .width('100%')
           .layoutWeight(1)
@@ -441,7 +508,6 @@ struct SearchPage {
         .width('100%')
         .height('100%')
         .padding(AppTheme.PAGE_PADDING)
-        .backgroundColor(AppTheme.BG)
 
         if (this.pickerVisible) {
           SearchSourcePicker({

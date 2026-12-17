@@ -31,7 +31,7 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
 import { SourceBean, MovieVideo, VodInfo, Episode, SortData, SortFilter, FilterValue, HawkConfig } from './Models';
-import { JsonObject, parseObject, getObj, getObjectArray, getString, getStringOpt, getIntOpt } from './Json';
+import { JsonObject, parseObject, getObj, getArray, getObjectArray, getString, getStringOpt, getIntOpt } from './Json';
 import { NetworkManager, HttpOptions, withTimeout, describeError } from './Http';
 import { ApiConfig, resolveRelativeUrl } from './ApiConfig';
 import { Prefs } from './Preferences';
@@ -99,14 +99,32 @@ export class ResolvedFileURL {
   }
 }
 
+/** 多画质条目，对齐 iOS `PlayQualityOption`（来自成对数组 `["4K", "url1", "1080P", "url2"]`）。 */
+export class PlayQualityOption {
+  label: string;
+  url: string;
+
+  constructor(label: string, url: string) {
+    this.label = label;
+    this.url = url;
+  }
+}
+
 /** playerContent 的强类型结果；认证信息始终保留在 headers，不写回 URL。 */
 export class PlayResult {
   url: string;
   headers: Record<string, string>;
+  qualities: PlayQualityOption[];
+  danmakuUrl: string;
+  parse: number;
 
-  constructor(url: string, headers: Record<string, string>) {
+  constructor(url: string, headers: Record<string, string>,
+    qualities: PlayQualityOption[] = [], danmakuUrl: string = '', parse: number = 0) {
     this.url = url;
     this.headers = headers;
+    this.qualities = qualities;
+    this.danmakuUrl = danmakuUrl;
+    this.parse = parse;
   }
 }
 
@@ -565,13 +583,66 @@ class SourceServiceImpl {
   }
 
   /**
-   * 解析播放地址并保留 playerContent 返回的全部规范化 header。
-   * 结果 URL 去首尾空白；为空时回退剧集原始地址，认证信息只走 headers。
+   * 解析播放地址并保留 playerContent 返回的全部规范化 header、多画质数组与弹幕 URL。
+   * 兼容 Spider 返回 `url` 为字符串或 `["4K", "https://...", "1080P", "https://..."]` 成对数组。
    */
   async resolvePlay(source: SourceBean, flag: string, originalUrl: string): Promise<PlayResult> {
     const result: JsonObject = await this.getPlay(source, flag, originalUrl);
-    const resolved: string = getString(result, 'url').trim();
-    return new PlayResult(resolved.length > 0 ? resolved : originalUrl, headersFrom(result));
+    const qualities: PlayQualityOption[] = [];
+    let resolved: string = '';
+
+    const urlArr: Object[] = getArray(result, 'url');
+    if (urlArr.length >= 2) {
+      for (let i: number = 0; i + 1 < urlArr.length; i += 2) {
+        const label: string = `${urlArr[i]}`.trim();
+        const u: string = `${urlArr[i + 1]}`.trim();
+        if (u.length > 0) {
+          qualities.push(new PlayQualityOption(label.length > 0 ? label : `画质${qualities.length + 1}`, u));
+        }
+      }
+      if (qualities.length > 0) {
+        resolved = qualities[0].url;
+      }
+    }
+    if (resolved.length === 0) {
+      resolved = getString(result, 'url').trim();
+    }
+
+    const danmakuUrl: string = (
+      getString(result, 'danmaku').trim() ||
+      getString(result, 'danmu').trim() ||
+      getString(result, 'danmuku').trim()
+    );
+    const parseVal: number = getIntOpt(result, 'parse') ?? 0;
+
+    return new PlayResult(
+      resolved.length > 0 ? resolved : originalUrl,
+      headersFrom(result),
+      qualities,
+      danmakuUrl,
+      parseVal
+    );
+  }
+
+  /**
+   * 清理 Spider 代理侧保存的网盘 Cookie（对齐 iOS 设置页「清理网盘 Cookie」）。
+   * drive: 'all' | 'quark' | 'uc' | 'ali' | '115' | '123'
+   */
+  async clearPanCookies(drive: string = 'all'): Promise<boolean> {
+    const proxyBase: string = Prefs.getString(HawkConfig.SPIDER_PROXY_URL).trim();
+    if (proxyBase.length === 0) {
+      return false;
+    }
+    const base: string = proxyBase.endsWith('/') ? proxyBase.substring(0, proxyBase.length - 1) : proxyBase;
+    const body: Record<string, Object> = {};
+    body['drive'] = drive;
+    try {
+      await NetworkManager.postJSON(`${base}/api/pan/clearCookie`, body, { timeoutMs: 8000, retries: 0 });
+      return true;
+    } catch (err) {
+      LogManager.logDebug(`[Pan] 清理 Cookie(${drive}) 失败: ${describeError(err as Object)}`);
+      return false;
+    }
   }
 
   private async playBody(source: SourceBean, flag: string, url: string): Promise<JsonObject> {

@@ -1,4 +1,5 @@
 import { Episode, MovieVideo, SortData, SourceBean } from '../services/Models';
+import { PlayQualityOption } from '../services/SourceService';
 
 /** 搜索页参数；keyword 为空时只打开搜索界面。 */
 export class SearchRouteParam {
@@ -26,18 +27,32 @@ export class DetailRouteParam {
   }
 }
 
-/** 点播播放器参数；详情页把已选线路/集数显式交给播放器。 */
+/** 点播播放器参数；支持详情页无缝携带已解析流、进度、多画质、弹幕与完整剧集列表进入全屏。 */
 export class PlayerRouteParam {
   video: MovieVideo;
   flag: string;
   episode: Episode;
   episodeIndex: number;
+  episodes: Episode[];
+  preResolvedUrl: string;
+  preResolvedHeaders: Record<string, string>;
+  qualities: PlayQualityOption[];
+  danmakuUrl: string;
+  resumeMs: number;
 
-  constructor(video: MovieVideo, flag: string, episode: Episode, episodeIndex: number) {
+  constructor(video: MovieVideo, flag: string, episode: Episode, episodeIndex: number,
+    episodes: Episode[] = [], preResolvedUrl: string = '', preResolvedHeaders: Record<string, string> = {},
+    qualities: PlayQualityOption[] = [], danmakuUrl: string = '', resumeMs: number = 0) {
     this.video = video;
     this.flag = flag;
     this.episode = episode;
     this.episodeIndex = episodeIndex;
+    this.episodes = episodes;
+    this.preResolvedUrl = preResolvedUrl;
+    this.preResolvedHeaders = preResolvedHeaders;
+    this.qualities = qualities;
+    this.danmakuUrl = danmakuUrl;
+    this.resumeMs = resumeMs;
   }
 
   static from(param: Object): PlayerRouteParam | null {

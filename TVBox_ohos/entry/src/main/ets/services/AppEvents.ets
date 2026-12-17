@@ -28,6 +28,8 @@ export const HOME_RECOMMENDATION_DID_CHANGE: string = 'tvbox.homeRecommendationD
  * CONFIG_DID_RELOAD 发出时 liveChannelGroupList 还是空的。
  */
 export const LIVE_CHANNELS_DID_LOAD: string = 'tvbox.liveChannelsDidLoad';
+/** 动态壁纸切换或重置完成，通知各页面刷新背景图层。 */
+export const WALLPAPER_DID_CHANGE: string = 'tvbox.wallpaperDidChange';
 
 /** 订阅句柄，对齐 iOS `addObserver(forName:…)` 返回的 token。退订时必须回传。 */
 export type EventToken = number;

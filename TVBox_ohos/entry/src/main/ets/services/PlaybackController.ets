@@ -16,6 +16,7 @@ interface PlayerListeners {
   timeUpdate: (positionMs: number) => void;
   durationUpdate: (durationMs: number) => void;
   videoSizeChange: (width: number, height: number) => void;
+  bufferingUpdate: (infoType: media.BufferingInfoType, value: number) => void;
   error: (error: BusinessError) => void;
 }
 
@@ -37,6 +38,8 @@ export class PlaybackCallbacks {
     (_durationMs: number, _sourceToken: number): void => {};
   onVideoSizeChange: (width: number, height: number, sourceToken: number) => void =
     (_width: number, _height: number, _sourceToken: number): void => {};
+  onBufferingChange: (buffering: boolean, sourceToken: number) => void =
+    (_buffering: boolean, _sourceToken: number): void => {};
   onError: (error: BusinessError, sourceToken: number) => void =
     (_error: BusinessError, _sourceToken: number): void => {};
 }
@@ -56,6 +59,7 @@ export class PlaybackController {
   private preparingGeneration: number = -1;
   private pendingResumeMs: number = 0;
   private preferredScaleType: media.VideoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
+  private preferredSpeedRate: number = 1.0;
   private stateValue: media.AVPlayerState = 'idle';
   private positionValue: number = 0;
   private durationValue: number = 0;
@@ -118,6 +122,50 @@ export class PlaybackController {
     }
     this.preferredScaleType = type;
     this.applyPreferredScaleType();
+  }
+
+  /** 设置播放倍速（0.5x ~ 2.0x），支持在 prepared/playing/paused/completed 态自动套用。 */
+  setSpeed(rate: number): void {
+    this.preferredSpeedRate = rate;
+    this.applyPreferredSpeed();
+  }
+
+  private mapPlaybackSpeed(rate: number): media.PlaybackSpeed {
+    if (rate <= 0.6) {
+      return media.PlaybackSpeed.SPEED_FORWARD_0_50_X;
+    }
+    if (rate <= 0.85) {
+      return media.PlaybackSpeed.SPEED_FORWARD_0_75_X;
+    }
+    if (rate <= 1.1) {
+      return media.PlaybackSpeed.SPEED_FORWARD_1_00_X;
+    }
+    if (rate <= 1.35) {
+      return media.PlaybackSpeed.SPEED_FORWARD_1_25_X;
+    }
+    if (rate <= 1.6) {
+      return media.PlaybackSpeed.SPEED_FORWARD_1_50_X;
+    }
+    if (rate <= 1.85) {
+      return media.PlaybackSpeed.SPEED_FORWARD_1_75_X;
+    }
+    return media.PlaybackSpeed.SPEED_FORWARD_2_00_X;
+  }
+
+  private applyPreferredSpeed(): void {
+    const player: media.AVPlayer | null = this.player;
+    const token: number = this.sourceGeneration;
+    if (player === null || !this.isCurrent(player, token)) {
+      return;
+    }
+    if (player.state !== 'prepared' && player.state !== 'playing' &&
+      player.state !== 'paused' && player.state !== 'completed') {
+      return;
+    }
+    try {
+      player.setSpeed(this.mapPlaybackSpeed(this.preferredSpeedRate));
+    } catch (_error) {
+    }
   }
 
   /** 返回本次加载的 token；超时任务不阻塞后续 generation 的换源。 */
@@ -379,6 +427,22 @@ export class PlaybackController {
       videoSizeChange: (width: number, height: number): void => {
         this.onVideoSizeChange(player, token, width, height);
       },
+      bufferingUpdate: (infoType: media.BufferingInfoType, _value: number): void => {
+        if (!this.isCurrent(player, token)) {
+          return;
+        }
+        if (infoType === media.BufferingInfoType.BUFFERING_START) {
+          try {
+            this.callbacks.onBufferingChange(true, token);
+          } catch (_e) {
+          }
+        } else if (infoType === media.BufferingInfoType.BUFFERING_END) {
+          try {
+            this.callbacks.onBufferingChange(false, token);
+          } catch (_e) {
+          }
+        }
+      },
       error: (error: BusinessError): void => {
         this.onPlayerError(player, token, error);
       }
@@ -389,6 +453,7 @@ export class PlaybackController {
       player.on('timeUpdate', listeners.timeUpdate);
       player.on('durationUpdate', listeners.durationUpdate);
       player.on('videoSizeChange', listeners.videoSizeChange);
+      player.on('bufferingUpdate', listeners.bufferingUpdate);
       player.on('error', listeners.error);
     } catch (error) {
       this.unsubscribe(player);
@@ -409,6 +474,7 @@ export class PlaybackController {
       });
     }
     this.applyPreferredScaleType();
+    this.applyPreferredSpeed();
     try {
       this.callbacks.onStateChange(state, token);
     } catch (_error) {
@@ -621,6 +687,7 @@ export class PlaybackController {
       player.off('timeUpdate');
       player.off('durationUpdate');
       player.off('videoSizeChange');
+      player.off('bufferingUpdate');
       player.off('error');
     } catch (_error) {
     }

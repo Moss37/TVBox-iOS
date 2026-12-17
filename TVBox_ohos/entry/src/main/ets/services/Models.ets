@@ -44,6 +44,10 @@ export class HawkConfig {
   static readonly PLAY_DECODE_MODE: string = 'play_decode_mode';
   static readonly PLAY_VLC_BUFFER_MODE: string = 'play_vlc_buffer_mode';
   static readonly PLAY_TIME_STEP: string = 'play_time_step';
+  static readonly PLAY_SCALE: string = 'play_scale';
+  static readonly TIMEOUT_SWITCH_SOURCE: string = 'timeout_switch_source';
+  static readonly ALIYUN_TOKEN: string = 'aliyun_token';
+  static readonly HISTORY_NUM: string = 'history_num';
   static readonly DOH_URL: string = 'doh_url';
   static readonly SEARCH_VIEW: string = 'search_view';
   static readonly SEARCH_CONCURRENCY: string = 'search_concurrency';
