@@ -624,18 +624,6 @@ struct DetailPage {
         .backgroundColor('#B3000000')
         .borderRadius(8)
       }
-
-      // 右下角「全屏观看」轻提示胶囊
-      Row({ space: 4 }) {
-        Text(this.hasLoadedMedia ? '⛶ 点击全屏观看' : '▶ 点击播放')
-          .fontSize(11)
-          .fontColor('#FFFFFF')
-      }
-      .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-      .backgroundColor('#99000000')
-      .borderRadius(12)
-      .align(Alignment.BottomEnd)
-      .position({ right: 10, bottom: 10 })
     }
     .width('42%')
     .constraintSize({ minWidth: 280, maxWidth: 460 })
@@ -643,7 +631,6 @@ struct DetailPage {
     .backgroundColor('#000000')
     .borderRadius(10)
     .clip(true)
-    .border({ width: 1, color: '#33FFFFFF' })
     .focusable(true)
     .onClick((): void => this.tapPreviewArea())
   }
