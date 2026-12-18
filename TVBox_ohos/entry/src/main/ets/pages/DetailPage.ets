@@ -54,6 +54,7 @@ struct DetailPage {
   private active: boolean = false;
   private loadEpoch: number = 0;
   private playEpoch: number = 0;
+  private pausedByHide: boolean = false;
 
   aboutToAppear(): void {
     this.active = true;
@@ -272,6 +273,7 @@ struct DetailPage {
     if (this.hasLoadedMedia && this.resolvedUrl.length > 0) {
       const currentMs: number = this.playback.currentTimeMs;
       this.saveProgressSnapshot();
+      this.pausedByHide = true;
       this.playback.pause().catch((): void => {});
       RouterModule.push(RouteName.PLAYER, new PlayerRouteParam(
         this.video,
@@ -288,6 +290,51 @@ struct DetailPage {
       return;
     }
     this.startPreviewEpisode(0);
+  }
+
+  private resumePreviewOnShown(): void {
+    if (!this.active || !this.pausedByHide || !this.hasLoadedMedia) {
+      return;
+    }
+    this.pausedByHide = false;
+    const saved: VodPlaybackState | null = DataStore.getPlaybackState(this.video.sourceKey, this.video.id);
+    if (saved !== null) {
+      const flagChanged: boolean = saved.flag.length > 0 && saved.flag !== this.selectedFlag &&
+        this.info !== null && this.info.playUrlMap.has(saved.flag);
+      const episodeChanged: boolean = saved.episodeIndex >= 0 && saved.episodeIndex !== this.selectedEpisodeIndex;
+      if (flagChanged || episodeChanged) {
+        if (flagChanged) {
+          this.selectedFlag = saved.flag;
+        }
+        const eps: Episode[] = this.currentEpisodes();
+        if (saved.episodeIndex >= 0 && saved.episodeIndex < eps.length) {
+          this.selectedEpisodeIndex = saved.episodeIndex;
+          this.syncGroupToSelection();
+        }
+        const resumeMs: number = saved.progressSeconds > 1 ? Math.round(saved.progressSeconds * 1000) : 0;
+        this.startPreviewEpisode(resumeMs);
+        return;
+      }
+    }
+    if (this.resolvedUrl.length > 0) {
+      const surfaceId: string = this.xComponentController.getXComponentSurfaceId();
+      if (surfaceId.length > 0) {
+        this.playback.setSurfaceId(surfaceId);
+      }
+      const resumeMs: number = saved !== null && saved.progressSeconds > 1
+        ? Math.round(saved.progressSeconds * 1000)
+        : this.playback.currentTimeMs;
+      const epoch: number = this.playEpoch + 1;
+      this.playEpoch = epoch;
+      this.buffering = true;
+      this.previewError = '';
+      this.playback.load(this.resolvedUrl, this.resolvedHeaders, resumeMs).catch((err: Object): void => {
+        if (this.active && epoch === this.playEpoch) {
+          this.buffering = false;
+          this.previewError = describeError(err);
+        }
+      });
+    }
   }
 
   private playNextEpisode(): void {
@@ -923,7 +970,11 @@ struct DetailPage {
     }
     .hideTitleBar(true)
     .backgroundColor(AppTheme.BG)
+    .onShown((): void => {
+      this.resumePreviewOnShown();
+    })
     .onHidden((): void => {
+      this.pausedByHide = true;
       this.saveProgressSnapshot();
       this.playback.pause().catch((): void => {});
     })
