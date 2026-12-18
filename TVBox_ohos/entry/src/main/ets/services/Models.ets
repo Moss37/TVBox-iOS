@@ -529,13 +529,13 @@ export class EpgInfo {
 
 // MARK: - Player Config（枚举原始值与 iOS 一致；ArkTS 枚举无方法，用独立函数）
 
-export enum PlayerEngine { System = 0, VLC = 10, IJK = 20 }
+export enum PlayerEngine { System = 0, FFmpeg = 10, VLC = 10, IJK = 20 }
 
 export function playerEngineTitle(e: PlayerEngine): string {
   switch (e) {
     case PlayerEngine.System: return '系统播放器';
-    case PlayerEngine.VLC: return 'VLC播放器';
-    case PlayerEngine.IJK: return 'IJK播放器';
+    case PlayerEngine.FFmpeg: return 'FFmpeg播放器';
+    case PlayerEngine.IJK: return 'FFmpeg播放器';
     default: return '系统播放器';
   }
 }
@@ -544,16 +544,13 @@ export function playerEngineFromRaw(raw: number, def: PlayerEngine = PlayerEngin
   if (raw === 0) {
     return PlayerEngine.System;
   }
-  if (raw === 10) {
-    return PlayerEngine.VLC;
-  }
-  if (raw === 20) {
-    return PlayerEngine.IJK;
+  if (raw === 10 || raw === 20) {
+    return PlayerEngine.FFmpeg;
   }
   return def;
 }
 
-export const PLAYER_ENGINE_AVAILABLE: PlayerEngine[] = [PlayerEngine.System, PlayerEngine.VLC, PlayerEngine.IJK];
+export const PLAYER_ENGINE_AVAILABLE: PlayerEngine[] = [PlayerEngine.System, PlayerEngine.FFmpeg];
 
 export enum VideoDecodeMode { Auto = 0, Hardware = 1, Software = 2 }
 

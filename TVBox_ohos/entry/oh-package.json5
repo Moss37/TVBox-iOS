@@ -5,6 +5,8 @@
   "main": "",
   "author": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "libtvbox_ffmpeg_player.so": "file:./src/main/cpp/types/libtvbox_ffmpeg_player"
+  }
 }
 

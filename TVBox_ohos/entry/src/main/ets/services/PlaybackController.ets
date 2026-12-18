@@ -1,6 +1,9 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
+import { FfmpegNativePlayer, FfmpegPlayerCallbacks } from './FfmpegNativePlayer';
+import { HawkConfig, PlayerEngine, playerEngineFromRaw } from './Models';
+import { Prefs } from './Preferences';
 
 const PLAYER_OPERATION_TIMEOUT_MS: number = 15000;
 const PLAYER_RELEASE_WAIT_MS: number = 2500;
@@ -47,6 +50,8 @@ export class PlaybackCallbacks {
 /** 每次换源使用独立 AVPlayer；所有异步操作与事件均以实例和 generation 双重隔离。 */
 export class PlaybackController {
   private player: media.AVPlayer | null = null;
+  private ffmpegPlayer: FfmpegNativePlayer | null = null;
+  private usingFfmpeg: boolean = false;
   private listeners: PlayerListeners | null = null;
   private callbacks: PlaybackCallbacks = new PlaybackCallbacks();
   private retainedFile: fileIo.File | null = null;
@@ -72,10 +77,17 @@ export class PlaybackController {
 
   setCallbacks(callbacks: PlaybackCallbacks): void {
     this.callbacks = callbacks;
+    if (this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.setCallbacks(this.buildFfmpegCallbacks());
+    }
   }
 
   setSurfaceId(surfaceId: string): void {
     this.surfaceId = surfaceId;
+    if (this.usingFfmpeg && this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.setSurfaceId(surfaceId);
+      return;
+    }
     const player: media.AVPlayer | null = this.player;
     const token: number = this.sourceGeneration;
     if (player !== null) {
@@ -121,6 +133,10 @@ export class PlaybackController {
       return;
     }
     this.preferredScaleType = type;
+    if (this.usingFfmpeg && this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.setVideoScaleType(type);
+      return;
+    }
     this.applyPreferredScaleType();
   }
 
@@ -168,11 +184,110 @@ export class PlaybackController {
     }
   }
 
+  private shouldUseFfmpeg(): boolean {
+    const raw: number = Prefs.getInt(HawkConfig.PLAY_TYPE, PlayerEngine.System);
+    return playerEngineFromRaw(raw, PlayerEngine.System) === PlayerEngine.FFmpeg;
+  }
+
+  private ensureFfmpegPlayer(): FfmpegNativePlayer {
+    if (this.ffmpegPlayer === null) {
+      this.ffmpegPlayer = new FfmpegNativePlayer(this.buildFfmpegCallbacks());
+    }
+    return this.ffmpegPlayer;
+  }
+
+  private buildFfmpegCallbacks(): FfmpegPlayerCallbacks {
+    return {
+      onStateChange: (state: media.AVPlayerState, sourceToken: number): void => {
+        if (!this.usingFfmpeg || sourceToken !== this.generation) {
+          return;
+        }
+        this.stateValue = state;
+        try {
+          this.callbacks.onStateChange(state, sourceToken);
+        } catch (_e) {
+        }
+      },
+      onTimeUpdate: (positionMs: number, sourceToken: number): void => {
+        if (!this.usingFfmpeg || sourceToken !== this.generation) {
+          return;
+        }
+        this.positionValue = positionMs;
+        try {
+          this.callbacks.onTimeUpdate(positionMs, sourceToken);
+        } catch (_e) {
+        }
+      },
+      onDurationUpdate: (durationMs: number, sourceToken: number): void => {
+        if (!this.usingFfmpeg || sourceToken !== this.generation) {
+          return;
+        }
+        this.durationValue = durationMs;
+        try {
+          this.callbacks.onDurationUpdate(durationMs, sourceToken);
+        } catch (_e) {
+        }
+      },
+      onVideoSizeChange: (width: number, height: number, sourceToken: number): void => {
+        if (!this.usingFfmpeg || sourceToken !== this.generation) {
+          return;
+        }
+        this.videoWidthValue = width;
+        this.videoHeightValue = height;
+        try {
+          this.callbacks.onVideoSizeChange(width, height, sourceToken);
+        } catch (_e) {
+        }
+      },
+      onBufferingChange: (buffering: boolean, sourceToken: number): void => {
+        if (!this.usingFfmpeg || sourceToken !== this.generation) {
+          return;
+        }
+        try {
+          this.callbacks.onBufferingChange(buffering, sourceToken);
+        } catch (_e) {
+        }
+      },
+      onError: (error: BusinessError, sourceToken: number): void => {
+        if (!this.usingFfmpeg || sourceToken !== this.generation) {
+          return;
+        }
+        try {
+          this.callbacks.onError(error, sourceToken);
+        } catch (_e) {
+        }
+      }
+    };
+  }
+
   /** 返回本次加载的 token；超时任务不阻塞后续 generation 的换源。 */
   load(url: string, headers: Record<string, string>, resumeMs: number = 0): Promise<number> {
     const token: number = this.invalidateSource();
+    const useFfmpeg: boolean = this.shouldUseFfmpeg();
     const task = async (): Promise<number> => {
+      if (this.ffmpegPlayer !== null && !useFfmpeg) {
+        this.ffmpegPlayer.stop(true);
+      }
       await this.detachCurrentPlayer();
+      if (token !== this.generation) {
+        return token;
+      }
+      this.usingFfmpeg = useFfmpeg;
+      if (useFfmpeg) {
+        const ff: FfmpegNativePlayer = this.ensureFfmpegPlayer();
+        this.sourceGeneration = token;
+        this.positionValue = 0;
+        this.durationValue = 0;
+        this.videoWidthValue = 0;
+        this.videoHeightValue = 0;
+        this.stateValue = 'initialized';
+        ff.setVideoScaleType(this.preferredScaleType);
+        if (this.surfaceId.length > 0) {
+          ff.setSurfaceId(this.surfaceId);
+        }
+        ff.load(token, url, headers, resumeMs);
+        return token;
+      }
       await this.createAndLoad(token, url, headers, resumeMs);
       return token;
     };
@@ -181,6 +296,9 @@ export class PlaybackController {
 
   async reset(): Promise<void> {
     const token: number = this.invalidateSource();
+    if (this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.stop(false);
+    }
     const detached: Promise<void> = this.detachCurrentPlayer();
     if (token === this.generation) {
       this.stateValue = 'idle';
@@ -191,6 +309,10 @@ export class PlaybackController {
   }
 
   async play(): Promise<void> {
+    if (this.usingFfmpeg && this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.play();
+      return;
+    }
     const player: media.AVPlayer | null = this.player;
     const token: number = this.sourceGeneration;
     if (player !== null && this.isCurrent(player, token) &&
@@ -200,6 +322,10 @@ export class PlaybackController {
   }
 
   async pause(): Promise<void> {
+    if (this.usingFfmpeg && this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.pause();
+      return;
+    }
     const player: media.AVPlayer | null = this.player;
     const token: number = this.sourceGeneration;
     if (player !== null && this.isCurrent(player, token) && this.stateValue === 'playing') {
@@ -217,6 +343,10 @@ export class PlaybackController {
 
   async seek(positionMs: number): Promise<void> {
     const target: number = Math.max(0, Math.round(positionMs));
+    if (this.usingFfmpeg && this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.seek(target);
+      return;
+    }
     const player: media.AVPlayer | null = this.player;
     const token: number = this.sourceGeneration;
     if (player !== null && this.isCurrent(player, token) &&
@@ -230,6 +360,10 @@ export class PlaybackController {
 
   async teardown(): Promise<void> {
     const token: number = this.invalidateSource();
+    if (this.ffmpegPlayer !== null) {
+      this.ffmpegPlayer.stop(true);
+    }
+    this.usingFfmpeg = false;
     const detached: Promise<void> = this.detachCurrentPlayer();
     if (token === this.generation) {
       this.stateValue = 'released';

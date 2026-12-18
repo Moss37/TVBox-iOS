@@ -2,7 +2,7 @@ import { display, promptAction } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { ApiConfig, LiveSourceOption } from '../services/ApiConfig';
 import { AppEvents, EventToken, LIVE_CHANNELS_DID_LOAD } from '../services/AppEvents';
-import { EpgInfo, HawkConfig, LiveChannelGroup, LiveChannelItem } from '../services/Models';
+import { EpgInfo, HawkConfig, LiveChannelGroup, LiveChannelItem, PlayerEngine, playerEngineFromRaw, playerEngineTitle } from '../services/Models';
 import { EpgService, EpgSnapshot } from '../services/EpgService';
 import { copyLiveGroups, LiveFavoriteStore } from '../services/LiveData';
 import { LivePlaybackCallbacks, LivePlaybackCoordinator, LIVE_SCALE_MODE_COUNT,
@@ -60,6 +60,7 @@ struct LivePage {
   @State private rightGroupIndex: number = 0;
 
   @State private scaleMode: number = 0;
+  @State private playerEngine: PlayerEngine = PlayerEngine.System;
   @State private timeoutSec: number = 10;
   @State private reverseSwitch: boolean = false;
   @State private crossGroup: boolean = true;
@@ -98,6 +99,7 @@ struct LivePage {
     this.active = true;
     this.configureCallbacks();
     this.scaleMode = this.coordinator.scaleMode;
+    this.playerEngine = playerEngineFromRaw(Prefs.getInt(HawkConfig.PLAY_TYPE, PlayerEngine.System), PlayerEngine.System);
     this.timeoutSec = Prefs.getInt(HawkConfig.LIVE_CONNECT_TIMEOUT, 10);
     this.reverseSwitch = Prefs.getBool(HawkConfig.LIVE_CHANNEL_REVERSE, false);
     this.crossGroup = Prefs.getBool(HawkConfig.LIVE_CROSS_GROUP, true);
@@ -546,8 +548,8 @@ struct LivePage {
       return out;
     }
     if (this.rightGroupIndex === 2) {
-      // 播放解码
-      return ['系统硬解'];
+      // 播放解码（双播放器切换）
+      return ['系统播放器', 'FFmpeg播放器'];
     }
     if (this.rightGroupIndex === 3) {
       // 超时换源
@@ -581,7 +583,7 @@ struct LivePage {
       return idx === this.scaleMode;
     }
     if (this.rightGroupIndex === 2) {
-      return idx === 0;
+      return idx === (this.playerEngine === PlayerEngine.FFmpeg ? 1 : 0);
     }
     if (this.rightGroupIndex === 3) {
       return TIMEOUT_VALUES[idx] === this.timeoutSec;
@@ -612,6 +614,16 @@ struct LivePage {
     if (this.rightGroupIndex === 1) {
       this.coordinator.setScaleMode(idx);
       this.scaleMode = this.coordinator.scaleMode;
+      return;
+    }
+    if (this.rightGroupIndex === 2) {
+      const nextEngine: PlayerEngine = idx === 1 ? PlayerEngine.FFmpeg : PlayerEngine.System;
+      if (this.playerEngine !== nextEngine) {
+        this.playerEngine = nextEngine;
+        Prefs.setInt(HawkConfig.PLAY_TYPE, nextEngine);
+        this.coordinator.reloadCurrentLine();
+        this.toast(`已切换为${playerEngineTitle(nextEngine)}`);
+      }
       return;
     }
     if (this.rightGroupIndex === 3) {

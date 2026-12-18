@@ -5,7 +5,7 @@ import { DanmakuService } from '../services/DanmakuService';
 import { DataStore } from '../services/DataStore';
 import { describeError } from '../services/Http';
 import { ImageLoader } from '../services/ImageLoader';
-import { HawkConfig, MultiRepoEntry, SourceBean } from '../services/Models';
+import { HawkConfig, MultiRepoEntry, PlayerEngine, playerEngineFromRaw, playerEngineTitle, SourceBean } from '../services/Models';
 import { Prefs } from '../services/Preferences';
 import { SourceService } from '../services/SourceService';
 import { WallpaperService } from '../services/WallpaperService';
@@ -16,6 +16,8 @@ import { SourcePickerDialog } from '../components/SourcePickerDialog';
 import { WallpaperBackground } from '../components/WallpaperBackground';
 
 const HOME_REC_LABELS: string[] = ['豆瓣热播', '站点推荐', '观看历史'];
+const PLAYER_ENGINE_LABELS: string[] = ['系统播放器', 'FFmpeg播放器'];
+const PLAYER_ENGINE_VALUES: PlayerEngine[] = [PlayerEngine.System, PlayerEngine.FFmpeg];
 const SEARCH_VIEW_LABELS: string[] = ['缩略图', '文字列表'];
 const SCALE_LABELS: string[] = ['默认', '铺满', '16:9', '4:3'];
 const STEP_LABELS: string[] = ['5秒', '10秒', '15秒', '30秒', '60秒'];
@@ -44,6 +46,7 @@ struct SettingsPage {
   @State private searchViewIndex: number = 0;
   @State private searchConcurrency: number = 16;
   @State private danmakuEnabled: boolean = true;
+  @State private playerEngine: PlayerEngine = PlayerEngine.System;
   @State private scaleIndex: number = 0;
   @State private fastStepSec: number = 10;
   @State private timeoutSwitchSec: number = 10;
@@ -110,6 +113,7 @@ struct SettingsPage {
     this.searchViewIndex = Math.max(0, Math.min(1, Prefs.getInt(HawkConfig.SEARCH_VIEW, 0)));
     this.searchConcurrency = Math.max(1, Math.min(32, Prefs.getInt(HawkConfig.SEARCH_CONCURRENCY, 16)));
     this.danmakuEnabled = DanmakuService.enabled;
+    this.playerEngine = playerEngineFromRaw(Prefs.getInt(HawkConfig.PLAY_TYPE, PlayerEngine.System), PlayerEngine.System);
     this.scaleIndex = Math.max(0, Math.min(3, Prefs.getInt(HawkConfig.PLAY_SCALE, 0)));
     this.fastStepSec = Prefs.getInt(HawkConfig.PLAY_TIME_STEP, 10);
     this.timeoutSwitchSec = Prefs.getInt(HawkConfig.TIMEOUT_SWITCH_SOURCE, 10);
@@ -160,6 +164,11 @@ struct SettingsPage {
     } else if (id === 'danmaku') {
       this.danmakuEnabled = idx === 0;
       DanmakuService.enabled = this.danmakuEnabled;
+    } else if (id === 'player_engine') {
+      const selected: PlayerEngine = PLAYER_ENGINE_VALUES[idx] ?? PlayerEngine.System;
+      this.playerEngine = selected;
+      Prefs.setInt(HawkConfig.PLAY_TYPE, selected);
+      this.toast(`播放器已切换为${playerEngineTitle(selected)}`);
     }
   }
 
@@ -408,6 +417,12 @@ struct SettingsPage {
                 GridItem() {
                   this.settingTile('弹幕开关', this.danmakuEnabled ? '开启' : '关闭', '#B8C0D0', () => {
                     this.openOptionModal('danmaku', '弹幕开关', ['开启', '关闭'], this.danmakuEnabled ? 0 : 1);
+                  })
+                }
+                GridItem() {
+                  this.settingTile('播放器', playerEngineTitle(this.playerEngine), '#91CAFF', () => {
+                    const idx: number = this.playerEngine === PlayerEngine.FFmpeg ? 1 : 0;
+                    this.openOptionModal('player_engine', '播放器选择', PLAYER_ENGINE_LABELS, idx);
                   })
                 }
                 GridItem() {

@@ -1,0 +1,6 @@
+{
+  "name": "libtvbox_ffmpeg_player.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "FFmpeg + GLES3 + OHAudio native player for TVBox HarmonyOS"
+}

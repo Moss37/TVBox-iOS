@@ -215,6 +215,8 @@ iOS 用 `.configDidReload` / `.liveChannelsDidLoad` 两个通知驱动 UI 刷新
 **Spider(type=3) 代理契约**：POST 到 `{proxyUrl}/api/spider/{method}`，body 带 `jarUrl/sourceKey/api/ext(+extra)`。`resolveSpider` 负责把 `jar/ext/api` 的相对路径按配置 base 解析成绝对；对 `Token.jar / csp_Ali / csp_KungFu404` 注入 `ali_token`。`spiderJarURL(bean)` + `md5Hex(jarUrl)` 生成 jarKey（鉴权浮层用）。
 辅助：`syncAliToken`、`clearSpiderCache`。
 
+当前实现使用配置的远程 Spider 代理。本地 Android Guest + ART Worker 的 HarmonyOS 移植设计（复用 iOS Kernarium 执行链路，另建 OHOS native runtime 与 N-API 桥接）见 [`ART_RUNTIME_PORT.md`](ART_RUNTIME_PORT.md)。
+
 **豆瓣热播兜底 `getDoubanHot()`**：首页无推荐位/未配置时用。走 `new_search_subjects` API，**浏览器 UA + douban Referer**；封面 URL 追加 `@User-Agent=…@Referer=…` 后缀（供播放/加载时带头）；结果 `tag="douban_hot"`，点击走搜索而非详情。
 **流式搜索 `searchAllStream`**：多源并发增量产出（iOS AsyncStream）→ HarmonyOS 用 `AsyncIterable`/回调分批 emit。
 
@@ -401,10 +403,10 @@ HarmonyOS **主用 `media.AVPlayer` + `XComponent`**（surfaceId 绑定）。抽
 
 ### 8.3 引擎兜底与直播 FLV
 
-iOS 靠 VLC 承接 FLV 直播、边缘容器、冷门音频。HarmonyOS **无 VLC**，是最大风险（见 §11）：
+iOS 靠 VLC 承接 FLV 直播、边缘容器、冷门音频。HarmonyOS 当前尚未接入 VLC；libVLC/OHOS native 移植与集成方案见 [`VLC_PORT.md`](VLC_PORT.md)：
 - 直播优先 AVPlayer（HLS/部分 FLV 视 ROM 编解码支持而定）。
 - 失败兜底策略：每个 URL 只兜底一次（对齐 iOS `engineFallbackUsed`）；先重试，再进错误态提示。
-- 若确需 FLV/RTMP：评估 ROM 原生支持或引入三方解码（不在本期简化范围内，标注为后续）。
+- VLC 完成前，FLV/RTMP 与冷门音频仍按现有能力降级或报错，不假设系统播放器支持。
 
 ---
 

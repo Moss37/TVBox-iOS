@@ -14,6 +14,9 @@
 
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const STORE_NAME: string = 'tvbox_prefs';
 /** 配置历史地址列表键（iOS 用字面量 "api_history"，不在 HawkConfig 内）。 */
@@ -23,6 +26,7 @@ const API_HISTORY_CAP: number = 20;
 
 class PreferencesStore {
   private store: preferences.Preferences | null = null;
+  private backupFilePath: string = '';
   private cache: Map<string, Object> = new Map<string, Object>();
   private initPromise: Promise<void> | null = null;
 
@@ -36,6 +40,8 @@ class PreferencesStore {
   }
 
   private async doInit(context: common.UIAbilityContext): Promise<void> {
+    this.backupFilePath = `${context.filesDir}/${STORE_NAME}.json`;
+    this.loadFromJsonBackup();
     try {
       const opts: preferences.Options = { name: STORE_NAME };
       const s = await preferences.getPreferences(context, opts);
@@ -43,10 +49,77 @@ class PreferencesStore {
       const all: Object = await s.getAll();
       const rec = all as Record<string, Object>;
       for (const k of Object.keys(rec)) {
-        this.cache.set(k, rec[k]);
+        if (!this.cache.has(k)) {
+          this.cache.set(k, rec[k]);
+        }
+      }
+      hilog.info(0x0000, 'TVBoxPrefs', 'init loaded keys=%{public}d play_type=%{public}d live=%{public}s',
+        this.cache.size, this.getInt('play_type', 0), this.getString('live_api_url', ''));
+    } catch (err) {
+      hilog.error(0x0000, 'TVBoxPrefs', 'init failed: %{public}s', `${err}`);
+    }
+  }
+
+  private loadFromJsonBackup(): void {
+    if (this.backupFilePath.length === 0) {
+      return;
+    }
+    try {
+      if (!fileIo.accessSync(this.backupFilePath)) {
+        return;
+      }
+      const stat = fileIo.statSync(this.backupFilePath);
+      if (stat.size <= 0 || stat.size > 4 * 1024 * 1024) {
+        return;
+      }
+      const file = fileIo.openSync(this.backupFilePath, fileIo.OpenMode.READ_ONLY);
+      try {
+        const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+        const readLen: number = fileIo.readSync(file.fd, buf);
+        if (readLen > 0) {
+          const decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
+          const text: string = decoder.decodeToString(new Uint8Array(buf, 0, readLen));
+          const parsed: Object = JSON.parse(text) as Object;
+          if (parsed !== null && typeof parsed === 'object') {
+            const rec = parsed as Record<string, Object>;
+            for (const k of Object.keys(rec)) {
+              const val: Object | undefined = rec[k];
+              if (val !== undefined && val !== null) {
+                this.cache.set(k, val);
+              }
+            }
+          }
+        }
+      } finally {
+        fileIo.closeSync(file);
       }
     } catch (err) {
-      console.error(`[Preferences] init failed: ${err}`);
+      hilog.error(0x0000, 'TVBoxPrefs', 'loadFromJsonBackup failed: %{public}s', `${err}`);
+    }
+  }
+
+  private saveJsonBackupSync(): void {
+    if (this.backupFilePath.length === 0) {
+      return;
+    }
+    try {
+      const obj: Record<string, Object> = {};
+      this.cache.forEach((v: Object, k: string): void => {
+        obj[k] = v;
+      });
+      const content: string = JSON.stringify(obj);
+      const file = fileIo.openSync(
+        this.backupFilePath,
+        fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY
+      );
+      try {
+        fileIo.writeSync(file.fd, content);
+        fileIo.fsyncSync(file.fd);
+      } finally {
+        fileIo.closeSync(file);
+      }
+    } catch (err) {
+      hilog.error(0x0000, 'TVBoxPrefs', 'saveJsonBackupSync failed: %{public}s', `${err}`);
     }
   }
 
@@ -137,27 +210,35 @@ class PreferencesStore {
 
   remove(key: string): void {
     this.cache.delete(key);
+    this.saveJsonBackupSync();
     const s = this.store;
     if (s === null) {
       return;
     }
-    s.delete(key).then(() => {
-      s.flush();
-    }).catch((err: Object) => {
-      console.error(`[Preferences] delete failed key=${key}: ${err}`);
-    });
+    try {
+      s.deleteSync(key);
+      s.flush().catch((err: Object) => {
+        hilog.error(0x0000, 'TVBoxPrefs', 'flush after delete failed key=%{public}s: %{public}s', key, `${err}`);
+      });
+    } catch (err) {
+      hilog.error(0x0000, 'TVBoxPrefs', 'deleteSync failed key=%{public}s: %{public}s', key, `${err}`);
+    }
   }
 
   private persist(key: string, value: preferences.ValueType): void {
+    this.saveJsonBackupSync();
     const s = this.store;
     if (s === null) {
       return;
     }
-    s.put(key, value).then(() => {
-      s.flush();
-    }).catch((err: Object) => {
-      console.error(`[Preferences] put failed key=${key}: ${err}`);
-    });
+    try {
+      s.putSync(key, value);
+      s.flush().catch((err: Object) => {
+        hilog.error(0x0000, 'TVBoxPrefs', 'flush failed key=%{public}s: %{public}s', key, `${err}`);
+      });
+    } catch (err) {
+      hilog.error(0x0000, 'TVBoxPrefs', 'putSync failed key=%{public}s: %{public}s', key, `${err}`);
+    }
   }
 
   // MARK: - 配置历史（对齐 iOS ApiConfig.recordApiHistory：去重 + 前置插入 + cap 20）

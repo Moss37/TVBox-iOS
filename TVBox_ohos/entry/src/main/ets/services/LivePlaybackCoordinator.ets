@@ -180,6 +180,13 @@ export class LivePlaybackCoordinator {
     return this.playback.videoHeight;
   }
 
+  /** 切换播放器内核后，按当前频道和线路重新加载。 */
+  reloadCurrentLine(): void {
+    if (this.playbackGroupIndexValue >= 0 && this.channelIndexValue >= 0) {
+      this.selectLine(Math.max(0, this.lineIndexValue));
+    }
+  }
+
   /** 切换画面比例：立即落盘并套用到当前播放器（未 prepared 时会在就绪后自动补上）。 */
   setScaleMode(mode: number): void {
     const normalized: number = this.normalizeScaleMode(mode);
