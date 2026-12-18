@@ -33,6 +33,7 @@ export class FfmpegNativePlayer {
   private durationValue: number = 0;
   private videoWidthValue: number = 0;
   private videoHeightValue: number = 0;
+  private fpsValue: number = 0;
   private pendingResumeMs: number = 0;
   private pollTimer: number = -1;
   private playingUrl: string = '';
@@ -65,6 +66,21 @@ export class FfmpegNativePlayer {
 
   get videoHeight(): number {
     return this.videoHeightValue;
+  }
+
+  get currentFps(): number {
+    return this.fpsValue;
+  }
+
+  getBytesRead(): number {
+    if (activeNativeOwner !== this) {
+      return 0;
+    }
+    try {
+      return tvboxFfmpegPlayer.getBytesRead();
+    } catch (_e) {
+      return 0;
+    }
   }
 
   setSurfaceId(surfaceId: string): void {
@@ -105,6 +121,7 @@ export class FfmpegNativePlayer {
     this.durationValue = 0;
     this.videoWidthValue = 0;
     this.videoHeightValue = 0;
+    this.fpsValue = 0;
     this.startedForCurrentSource = false;
     this.stateValue = 'initialized';
 
@@ -209,6 +226,7 @@ export class FfmpegNativePlayer {
     this.durationValue = 0;
     this.videoWidthValue = 0;
     this.videoHeightValue = 0;
+    this.fpsValue = 0;
   }
 
   private stopInternal(released: boolean): void {
@@ -263,7 +281,14 @@ export class FfmpegNativePlayer {
   }
 
   private handleNativeEvent(event: NativePlayerEvent): void {
-    if (activeNativeOwner !== this || event.state === 'fps') {
+    if (activeNativeOwner !== this) {
+      return;
+    }
+    if (event.state === 'fps') {
+      const sampled: number = event.fps ?? 0;
+      if (Number.isFinite(sampled) && sampled >= 0) {
+        this.fpsValue = Math.round(sampled);
+      }
       return;
     }
     hilog.info(0x0000, 'TVBoxFFmpeg', 'event gen=%{public}d/%{public}d state=%{public}s size=%{public}dx%{public}d err=%{public}d:%{public}s',

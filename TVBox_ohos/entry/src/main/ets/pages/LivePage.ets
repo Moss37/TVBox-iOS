@@ -66,9 +66,13 @@ struct LivePage {
   @State private crossGroup: boolean = true;
   @State private showResolution: boolean = false;
   @State private showTime: boolean = false;
+  @State private showFps: boolean = false;
+  @State private showNetSpeed: boolean = false;
 
   @State private videoWidth: number = 0;
   @State private videoHeight: number = 0;
+  @State private currentFps: number = 0;
+  @State private netSpeedText: string = '';
   @State private favoriteKeys: string[] = [];
   @State private epgNow: string = '';
   @State private epgNext: string = '';
@@ -94,6 +98,8 @@ struct LivePage {
   private bannerTimer: number = -1;
   private clockTimer: number = -1;
   private epgTimer: number = -1;
+  private lastSampleBytes: number = 0;
+  private lastSampleTimeMs: number = 0;
 
   aboutToAppear(): void {
     this.active = true;
@@ -105,11 +111,14 @@ struct LivePage {
     this.crossGroup = Prefs.getBool(HawkConfig.LIVE_CROSS_GROUP, true);
     this.showResolution = Prefs.getBool(HawkConfig.LIVE_SHOW_RESOLUTION, false);
     this.showTime = Prefs.getBool(HawkConfig.LIVE_SHOW_TIME, false);
+    this.showFps = Prefs.getBool(HawkConfig.LIVE_SHOW_FPS, false);
+    this.showNetSpeed = Prefs.getBool(HawkConfig.LIVE_SHOW_NET_SPEED, false);
     this.favoriteKeys = LiveFavoriteStore.all();
     this.updateClock();
     this.clockTimer = setInterval((): void => {
       if (this.active) {
         this.updateClock();
+        this.sampleOverlayMetrics();
       }
     }, 1000);
     this.liveToken = AppEvents.on(LIVE_CHANNELS_DID_LOAD, (): void => {
@@ -325,6 +334,36 @@ struct LivePage {
       return `${st} - ${et}  ${info.title}`;
     }
     return info.title;
+  }
+
+  private sampleOverlayMetrics(): void {
+    if (this.showFps) {
+      this.currentFps = this.coordinator.currentFps;
+    }
+    if (this.showNetSpeed) {
+      const now: number = Date.now();
+      const totalBytes: number = this.coordinator.getBytesRead();
+      if (this.lastSampleTimeMs > 0 && now > this.lastSampleTimeMs && totalBytes >= this.lastSampleBytes) {
+        const deltaBytes: number = totalBytes - this.lastSampleBytes;
+        const deltaSec: number = (now - this.lastSampleTimeMs) / 1000;
+        const bps: number = deltaSec > 0 ? deltaBytes / deltaSec : 0;
+        this.netSpeedText = this.formatSpeed(bps);
+      } else if (totalBytes === 0) {
+        this.netSpeedText = '0 KB/s';
+      }
+      this.lastSampleBytes = totalBytes;
+      this.lastSampleTimeMs = now;
+    }
+  }
+
+  private formatSpeed(bytesPerSec: number): string {
+    if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) {
+      return '0 KB/s';
+    }
+    if (bytesPerSec >= 1024 * 1024) {
+      return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+    }
+    return `${Math.round(bytesPerSec / 1024)} KB/s`;
   }
 
   private updateClock(): void {
@@ -561,7 +600,9 @@ struct LivePage {
         `换台反转：${this.reverseSwitch ? '开' : '关'}`,
         `跨选分类：${this.crossGroup ? '开' : '关'}`,
         `显示分辨率：${this.showResolution ? '开' : '关'}`,
-        `显示时间：${this.showTime ? '开' : '关'}`
+        `显示时间：${this.showTime ? '开' : '关'}`,
+        `显示FPS：${this.showFps ? '开' : '关'}`,
+        `显示网速：${this.showNetSpeed ? '开' : '关'}`
       ];
     }
     if (this.rightGroupIndex === 5) {
@@ -593,6 +634,8 @@ struct LivePage {
       if (idx === 1) { return this.crossGroup; }
       if (idx === 2) { return this.showResolution; }
       if (idx === 3) { return this.showTime; }
+      if (idx === 4) { return this.showFps; }
+      if (idx === 5) { return this.showNetSpeed; }
     }
     if (this.rightGroupIndex === 5) {
       const liveOpts: LiveSourceOption[] = ApiConfig.liveSourceOptions;
@@ -646,6 +689,17 @@ struct LivePage {
       } else if (idx === 3) {
         this.showTime = !this.showTime;
         Prefs.setBool(HawkConfig.LIVE_SHOW_TIME, this.showTime);
+      } else if (idx === 4) {
+        this.showFps = !this.showFps;
+        Prefs.setBool(HawkConfig.LIVE_SHOW_FPS, this.showFps);
+      } else if (idx === 5) {
+        this.showNetSpeed = !this.showNetSpeed;
+        Prefs.setBool(HawkConfig.LIVE_SHOW_NET_SPEED, this.showNetSpeed);
+        if (!this.showNetSpeed) {
+          this.netSpeedText = '';
+          this.lastSampleBytes = 0;
+          this.lastSampleTimeMs = 0;
+        }
       }
       return;
     }
@@ -988,20 +1042,44 @@ struct LivePage {
         .height(this.frameHeightAttr())
         .backgroundColor('#000000')
 
-        // 2. 四角可选悬浮信息（左上分辨率 / 右上时间）
-        if (this.showResolution && this.videoWidth > 0 && this.videoHeight > 0) {
-          Text(`${this.videoWidth}×${this.videoHeight}`)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#E6FFFFFF')
-            .position({ left: 20, top: 16 })
-            .hitTestBehavior(HitTestMode.None)
+        // 2. 四角可选悬浮信息（左上：分辨率 / FPS / 网速；右上：时间）
+        if ((this.showResolution && this.videoWidth > 0 && this.videoHeight > 0) ||
+          (this.showFps && this.currentFps > 0) ||
+          (this.showNetSpeed && this.netSpeedText.length > 0)) {
+          Row({ space: 10 }) {
+            if (this.showResolution && this.videoWidth > 0 && this.videoHeight > 0) {
+              Text(`${this.videoWidth}×${this.videoHeight}`)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#E6FFFFFF')
+            }
+            if (this.showFps && this.currentFps > 0) {
+              Text(`${this.currentFps} FPS`)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#91CAFF')
+            }
+            if (this.showNetSpeed && this.netSpeedText.length > 0) {
+              Text(this.netSpeedText)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#A8D830')
+            }
+          }
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .backgroundColor('#80000000')
+          .borderRadius(6)
+          .position({ left: 20, top: 16 })
+          .hitTestBehavior(HitTestMode.None)
         }
         if (this.showTime) {
           Text(this.clockText)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor('#E6FFFFFF')
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor('#80000000')
+            .borderRadius(6)
             .position({ right: 20, top: 16 })
             .hitTestBehavior(HitTestMode.None)
         }

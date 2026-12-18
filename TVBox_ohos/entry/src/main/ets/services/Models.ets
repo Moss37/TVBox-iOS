@@ -35,9 +35,10 @@ export class HawkConfig {
   static readonly LIVE_CHANNEL_REVERSE: string = 'live_channel_reverse';
   /** 跨选分类：换台越过分组边界时跳下一/上一分类。 */
   static readonly LIVE_CROSS_GROUP: string = 'live_cross_group';
-  /** 直播悬浮信息开关：分辨率 / 时间 / 网速。 */
+  /** 直播悬浮信息开关：分辨率 / 时间 / FPS / 网速。 */
   static readonly LIVE_SHOW_RESOLUTION: string = 'live_show_resolution';
   static readonly LIVE_SHOW_TIME: string = 'live_show_time';
+  static readonly LIVE_SHOW_FPS: string = 'live_show_fps';
   static readonly LIVE_SHOW_NET_SPEED: string = 'live_show_net_speed';
   /** 直播频道收藏，JSON 字符串；独立于点播收藏，避免同名键冲突。 */
   static readonly LIVE_FAVORITES: string = 'live_favorites';

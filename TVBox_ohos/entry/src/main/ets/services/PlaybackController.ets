@@ -124,6 +124,20 @@ export class PlaybackController {
     return this.videoHeightValue;
   }
 
+  get currentFps(): number {
+    if (this.usingFfmpeg && this.ffmpegPlayer !== null) {
+      return this.ffmpegPlayer.currentFps;
+    }
+    return 0;
+  }
+
+  getBytesRead(): number {
+    if (this.usingFfmpeg && this.ffmpegPlayer !== null) {
+      return this.ffmpegPlayer.getBytesRead();
+    }
+    return 0;
+  }
+
   /**
    * 设置画面缩放方式。AVPlayer 只允许在 prepared/playing/paused/completed 态赋值，
    * 故先记住偏好，待状态满足后再套用（换台后也能自动恢复）。
