@@ -132,7 +132,7 @@ class DanmakuServiceImpl {
   private parseBiliXml(xml: string): DanmakuItem[] {
     const out: DanmakuItem[] = [];
     let cursor: number = 0;
-    while (cursor < xml.length && out.length < 3000) {
+    while (cursor < xml.length && out.length < 10000) {
       const start: number = xml.indexOf('<d ', cursor);
       if (start < 0) {
         break;
@@ -178,7 +178,7 @@ class DanmakuServiceImpl {
       }
     }
     for (const entry of list) {
-      if (out.length >= 3000) {
+      if (out.length >= 10000) {
         break;
       }
       if (Array.isArray(entry)) {

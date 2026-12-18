@@ -1,4 +1,16 @@
+import { displaySync } from '@kit.ArkGraphics2D';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DanmakuItem, DanmakuService } from '../services/DanmakuService';
+
+const MAX_ACTIVE_DANMAKU: number = 100;
+const MAX_TRACKS: number = 16;
+const HORIZONTAL_GAP_VP: number = 28;
+
+interface RasterizedDanmaku {
+  width: number;
+  height: number;
+  bitmap: ImageBitmap | null;
+}
 
 class ActiveDanmaku {
   text: string;
@@ -6,32 +18,46 @@ class ActiveDanmaku {
   x: number;
   y: number;
   width: number;
+  height: number;
   speedVpPerSec: number;
   mode: number;
   lifeSec: number;
   track: number;
+  bitmap: ImageBitmap | null;
 
-  constructor(text: string, color: string, x: number, y: number, width: number,
-    speedVpPerSec: number, mode: number, track: number) {
+  constructor(text: string, color: string, x: number, y: number, width: number, height: number,
+    speedVpPerSec: number, mode: number, track: number, bitmap: ImageBitmap | null) {
     this.text = text;
     this.color = color;
     this.x = x;
     this.y = y;
     this.width = width;
+    this.height = height;
     this.speedVpPerSec = speedVpPerSec;
     this.mode = mode;
     this.lifeSec = 0;
     this.track = track;
+    this.bitmap = bitmap;
+  }
+
+  dispose(): void {
+    if (this.bitmap !== null) {
+      try {
+        this.bitmap.close();
+      } catch (_e) {
+      }
+      this.bitmap = null;
+    }
   }
 }
 
 /**
- * Canvas 弹幕覆盖层，对齐 iOS 2.0 `DanmakuOverlayView`：
- * - 支持滚动（mode=1）、底部固定（mode=4）、顶部固定（mode=5）三种弹幕；
- * - 使用 `vp` 字体单位，4K/高 DPI 屏下字号与描边清晰锐利；
- * - 响应 `DanmakuService` 的开关、字号、速度、透明度、显示区域占比与播放器倍速；
- * - 支持异步加载弹幕到达后自动重定位、拖动进度条清空重排，以及无总时长流相对时钟兜底；
- * - `HitTestMode.None` 不拦截播放器点击与手势。
+ * 高性能 VSync + 离屏位图缓存弹幕引擎：
+ * - 通过 `@kit.ArkGraphics2D` `DisplaySync` 对齐系统 VSync（60fps），消除 `setInterval` 帧率抖动；
+ * - 每条弹幕入场时通过 `OffscreenCanvas` 预渲染为 `ImageBitmap`，滚动帧仅执行 `drawImage` 纹理合成，
+ *   避免海量弹幕下每帧重复矢量 `strokeText/fillText` 导致的掉帧卡顿；
+ * - 物理防追尾轨道调度：海量并发时自动选空轨或优雅限流，杜绝重叠与追尾；
+ * - 支持滚动（mode=1）、底部固定（mode=4）、顶部固定（mode=5），以及倍速/暂停/进度条跳转同步。
  */
 @Component
 export struct DanmakuOverlay {
@@ -52,28 +78,55 @@ export struct DanmakuOverlay {
   private useRelativeClock: boolean = false;
   private canvasWidth: number = 0;
   private canvasHeight: number = 0;
-  private timerId: number = -1;
-  private lastTickMs: number = 0;
+  private syncObj: displaySync.DisplaySync | null = null;
+  private fallbackTimerId: number = -1;
+  private lastTimestampNs: number = 0;
+  private lastFallbackMs: number = 0;
   private mounted: boolean = false;
-  private trackLastRight: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  private canvasDirty: boolean = false;
+  private lastRenderedFontSize: number = -1;
+  private trackTails: (ActiveDanmaku | null)[] = [];
+  private topTrackOccupiedUntil: number[] = [];
+  private bottomTrackOccupiedUntil: number[] = [];
+
+  // 性能统计（每秒打一次日志，便于压测观察海量弹幕帧率）
+  private perfFrameCount: number = 0;
+  private perfWindowStartMs: number = 0;
 
   aboutToAppear(): void {
     this.mounted = true;
-    this.lastTickMs = Date.now();
-    this.startLoop();
+    this.resetTrackArrays();
+    this.lastRenderedFontSize = DanmakuService.fontSize;
+    this.startFrameLoop();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
-    if (this.timerId >= 0) {
-      clearInterval(this.timerId);
-      this.timerId = -1;
+    this.stopFrameLoop();
+    this.clearActiveList();
+  }
+
+  private resetTrackArrays(): void {
+    this.trackTails = [];
+    this.topTrackOccupiedUntil = [];
+    this.bottomTrackOccupiedUntil = [];
+    for (let i: number = 0; i < MAX_TRACKS; i++) {
+      this.trackTails.push(null);
+      this.topTrackOccupiedUntil.push(0);
+      this.bottomTrackOccupiedUntil.push(0);
+    }
+  }
+
+  private clearActiveList(): void {
+    for (let i: number = 0; i < this.activeList.length; i++) {
+      this.activeList[i].dispose();
     }
     this.activeList = [];
+    this.resetTrackArrays();
   }
 
   private onItemsChange(): void {
-    this.activeList = [];
+    this.clearActiveList();
     this.localClockSec = 0;
     this.lastTimeSec = -1;
     this.useRelativeClock = this.shouldUseRelativeClock(this.currentTimeSec);
@@ -86,8 +139,23 @@ export struct DanmakuOverlay {
 
   private onSettingsChange(): void {
     if (!this.danmakuEnabled) {
-      this.activeList = [];
+      this.clearActiveList();
       this.clearCanvas();
+      return;
+    }
+    const newFontSize: number = DanmakuService.fontSize;
+    if (newFontSize !== this.lastRenderedFontSize) {
+      this.lastRenderedFontSize = newFontSize;
+      // 字号变化时重新生成当前屏幕弹幕的离屏位图，即时生效
+      for (let i: number = 0; i < this.activeList.length; i++) {
+        const d: ActiveDanmaku = this.activeList[i];
+        d.dispose();
+        const built = this.rasterizeDanmaku(d.text, d.color, newFontSize);
+        d.width = built.width;
+        d.height = built.height;
+        d.bitmap = built.bitmap;
+      }
+      this.canvasDirty = true;
     }
   }
 
@@ -96,7 +164,6 @@ export struct DanmakuOverlay {
       return false;
     }
     const maxItemSec: number = this.items[this.items.length - 1].timeSec;
-    // 无总时长流（如 HLS 直播/测试流）PTS 可能从数小时起步，改用相对播放时长循环驱动弹幕
     return this.durationSec <= 0 && nowSec > maxItemSec + 30;
   }
 
@@ -109,9 +176,8 @@ export struct DanmakuOverlay {
     if (this.useRelativeClock) {
       return;
     }
-    // 检测用户拖动进度条（回跳或前跳超过 2.5s）
     if (this.lastTimeSec < 0 || Math.abs(nowSec - this.lastTimeSec) > 2.5) {
-      this.activeList = [];
+      this.clearActiveList();
       this.cursorIndex = this.findStartIndex(Math.max(0, nowSec - 0.5));
       this.lastTimeSec = nowSec;
       this.spawnDueItems(nowSec);
@@ -135,16 +201,63 @@ export struct DanmakuOverlay {
     return lo;
   }
 
-  private measureDanmakuWidth(text: string, fontSize: number): number {
+  private rasterizeDanmaku(text: string, color: string, fontSize: number): RasterizedDanmaku {
+    const padX: number = 6;
+    const padY: number = 4;
+    const lineH: number = Math.ceil(fontSize * 1.35) + padY * 2;
+    let textW: number = Math.max(40, text.length * fontSize * 0.95);
     try {
       this.ctx.font = `bold ${fontSize}vp sans-serif`;
-      const m = this.ctx.measureText(text);
-      if (m && Number.isFinite(m.width) && m.width > 0) {
-        return m.width;
+      const measured = this.ctx.measureText(text);
+      if (measured && Number.isFinite(measured.width) && measured.width > 0) {
+        textW = Math.ceil(measured.width);
       }
     } catch (_e) {
     }
-    return Math.max(40, text.length * fontSize * 0.95);
+    const bmpW: number = Math.max(16, Math.min(2048, textW + padX * 2));
+    const bmpH: number = Math.max(16, lineH);
+    try {
+      const off: OffscreenCanvas = new OffscreenCanvas(bmpW, bmpH);
+      const offCtx: OffscreenCanvasRenderingContext2D = off.getContext('2d', this.settings);
+      offCtx.font = `bold ${fontSize}vp sans-serif`;
+      offCtx.textBaseline = 'middle';
+      offCtx.lineJoin = 'round';
+      offCtx.lineWidth = 3;
+      offCtx.strokeStyle = '#CC000000';
+      offCtx.fillStyle = color;
+      const midY: number = bmpH / 2;
+      offCtx.strokeText(text, padX, midY);
+      offCtx.fillText(text, padX, midY);
+      const bmp: ImageBitmap = off.transferToImageBitmap();
+      return { width: bmpW, height: bmpH, bitmap: bmp };
+    } catch (_e) {
+      return { width: bmpW, height: bmpH, bitmap: null };
+    }
+  }
+
+  private findScrollTrack(trackCount: number, newWidth: number, newSpeed: number): number {
+    const cw: number = this.canvasWidth;
+    for (let t: number = 0; t < trackCount; t++) {
+      const tail: ActiveDanmaku | null = this.trackTails[t];
+      if (tail === null) {
+        return t;
+      }
+      const tailRight: number = tail.x + tail.width;
+      // 1. 尾部必须完全进入屏幕并留出间距
+      if (tailRight + HORIZONTAL_GAP_VP > cw) {
+        continue;
+      }
+      // 2. 物理防追尾：新弹幕左缘到达屏幕左侧前不能追上旧弹幕右缘
+      if (newSpeed > tail.speedVpPerSec && tail.speedVpPerSec > 0) {
+        const tailTimeToClear: number = Math.max(0, tailRight) / tail.speedVpPerSec;
+        const newTimeToLeft: number = cw / newSpeed;
+        if (tailTimeToClear > newTimeToLeft) {
+          continue;
+        }
+      }
+      return t;
+    }
+    return -1;
   }
 
   private spawnDueItems(nowSec: number): void {
@@ -152,80 +265,181 @@ export struct DanmakuOverlay {
       return;
     }
     const fontSize: number = DanmakuService.fontSize;
-    const rowHeight: number = fontSize + 12;
-    const maxAreaHeight: number = Math.max(rowHeight, this.canvasHeight * DanmakuService.areaRatio);
-    const trackCount: number = Math.max(1, Math.min(this.trackLastRight.length, Math.floor(maxAreaHeight / rowHeight)));
+    const rowHeight: number = Math.ceil(fontSize * 1.4) + 10;
+    const maxAreaHeight: number = Math.max(rowHeight, (this.canvasHeight - 48) * DanmakuService.areaRatio);
+    const trackCount: number = Math.max(1, Math.min(MAX_TRACKS, Math.floor(maxAreaHeight / rowHeight)));
     const rate: number = Math.max(0.5, Math.min(2.0, this.playbackRate));
-    const baseSpeed: number = (130 + this.canvasWidth * 0.11) * DanmakuService.speed * rate;
+    const baseSpeed: number = (135 + this.canvasWidth * 0.115) * DanmakuService.speed * rate;
+    const nowWallMs: number = Date.now();
 
     let spawnedInTick: number = 0;
-    while (this.cursorIndex < this.items.length && spawnedInTick < 8) {
+    // 单帧最多光栅化 6 条新弹幕，避免突发大量弹幕时尖峰卡顿
+    while (this.cursorIndex < this.items.length && spawnedInTick < 6) {
       const it: DanmakuItem = this.items[this.cursorIndex];
-      if (it.timeSec > nowSec + 0.2) {
+      if (it.timeSec > nowSec + 0.15) {
         break;
       }
       this.cursorIndex = this.cursorIndex + 1;
-      if (nowSec - it.timeSec > 2.0) {
+      if (nowSec - it.timeSec > 1.8) {
         continue;
       }
-      if (this.activeList.length >= 64) {
-        break;
+      if (this.activeList.length >= MAX_ACTIVE_DANMAKU) {
+        continue;
       }
-      const textWidth: number = this.measureDanmakuWidth(it.text, fontSize);
+
       const isStatic: boolean = it.mode === 4 || it.mode === 5;
-      let bestTrack: number = spawnedInTick % trackCount;
-      if (!isStatic) {
-        for (let t: number = 0; t < trackCount; t++) {
-          if (this.trackLastRight[t] < this.canvasWidth - 36) {
-            bestTrack = t;
+      const speed: number = isStatic ? 0 : baseSpeed * (0.94 + (it.text.length % 4) * 0.04);
+      const approxWidth: number = Math.max(40, it.text.length * fontSize * 0.95) + 12;
+
+      let chosenTrack: number = -1;
+      if (it.mode === 5) {
+        const limit: number = Math.min(3, trackCount);
+        for (let t: number = 0; t < limit; t++) {
+          if (this.topTrackOccupiedUntil[t] <= nowWallMs) {
+            chosenTrack = t;
+            this.topTrackOccupiedUntil[t] = nowWallMs + 3600;
             break;
           }
         }
+      } else if (it.mode === 4) {
+        const limit: number = Math.min(3, trackCount);
+        for (let t: number = 0; t < limit; t++) {
+          if (this.bottomTrackOccupiedUntil[t] <= nowWallMs) {
+            chosenTrack = t;
+            this.bottomTrackOccupiedUntil[t] = nowWallMs + 3600;
+            break;
+          }
+        }
+      } else {
+        chosenTrack = this.findScrollTrack(trackCount, approxWidth, speed);
       }
-      let y: number = 36 + bestTrack * rowHeight + fontSize;
+
+      if (chosenTrack < 0) {
+        // 轨道全满：优雅丢弃以保 60fps 与画面整洁
+        continue;
+      }
+
+      const built = this.rasterizeDanmaku(it.text, it.color, fontSize);
+      let y: number = 34 + chosenTrack * rowHeight;
       if (it.mode === 4) {
-        // 底部固定弹幕
-        const bottomTrack: number = spawnedInTick % Math.min(3, trackCount);
-        y = Math.max(fontSize + 36, this.canvasHeight - 86 - bottomTrack * rowHeight);
+        y = Math.max(34, this.canvasHeight - 92 - chosenTrack * rowHeight - built.height);
       } else if (it.mode === 5) {
-        // 顶部固定弹幕：避开滚动弹幕首行
-        const topTrack: number = Math.min(trackCount - 1, 1 + (spawnedInTick % Math.min(2, trackCount)));
-        y = 36 + topTrack * rowHeight + fontSize;
+        y = 34 + Math.min(trackCount - 1, chosenTrack) * rowHeight;
       }
       const startX: number = isStatic
-        ? Math.max(12, (this.canvasWidth - textWidth) / 2)
-        : this.canvasWidth + 12;
-      const speed: number = isStatic ? 0 : baseSpeed * (0.92 + (it.text.length % 5) * 0.04);
-      this.activeList.push(new ActiveDanmaku(it.text, it.color, startX, y, textWidth, speed, it.mode, bestTrack));
+        ? Math.max(12, (this.canvasWidth - built.width) / 2)
+        : this.canvasWidth + 8;
+
+      const node: ActiveDanmaku = new ActiveDanmaku(
+        it.text, it.color, startX, y, built.width, built.height, speed, it.mode, chosenTrack, built.bitmap
+      );
+      this.activeList.push(node);
       if (!isStatic) {
-        this.trackLastRight[bestTrack] = startX + textWidth;
+        this.trackTails[chosenTrack] = node;
       }
       spawnedInTick = spawnedInTick + 1;
     }
   }
 
-  private startLoop(): void {
-    if (this.timerId >= 0) {
-      clearInterval(this.timerId);
-    }
-    this.timerId = setInterval((): void => {
-      if (!this.mounted) {
-        return;
-      }
-      const now: number = Date.now();
-      const dtSec: number = Math.min(0.1, Math.max(0.01, (now - this.lastTickMs) / 1000));
-      this.lastTickMs = now;
-      if (this.danmakuEnabled && this.playing && this.items.length > 0 && this.useRelativeClock) {
-        this.localClockSec = this.localClockSec + dtSec * Math.max(0.5, Math.min(2.0, this.playbackRate));
-        const maxItemSec: number = this.items[this.items.length - 1].timeSec;
-        if (maxItemSec > 0 && this.localClockSec > maxItemSec + 4) {
-          this.localClockSec = 0;
-          this.cursorIndex = 0;
+  private startFrameLoop(): void {
+    this.stopFrameLoop();
+    try {
+      const sync: displaySync.DisplaySync = displaySync.create();
+      const range: ExpectedFrameRateRange = {
+        expected: 60,
+        min: 30,
+        max: 60
+      };
+      sync.setExpectedFrameRateRange(range);
+      sync.on('frame', (info: displaySync.IntervalInfo): void => {
+        if (!this.mounted) {
+          return;
         }
-        this.spawnDueItems(this.localClockSec);
+        let dtSec: number = 1 / 60;
+        if (this.lastTimestampNs > 0 && info.timestamp > this.lastTimestampNs) {
+          dtSec = Math.min(0.05, Math.max(0.004, (info.timestamp - this.lastTimestampNs) / 1000000000));
+        }
+        this.lastTimestampNs = info.timestamp;
+        this.onFrameTick(dtSec);
+      });
+      sync.start();
+      this.syncObj = sync;
+      hilog.info(0x0000, 'TVBoxDanmaku', 'DisplaySync 60fps started');
+    } catch (err) {
+      hilog.warn(0x0000, 'TVBoxDanmaku', 'DisplaySync unavailable, fallback to 16ms timer: %{public}s', `${err}`);
+      this.lastFallbackMs = Date.now();
+      this.fallbackTimerId = setInterval((): void => {
+        if (!this.mounted) {
+          return;
+        }
+        const now: number = Date.now();
+        const dtSec: number = Math.min(0.05, Math.max(0.008, (now - this.lastFallbackMs) / 1000));
+        this.lastFallbackMs = now;
+        this.onFrameTick(dtSec);
+      }, 16);
+    }
+  }
+
+  private stopFrameLoop(): void {
+    if (this.syncObj !== null) {
+      try {
+        this.syncObj.stop();
+        this.syncObj.off('frame');
+      } catch (_e) {
       }
-      this.stepAndRender(dtSec);
-    }, 33);
+      this.syncObj = null;
+    }
+    if (this.fallbackTimerId >= 0) {
+      clearInterval(this.fallbackTimerId);
+      this.fallbackTimerId = -1;
+    }
+    this.lastTimestampNs = 0;
+  }
+
+  private onFrameTick(dtSec: number): void {
+    if (this.canvasWidth <= 0 || this.canvasHeight <= 0) {
+      return;
+    }
+    if (this.danmakuEnabled && this.playing && this.items.length > 0 && this.useRelativeClock) {
+      this.localClockSec = this.localClockSec + dtSec * Math.max(0.5, Math.min(2.0, this.playbackRate));
+      const maxItemSec: number = this.items[this.items.length - 1].timeSec;
+      if (maxItemSec > 0 && this.localClockSec > maxItemSec + 3) {
+        this.localClockSec = 0;
+        this.cursorIndex = 0;
+      }
+      this.spawnDueItems(this.localClockSec);
+    }
+
+    if (!this.danmakuEnabled || this.activeList.length === 0) {
+      if (this.canvasDirty) {
+        this.clearCanvas();
+        this.canvasDirty = false;
+      }
+      return;
+    }
+
+    if (!this.playing && !this.canvasDirty) {
+      return;
+    }
+
+    this.stepAndRender(dtSec);
+    this.recordPerfTick();
+  }
+
+  private recordPerfTick(): void {
+    const now: number = Date.now();
+    if (this.perfWindowStartMs === 0) {
+      this.perfWindowStartMs = now;
+      this.perfFrameCount = 0;
+    }
+    this.perfFrameCount += 1;
+    if (now - this.perfWindowStartMs >= 2000) {
+      const fps: number = Math.round(this.perfFrameCount * 1000 / Math.max(1, now - this.perfWindowStartMs));
+      hilog.info(0x0000, 'TVBoxDanmaku', 'render fps=%{public}d active=%{public}d total=%{public}d',
+        fps, this.activeList.length, this.items.length);
+      this.perfWindowStartMs = now;
+      this.perfFrameCount = 0;
+    }
   }
 
   private clearCanvas(): void {
@@ -235,27 +449,21 @@ export struct DanmakuOverlay {
   }
 
   private stepAndRender(dtSec: number): void {
-    if (this.canvasWidth <= 0 || this.canvasHeight <= 0) {
-      return;
-    }
-    this.ctx.clearRect(0, 0, this.canvasWidth, this.canvasHeight);
-    if (!this.danmakuEnabled || this.activeList.length === 0) {
-      return;
-    }
+    const ctx: CanvasRenderingContext2D = this.ctx;
+    ctx.clearRect(0, 0, this.canvasWidth, this.canvasHeight);
+    ctx.globalAlpha = DanmakuService.alpha;
+    this.canvasDirty = true;
+
+    const rate: number = Math.max(0.5, Math.min(2.0, this.playbackRate));
+    const speedScale: number = DanmakuService.speed * rate;
+    const staticLifetime: number = 3.6 / Math.max(0.6, speedScale);
     const fontSize: number = DanmakuService.fontSize;
-    const alpha: number = DanmakuService.alpha;
-    const speedScale: number = DanmakuService.speed * Math.max(0.5, Math.min(2.0, this.playbackRate));
-    this.ctx.font = `bold ${fontSize}vp sans-serif`;
-    this.ctx.globalAlpha = alpha;
-    this.ctx.lineWidth = 3;
-    this.ctx.strokeStyle = '#CC000000';
+    let fallbackFontApplied: boolean = false;
 
-    for (let t: number = 0; t < this.trackLastRight.length; t++) {
-      this.trackLastRight[t] = 0;
-    }
-
-    const kept: ActiveDanmaku[] = [];
-    for (const d of this.activeList) {
+    let writeIdx: number = 0;
+    const len: number = this.activeList.length;
+    for (let i: number = 0; i < len; i++) {
+      const d: ActiveDanmaku = this.activeList[i];
       const isStatic: boolean = d.mode === 4 || d.mode === 5;
       if (this.playing) {
         d.lifeSec = d.lifeSec + dtSec;
@@ -264,22 +472,31 @@ export struct DanmakuOverlay {
         }
       }
       const alive: boolean = isStatic
-        ? d.lifeSec < (3.8 / Math.max(0.6, speedScale))
-        : (d.x + d.width > -24);
+        ? d.lifeSec < staticLifetime
+        : (d.x + d.width > -16);
+
       if (alive) {
-        this.ctx.fillStyle = d.color;
-        this.ctx.strokeText(d.text, d.x, d.y);
-        this.ctx.fillText(d.text, d.x, d.y);
-        if (!isStatic && d.track >= 0 && d.track < this.trackLastRight.length) {
-          const rightEdge: number = d.x + d.width;
-          if (rightEdge > this.trackLastRight[d.track]) {
-            this.trackLastRight[d.track] = rightEdge;
+        if (d.bitmap !== null) {
+          ctx.drawImage(d.bitmap, Math.round(d.x), Math.round(d.y));
+        } else {
+          if (!fallbackFontApplied) {
+            ctx.font = `bold ${fontSize}vp sans-serif`;
+            ctx.textBaseline = 'top';
+            fallbackFontApplied = true;
           }
+          ctx.fillStyle = d.color;
+          ctx.fillText(d.text, Math.round(d.x), Math.round(d.y));
         }
-        kept.push(d);
+        this.activeList[writeIdx] = d;
+        writeIdx += 1;
+      } else {
+        if (!isStatic && d.track >= 0 && d.track < this.trackTails.length && this.trackTails[d.track] === d) {
+          this.trackTails[d.track] = null;
+        }
+        d.dispose();
       }
     }
-    this.activeList = kept;
+    this.activeList.length = writeIdx;
   }
 
   build() {
