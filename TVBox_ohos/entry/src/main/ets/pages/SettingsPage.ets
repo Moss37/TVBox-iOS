@@ -636,6 +636,7 @@ struct SettingsPage {
                 .backgroundColor('#F2F4F7')
                 .borderRadius(8)
                 .padding({ left: 12, right: 12 })
+                .cancelButton({ style: CancelButtonStyle.INPUT })
                 .onChange((val: string): void => {
                   this.inputModalValue = val;
                 })
@@ -650,6 +651,16 @@ struct SettingsPage {
                   .borderRadius(8)
                   .onClick((): void => {
                     this.inputModalVisible = false;
+                  })
+                Button('清空')
+                  .width(84)
+                  .height(40)
+                  .fontSize(14)
+                  .fontColor('#1F2329')
+                  .backgroundColor('#E5E7EB')
+                  .borderRadius(8)
+                  .onClick((): void => {
+                    this.inputModalValue = '';
                   })
                 Button('确定')
                   .layoutWeight(1)

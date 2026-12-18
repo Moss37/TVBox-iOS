@@ -356,6 +356,19 @@ struct LivePage {
     }
   }
 
+  private fpsColor(): string {
+    if (this.currentFps >= 48) {
+      return '#00E5FF';
+    }
+    if (this.currentFps >= 24) {
+      return '#34C759';
+    }
+    if (this.currentFps >= 15) {
+      return '#FFD60A';
+    }
+    return '#FF453A';
+  }
+
   private formatSpeed(bytesPerSec: number): string {
     if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) {
       return '0 KB/s';
@@ -595,15 +608,8 @@ struct LivePage {
       return TIMEOUT_VALUES.map((v: number): string => `${v} 秒`);
     }
     if (this.rightGroupIndex === 4) {
-      // 偏好设置
-      return [
-        `换台反转：${this.reverseSwitch ? '开' : '关'}`,
-        `跨选分类：${this.crossGroup ? '开' : '关'}`,
-        `显示分辨率：${this.showResolution ? '开' : '关'}`,
-        `显示时间：${this.showTime ? '开' : '关'}`,
-        `显示FPS：${this.showFps ? '开' : '关'}`,
-        `显示网速：${this.showNetSpeed ? '开' : '关'}`
-      ];
+      // 偏好设置（6 项顺序与文案完全对齐 iOS 2.0 LiveViewController.swift：亮蓝字开启 / 白字关闭）
+      return ['显示时间', '显示网速', '分辨率显示', 'FPS显示', '换台反转', '跨选分类'];
     }
     if (this.rightGroupIndex === 5) {
       // 直播地址
@@ -630,12 +636,12 @@ struct LivePage {
       return TIMEOUT_VALUES[idx] === this.timeoutSec;
     }
     if (this.rightGroupIndex === 4) {
-      if (idx === 0) { return this.reverseSwitch; }
-      if (idx === 1) { return this.crossGroup; }
+      if (idx === 0) { return this.showTime; }
+      if (idx === 1) { return this.showNetSpeed; }
       if (idx === 2) { return this.showResolution; }
-      if (idx === 3) { return this.showTime; }
-      if (idx === 4) { return this.showFps; }
-      if (idx === 5) { return this.showNetSpeed; }
+      if (idx === 3) { return this.showFps; }
+      if (idx === 4) { return this.reverseSwitch; }
+      if (idx === 5) { return this.crossGroup; }
     }
     if (this.rightGroupIndex === 5) {
       const liveOpts: LiveSourceOption[] = ApiConfig.liveSourceOptions;
@@ -678,21 +684,9 @@ struct LivePage {
     }
     if (this.rightGroupIndex === 4) {
       if (idx === 0) {
-        this.reverseSwitch = !this.reverseSwitch;
-        Prefs.setBool(HawkConfig.LIVE_CHANNEL_REVERSE, this.reverseSwitch);
-      } else if (idx === 1) {
-        this.crossGroup = !this.crossGroup;
-        Prefs.setBool(HawkConfig.LIVE_CROSS_GROUP, this.crossGroup);
-      } else if (idx === 2) {
-        this.showResolution = !this.showResolution;
-        Prefs.setBool(HawkConfig.LIVE_SHOW_RESOLUTION, this.showResolution);
-      } else if (idx === 3) {
         this.showTime = !this.showTime;
         Prefs.setBool(HawkConfig.LIVE_SHOW_TIME, this.showTime);
-      } else if (idx === 4) {
-        this.showFps = !this.showFps;
-        Prefs.setBool(HawkConfig.LIVE_SHOW_FPS, this.showFps);
-      } else if (idx === 5) {
+      } else if (idx === 1) {
         this.showNetSpeed = !this.showNetSpeed;
         Prefs.setBool(HawkConfig.LIVE_SHOW_NET_SPEED, this.showNetSpeed);
         if (!this.showNetSpeed) {
@@ -700,6 +694,18 @@ struct LivePage {
           this.lastSampleBytes = 0;
           this.lastSampleTimeMs = 0;
         }
+      } else if (idx === 2) {
+        this.showResolution = !this.showResolution;
+        Prefs.setBool(HawkConfig.LIVE_SHOW_RESOLUTION, this.showResolution);
+      } else if (idx === 3) {
+        this.showFps = !this.showFps;
+        Prefs.setBool(HawkConfig.LIVE_SHOW_FPS, this.showFps);
+      } else if (idx === 4) {
+        this.reverseSwitch = !this.reverseSwitch;
+        Prefs.setBool(HawkConfig.LIVE_CHANNEL_REVERSE, this.reverseSwitch);
+      } else if (idx === 5) {
+        this.crossGroup = !this.crossGroup;
+        Prefs.setBool(HawkConfig.LIVE_CROSS_GROUP, this.crossGroup);
       }
       return;
     }
@@ -1042,45 +1048,46 @@ struct LivePage {
         .height(this.frameHeightAttr())
         .backgroundColor('#000000')
 
-        // 2. 四角可选悬浮信息（左上：分辨率 / FPS / 网速；右上：时间）
-        if ((this.showResolution && this.videoWidth > 0 && this.videoHeight > 0) ||
-          (this.showFps && this.currentFps > 0) ||
-          (this.showNetSpeed && this.netSpeedText.length > 0)) {
-          Row({ space: 10 }) {
-            if (this.showResolution && this.videoWidth > 0 && this.videoHeight > 0) {
-              Text(`${this.videoWidth}×${this.videoHeight}`)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#E6FFFFFF')
-            }
-            if (this.showFps && this.currentFps > 0) {
-              Text(`${this.currentFps} FPS`)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#91CAFF')
-            }
-            if (this.showNetSpeed && this.netSpeedText.length > 0) {
-              Text(this.netSpeedText)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#A8D830')
-            }
+        // 2. 四角悬浮信息（像素级对齐 iOS 2.0 LiveViewController.swift：无背景大号白字+轻阴影）
+        //    左上角：分辨率 / 左下角：FPS / 右上角：时间 / 右下角：网速
+        if (this.showResolution && this.videoWidth > 0 && this.videoHeight > 0) {
+          Text(`${this.videoWidth}x${this.videoHeight}`)
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+            .textShadow({ radius: 2, color: '#BF000000', offsetX: 0, offsetY: 1 })
+            .position({ left: 20, top: 16 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        if (this.showFps && this.currentFps > 0) {
+          Text() {
+            Span(`${this.currentFps}`)
+              .fontColor(this.fpsColor())
+            Span(' FPS')
+              .fontColor('#E6FFFFFF')
           }
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .backgroundColor('#80000000')
-          .borderRadius(6)
-          .position({ left: 20, top: 16 })
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .textShadow({ radius: 2, color: '#BF000000', offsetX: 0, offsetY: 1 })
+          .position({ left: 20, bottom: 16 })
           .hitTestBehavior(HitTestMode.None)
         }
         if (this.showTime) {
           Text(this.clockText)
-            .fontSize(14)
+            .fontSize(17)
             .fontWeight(FontWeight.Medium)
-            .fontColor('#E6FFFFFF')
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .backgroundColor('#80000000')
-            .borderRadius(6)
+            .fontColor('#FFFFFF')
+            .textShadow({ radius: 2, color: '#BF000000', offsetX: 0, offsetY: 1 })
             .position({ right: 20, top: 16 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        if (this.showNetSpeed && this.netSpeedText.length > 0) {
+          Text(this.netSpeedText)
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+            .textShadow({ radius: 2, color: '#BF000000', offsetX: 0, offsetY: 1 })
+            .position({ right: 20, bottom: 16 })
             .hitTestBehavior(HitTestMode.None)
         }
 
