@@ -83,6 +83,7 @@ struct LivePage {
   private active: boolean = false;
   private surfaceReady: boolean = false;
   private started: boolean = false;
+  private triggeredLiveFetch: boolean = false;
   private lastSignature: string = '';
   private liveToken: EventToken = 0;
   private epgToken: number = 0;
@@ -186,6 +187,14 @@ struct LivePage {
     }
     const snapshot: LiveChannelGroup[] = copyLiveGroups(ApiConfig.liveChannelGroupList);
     if (snapshot.length === 0) {
+      const savedLive: string = Prefs.getString(HawkConfig.LIVE_API_URL).trim();
+      if (savedLive.length > 0 && !this.triggeredLiveFetch) {
+        this.triggeredLiveFetch = true;
+        this.loading = true;
+        this.statusText = '正在加载直播频道…';
+        ApiConfig.applyLiveUrl(savedLive);
+        return;
+      }
       this.loading = false;
       this.statusText = '暂无直播源';
       return;

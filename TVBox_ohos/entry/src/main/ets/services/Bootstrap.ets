@@ -139,9 +139,14 @@ class BootstrapImpl {
    * 未配置时也置真 —— 那种情况根本不会去加载，UI 走首启配置页。
    */
   private startConfigLoad(): void {
+    const standaloneLive: string = Prefs.getString(HawkConfig.LIVE_API_URL).trim();
     if (!this.isConfigured()) {
-      LogManager.logInfo('未配置点播接口，跳过启动配置加载');
+      LogManager.logInfo('未配置点播接口，跳过点播配置加载');
       ApiConfig.configDidLoad = true;
+      if (standaloneLive.length > 0) {
+        LogManager.logInfo(`检测到已配置独立直播地址，启动加载: ${standaloneLive}`);
+        ApiConfig.applyLiveUrl(standaloneLive);
+      }
       return;
     }
     const url: string = Prefs.getString(HawkConfig.API_URL);
