@@ -1007,22 +1007,19 @@ struct LivePage {
         Column()
           .width('100%')
           .height('100%')
+          .backgroundColor(Color.Transparent)
           .focusable(true)
           .id(INPUT_FOCUS_ID)
           .defaultFocus(true)
           .onKeyEvent((event: KeyEvent): boolean => this.handleKey(event))
+          .onClick((event: ClickEvent): void => {
+            this.handleTap(event.x);
+          })
           .gesture(
-            GestureGroup(GestureMode.Parallel,
-              TapGesture({ count: 1 })
-                .onAction((event: GestureEvent): void => {
-                  const localX: number = event.fingerList.length > 0 ? event.fingerList[0].localX : 0;
-                  this.handleTap(localX);
-                }),
-              PanGesture({ fingers: 1, direction: PanDirection.All, distance: SWIPE_THRESHOLD })
-                .onActionEnd((event: GestureEvent): void => {
-                  this.handleSwipe(event.offsetX, event.offsetY);
-                })
-            )
+            PanGesture({ fingers: 1, direction: PanDirection.All, distance: SWIPE_THRESHOLD })
+              .onActionEnd((event: GestureEvent): void => {
+                this.handleSwipe(event.offsetX, event.offsetY);
+              })
           )
 
         // 5. 空直播源引导（含直接退出按钮，绝不卡死黑屏）
