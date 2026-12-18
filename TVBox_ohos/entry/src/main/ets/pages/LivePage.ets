@@ -1,81 +1,71 @@
-/**
- * pages/LivePage.ets — 直播页（对齐 iOS LiveViewController / 安卓 LivePlayActivity 的核心行为）。
- *
- * 分工：
- *   - LivePlaybackCoordinator 独占频道/分组/线路选择、恢复、持久化、守卫与换源重试；
- *   - PlaybackController 独占 media.AVPlayer 生命周期（本页只给 surfaceId、只读状态）；
- *   - EpgService 独立拉取节目单，本页用 request token 拒收过期结果；
- *   - 本页只负责渲染、输入（遥控器/键盘/触摸）与面板互斥，不直接碰播放器。
- *
- * 刻意的取舍：
- *   - 不显示网速。HarmonyOS 的 AVPlayer 不对外暴露流吞吐量，拿不到真实字节数就只能编，
- *     宁可整块不显示，也不放一个假数字。
- *   - 分辨率只显示播放器真实上报的 videoSizeChange；未上报（0）时显示占位符，不做猜测。
- *   - 只暴露系统播放器。VLC/IJK 引擎在本仓没有真实实现，不伪装成可选。
- *   - 遥控器/键盘输入集中在单一全屏可聚焦层处理；面板内容全部 focusable(false)。
- *     焦点因此始终留在那一层，方向键继续驱动面板光标，不必和系统的焦点移动逻辑抢按键。
- *     注意：本页必须在按键回调里对已处理的键返回 true；一旦返回 false，
- *     ArkUI 就会自行做方向焦点移动，焦点可能离开输入层，之后按键就不再送到这里。
- *   - 面板列表不是焦点节点，列表不会跟着光标滚，故显式 scrollToIndex 把光标滚进视口。
- */
-
-import { display } from '@kit.ArkUI';
+import { display, promptAction } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
-import { ApiConfig } from '../services/ApiConfig';
+import { ApiConfig, LiveSourceOption } from '../services/ApiConfig';
 import { AppEvents, EventToken, LIVE_CHANNELS_DID_LOAD } from '../services/AppEvents';
-import { EpgInfo } from '../services/Models';
+import { EpgInfo, HawkConfig, LiveChannelGroup, LiveChannelItem } from '../services/Models';
 import { EpgService, EpgSnapshot } from '../services/EpgService';
-import { HawkConfig, LiveChannelGroup, LiveChannelItem, PlayerEngine,
-  playerEngineTitle } from '../services/Models';
 import { copyLiveGroups, LiveFavoriteStore } from '../services/LiveData';
 import { LivePlaybackCallbacks, LivePlaybackCoordinator, LIVE_SCALE_MODE_COUNT,
   liveScaleModeTitle } from '../services/LivePlaybackCoordinator';
 import { Prefs } from '../services/Preferences';
-import { AppTheme } from '../common/Theme';
+import { RouteName, RouterModule } from '../common/RouterModule';
 
-/** 面板无操作自动隐藏时长。 */
 const PANEL_AUTO_HIDE_MS: number = 6000;
-/** EPG 会话刷新周期（节目单本身按 30 分钟缓存，这里只负责推进「当前/下一」）。 */
+const BANNER_AUTO_HIDE_MS: number = 3800;
 const EPG_REFRESH_MS: number = 60000;
-/** 时钟刷新周期。 */
-const CLOCK_REFRESH_MS: number = 20000;
-/** 触摸滑动判定阈值（vp）。 */
 const SWIPE_THRESHOLD: number = 36;
 
 const PANEL_NONE: number = 0;
-const PANEL_CHANNELS: number = 1;
-const PANEL_SETTINGS: number = 2;
+const PANEL_LEFT_CHANNELS: number = 1;
+const PANEL_RIGHT_SETTINGS: number = 2;
 
-/** 频道面板内的焦点区。 */
-const SECTION_GROUPS: number = 0;
-const SECTION_CHANNELS: number = 1;
+const RIGHT_GROUPS: string[] = [
+  '线路选择',
+  '画面比例',
+  '播放解码',
+  '超时换源',
+  '偏好设置',
+  '直播地址',
+  '退出直播'
+];
 
-/** 设置面板内的焦点区。 */
-const SECTION_SCALE: number = 0;
-const SECTION_LINES: number = 1;
-const SECTION_ACTIONS: number = 2;
-
-const ACTION_FAVORITE: number = 0;
-const ACTION_RETRY: number = 1;
-
-/** 画面比例网格列数：与方向键 ±3（上下）/ ±1（左右）的判定保持一致。 */
-const SCALE_COLUMNS: number = 3;
-
+const TIMEOUT_VALUES: number[] = [5, 10, 15, 20, 30];
 const INPUT_FOCUS_ID: string = 'live-input-root';
 
+/**
+ * 影视仓 2.0 直播页，像素级对齐 iOS 2.0 `LiveViewController.swift`（`live_real_play/drawer/menu.png`）：
+ * - 全屏无遮挡视频画面 + 底部悬浮深黑半透明圆角频道信息条（序号|频道名、当前/下档 EPG、线路胶囊）；
+ * - 屏幕分左/中/右三区：
+ *     左区（< 35%）→ 唤出左侧双列频道抽屉（左列分类 + 中列带序号频道 + 最右竖排「节目»信息」）；
+ *     右区（> 65%）→ 唤出右侧双列设置抽屉（左列二级取值 + 右列一级设置组，末项「退出直播」）；
+ *     中区（35%~65%）→ 有面板则收起，无面板则展示底部频道信息条；
+ * - 键盘 ESC / 返回键：先关面板，面板已关则 `RouterModule.pop()` 退出直播；
+ * - 空直播源时居中显示「配置地址」与「退出直播」按钮，绝不卡死在黑屏页。
+ */
 @Component
 struct LivePage {
   @State private groups: LiveChannelGroup[] = [];
-  @State private selectedGroupIndex: number = -1;
+  @State private selectedGroupIndex: number = 0;
   @State private playbackGroupIndex: number = -1;
   @State private channelIndex: number = -1;
-  @State private lineIndex: number = -1;
+  @State private lineIndex: number = 0;
   @State private statusText: string = '正在准备直播…';
   @State private loading: boolean = true;
   @State private playing: boolean = false;
   @State private errorMessage: string = '';
+
   @State private panel: number = PANEL_NONE;
+  @State private bannerVisible: boolean = true;
+  @State private epgDrawerMode: boolean = false;
+  @State private rightGroupIndex: number = 0;
+
   @State private scaleMode: number = 0;
+  @State private timeoutSec: number = 10;
+  @State private reverseSwitch: boolean = false;
+  @State private crossGroup: boolean = true;
+  @State private showResolution: boolean = false;
+  @State private showTime: boolean = false;
+
   @State private videoWidth: number = 0;
   @State private videoHeight: number = 0;
   @State private favoriteKeys: string[] = [];
@@ -84,16 +74,12 @@ struct LivePage {
   @State private clockText: string = '';
   @State private areaWidth: number = 0;
   @State private areaHeight: number = 0;
-  /** 面板光标也要驱动重绘（高亮/选中态直接渲染它们），因此必须是 @State。 */
-  @State private channelSection: number = SECTION_CHANNELS;
-  @State private channelCursor: number = 0;
-  @State private groupCursor: number = 0;
-  @State private settingsSection: number = SECTION_SCALE;
-  @State private lineCursor: number = 0;
-  @State private actionCursor: number = ACTION_FAVORITE;
 
   private readonly surfaceController: XComponentController = new XComponentController();
   private readonly coordinator: LivePlaybackCoordinator = new LivePlaybackCoordinator();
+  private readonly groupScroller: Scroller = new Scroller();
+  private readonly channelScroller: Scroller = new Scroller();
+
   private active: boolean = false;
   private surfaceReady: boolean = false;
   private started: boolean = false;
@@ -101,72 +87,73 @@ struct LivePage {
   private liveToken: EventToken = 0;
   private epgToken: number = 0;
   private epgChannelKey: string = '';
+  private videoIdentity: string = '';
   private panelTimer: number = -1;
+  private bannerTimer: number = -1;
   private clockTimer: number = -1;
   private epgTimer: number = -1;
-  /** 当前视频身份（分组/频道/线路）：变了就说明画面换源，已上报的分辨率随即作废。 */
-  private videoIdentity: string = '';
-  private readonly groupScroller: Scroller = new Scroller();
-  private readonly channelScroller: Scroller = new Scroller();
-  private readonly lineScroller: Scroller = new Scroller();
-
-  // MARK: - 生命周期
 
   aboutToAppear(): void {
     this.active = true;
     this.configureCallbacks();
     this.scaleMode = this.coordinator.scaleMode;
+    this.timeoutSec = Prefs.getInt(HawkConfig.LIVE_CONNECT_TIMEOUT, 10);
+    this.reverseSwitch = Prefs.getBool(HawkConfig.LIVE_CHANNEL_REVERSE, false);
+    this.crossGroup = Prefs.getBool(HawkConfig.LIVE_CROSS_GROUP, true);
+    this.showResolution = Prefs.getBool(HawkConfig.LIVE_SHOW_RESOLUTION, false);
+    this.showTime = Prefs.getBool(HawkConfig.LIVE_SHOW_TIME, false);
     this.favoriteKeys = LiveFavoriteStore.all();
     this.updateClock();
     this.clockTimer = setInterval((): void => {
-      this.updateClock();
-    }, CLOCK_REFRESH_MS);
+      if (this.active) {
+        this.updateClock();
+      }
+    }, 1000);
     this.liveToken = AppEvents.on(LIVE_CHANNELS_DID_LOAD, (): void => {
       this.syncChannels();
     });
     this.syncChannels();
+    this.showBannerTemporarily();
   }
 
   aboutToDisappear(): void {
     this.active = false;
     this.clearPanelTimer();
+    this.clearBannerTimer();
     if (this.clockTimer >= 0) {
       clearInterval(this.clockTimer);
       this.clockTimer = -1;
     }
     this.stopEpgTimer();
-    AppEvents.off(LIVE_CHANNELS_DID_LOAD, this.liveToken);
-    this.liveToken = 0;
-    // 先摘掉 UI 回调再去拆协调器：拆解过程中残留的状态推送不该再写 @State。
+    if (this.liveToken !== 0) {
+      AppEvents.off(LIVE_CHANNELS_DID_LOAD, this.liveToken);
+      this.liveToken = 0;
+    }
     this.coordinator.setCallbacks(new LivePlaybackCallbacks());
-    this.coordinator.teardown().catch((error: Object): void => {
-      console.error(`[LivePage] teardown failed: ${error}`);
-    });
+    this.coordinator.teardown().catch((): void => {});
   }
 
   private configureCallbacks(): void {
-    const callbacks: LivePlaybackCallbacks = new LivePlaybackCallbacks();
-    callbacks.onGroupsChange = (groups: LiveChannelGroup[]): void => {
-      if (!this.active) {
-        return;
+    const cb: LivePlaybackCallbacks = new LivePlaybackCallbacks();
+    cb.onGroupsChange = (groups: LiveChannelGroup[]): void => {
+      if (this.active) {
+        this.groups = groups;
       }
-      this.groups = groups;
     };
-    callbacks.onSelectionChange = (groupIndex: number, playbackGroupIndex: number,
+    cb.onSelectionChange = (groupIndex: number, playbackGroupIndex: number,
       channelIndex: number, lineIndex: number): void => {
       if (!this.active) {
         return;
       }
-      this.selectedGroupIndex = groupIndex;
+      this.selectedGroupIndex = groupIndex >= 0 ? groupIndex : 0;
       this.playbackGroupIndex = playbackGroupIndex;
       this.channelIndex = channelIndex;
-      this.lineIndex = lineIndex;
-      // 换频道/换线路就是换了一路流：上一路的分辨率立刻作废，等播放器重新上报。
+      this.lineIndex = Math.max(0, lineIndex);
       this.invalidateResolution(`${playbackGroupIndex}/${channelIndex}/${lineIndex}`);
       this.refreshChannelMeta();
+      this.showBannerTemporarily();
     };
-    callbacks.onStateChange = (status: string, loading: boolean, playing: boolean,
-      error: string): void => {
+    cb.onStateChange = (status: string, loading: boolean, playing: boolean, error: string): void => {
       if (!this.active) {
         return;
       }
@@ -175,21 +162,15 @@ struct LivePage {
       this.playing = playing;
       this.errorMessage = error;
     };
-    callbacks.onVideoSizeChange = (width: number, height: number): void => {
-      if (!this.active) {
-        return;
+    cb.onVideoSizeChange = (width: number, height: number): void => {
+      if (this.active) {
+        this.videoWidth = width;
+        this.videoHeight = height;
       }
-      this.videoWidth = width;
-      this.videoHeight = height;
     };
-    this.coordinator.setCallbacks(callbacks);
+    this.coordinator.setCallbacks(cb);
   }
 
-  /**
-   * 播放器换源时会把自己的 width/height 清零，但不会回调通知；
-   * 页面必须自己判断「这已经是另一路流了」，否则会一直显示上一个频道分辨率，
-   * 并让「原始」档按错误尺寸算容器。
-   */
   private invalidateResolution(identity: string): void {
     if (identity === this.videoIdentity) {
       return;
@@ -199,13 +180,14 @@ struct LivePage {
     this.videoHeight = 0;
   }
 
-  /** surface 就绪与频道列表都到位后才启动播放，避免在无 surface 时 prepared 失败。 */
   private startIfPossible(): void {
     if (this.started || !this.surfaceReady) {
       return;
     }
     const snapshot: LiveChannelGroup[] = copyLiveGroups(ApiConfig.liveChannelGroupList);
     if (snapshot.length === 0) {
+      this.loading = false;
+      this.statusText = '暂无直播源';
       return;
     }
     this.started = true;
@@ -225,125 +207,78 @@ struct LivePage {
     if (snapshot.length === 0) {
       return;
     }
-    // 列表内容没变就不要 replaceGroups：那会打断正在播的频道。
-    const signature: string = this.signatureOf(snapshot);
-    if (signature === this.lastSignature) {
+    const sig: string = this.signatureOf(snapshot);
+    if (sig === this.lastSignature) {
       return;
     }
-    this.lastSignature = signature;
+    this.lastSignature = sig;
     this.coordinator.replaceGroups(snapshot);
   }
 
-  /**
-   * 内容指纹。做全量累积而不是只看「分组数 + 首组名」：
-   * 后者会把「某分组新增了几个频道」「末组改名」这类增量更新误判成无变化，
-   * 也会把完全相同的内容误判成有变化而白白重启一次播放。
-   */
   private signatureOf(groups: LiveChannelGroup[]): string {
     let channels: number = 0;
-    let lines: number = 0;
-    let fingerprint: string = '';
-    for (const group of groups) {
-      channels += group.channels.length;
-      for (const channel of group.channels) {
-        lines += channel.channelUrls.length;
-      }
-      fingerprint += `${group.groupName}:${group.channels.length};`;
+    let fp: string = '';
+    for (const g of groups) {
+      channels += g.channels.length;
+      fp += `${g.groupName}:${g.channels.length};`;
     }
-    return `${groups.length}/${channels}/${lines}/${fingerprint}`;
+    return `${groups.length}/${channels}/${fp}`;
   }
-
-  // MARK: - 元数据（EPG / 收藏 / 时钟）
 
   private currentChannel(): LiveChannelItem | null {
     if (this.playbackGroupIndex < 0 || this.playbackGroupIndex >= this.groups.length) {
       return null;
     }
-    const group: LiveChannelGroup = this.groups[this.playbackGroupIndex];
-    if (this.channelIndex < 0 || this.channelIndex >= group.channels.length) {
+    const g: LiveChannelGroup = this.groups[this.playbackGroupIndex];
+    if (this.channelIndex < 0 || this.channelIndex >= g.channels.length) {
       return null;
     }
-    return group.channels[this.channelIndex];
+    return g.channels[this.channelIndex];
   }
 
-  private currentGroupName(): string {
-    if (this.playbackGroupIndex < 0 || this.playbackGroupIndex >= this.groups.length) {
-      return '';
+  private visibleChannels(): LiveChannelItem[] {
+    if (this.selectedGroupIndex < 0 || this.selectedGroupIndex >= this.groups.length) {
+      return [];
     }
-    return this.groups[this.playbackGroupIndex].groupName;
+    return this.groups[this.selectedGroupIndex].channels;
   }
 
-  private favoriteSourceName(): string {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel !== null) {
-      const own: string = channel.currentSourceName.trim();
-      if (own.length > 0) {
-        return own;
-      }
-    }
-    return ApiConfig.selectedLiveSource().name;
-  }
-
-  private isFavorite(): boolean {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel === null) {
-      return false;
-    }
-    return this.favoriteKeys.includes(
-      LiveFavoriteStore.key(this.favoriteSourceName(), channel.channelName));
-  }
-
-  private toggleFavorite(): void {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel === null) {
-      return;
-    }
-    LiveFavoriteStore.toggle(this.favoriteSourceName(), channel.channelName);
-    this.favoriteKeys = LiveFavoriteStore.all();
-  }
-
-  /** 切台后刷新 EPG 与收藏态；只有频道真的换了才重新拉节目单。 */
   private refreshChannelMeta(): void {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel === null) {
+    const ch: LiveChannelItem | null = this.currentChannel();
+    if (ch === null) {
       this.stopEpgTimer();
       this.epgChannelKey = '';
       this.epgNow = '';
       this.epgNext = '';
       return;
     }
-    // 线路也算身份的一部分：每条线路可以带自己的 EPG 地址，换线要重新取节目单。
-    const key: string = `${this.playbackGroupIndex}/${this.channelIndex}/${this.lineIndex}/` +
-      `${channel.channelName}`;
+    const key: string = `${this.playbackGroupIndex}/${this.channelIndex}/${this.lineIndex}/${ch.channelName}`;
     if (key === this.epgChannelKey) {
       return;
     }
     this.epgChannelKey = key;
     this.epgNow = '';
     this.epgNext = '';
-    this.loadEpg(channel, key);
+    this.loadEpg(ch, key);
   }
 
   private loadEpg(channel: LiveChannelItem, key: string): void {
     this.stopEpgTimer();
     const token: number = EpgService.nextRequestToken();
     this.epgToken = token;
-    // EPG 失败不影响播放：任何异常都只是让节目单留空。
-    EpgService.load(channel.channelName, channel.currentEpgUrl).then((snapshot: EpgSnapshot): void => {
+    EpgService.load(channel.channelName, channel.currentEpgUrl).then((snap: EpgSnapshot): void => {
       if (!this.active || token !== this.epgToken || this.epgChannelKey !== key) {
         return;
       }
-      this.epgNow = this.programText(snapshot.current);
-      this.epgNext = this.programText(snapshot.next);
+      this.epgNow = this.formatEpgLine(snap.current);
+      this.epgNext = this.formatEpgLine(snap.next);
       this.startEpgTimer(key);
     }).catch((): void => {
-      if (!this.active || token !== this.epgToken || this.epgChannelKey !== key) {
-        return;
+      if (this.active && token === this.epgToken && this.epgChannelKey === key) {
+        this.epgNow = '';
+        this.epgNext = '';
+        this.startEpgTimer(key);
       }
-      this.epgNow = '';
-      this.epgNext = '';
-      // 单次失败不该让节目单停摆：安排下一轮，下个周期要么命中缓存要么重试成功。
-      this.startEpgTimer(key);
     });
   }
 
@@ -353,12 +288,10 @@ struct LivePage {
       if (!this.active || this.epgChannelKey !== key) {
         return;
       }
-      // 定时器闭包里的旧快照可能属于上一路流，必须重新解析当前频道。
-      const channel: LiveChannelItem | null = this.currentChannel();
-      if (channel === null) {
-        return;
+      const ch: LiveChannelItem | null = this.currentChannel();
+      if (ch !== null) {
+        this.loadEpg(ch, key);
       }
-      this.loadEpg(channel, key);
     }, EPG_REFRESH_MS);
   }
 
@@ -369,145 +302,59 @@ struct LivePage {
     }
   }
 
-  private programText(info: EpgInfo | null): string {
+  private formatEpgLine(info: EpgInfo | null): string {
     if (info === null) {
       return '';
     }
-    const start: string = this.clockOfSource(info.startTime);
-    const end: string = this.clockOfSource(info.endTime);
-    if (start.length === 0 || end.length === 0) {
-      return info.title;
+    const sParts: string[] = info.startTime.split(' ');
+    const eParts: string[] = info.endTime.split(' ');
+    const st: string = sParts.length >= 2 ? sParts[1].substring(0, 5) : '';
+    const et: string = eParts.length >= 2 ? eParts[1].substring(0, 5) : '';
+    if (st.length > 0 && et.length > 0) {
+      return `${st} - ${et}  ${info.title}`;
     }
-    return `${info.title}  ${start}-${end}`;
-  }
-
-  private clockOfSource(value: string): string {
-    const parts: string[] = value.split(' ');
-    if (parts.length < 2) {
-      return '';
-    }
-    const time: string[] = parts[1].split(':');
-    return time.length >= 2 ? `${time[0]}:${time[1]}` : '';
+    return info.title;
   }
 
   private updateClock(): void {
     const now: Date = new Date();
-    this.clockText = `${this.two(now.getMonth() + 1)}-${this.two(now.getDate())} ` +
-      `${this.two(now.getHours())}:${this.two(now.getMinutes())}`;
+    const h: string = now.getHours() < 10 ? `0${now.getHours()}` : `${now.getHours()}`;
+    const m: string = now.getMinutes() < 10 ? `0${now.getMinutes()}` : `${now.getMinutes()}`;
+    const s: string = now.getSeconds() < 10 ? `0${now.getSeconds()}` : `${now.getSeconds()}`;
+    this.clockText = `${h}:${m}:${s}`;
   }
 
-  private two(value: number): string {
-    return value < 10 ? `0${value}` : `${value}`;
+  // MARK: - 面板与信息条计时器
+
+  private showBannerTemporarily(): void {
+    this.bannerVisible = true;
+    this.clearBannerTimer();
+    this.bannerTimer = setTimeout((): void => {
+      this.bannerTimer = -1;
+      if (this.active) {
+        this.bannerVisible = false;
+      }
+    }, BANNER_AUTO_HIDE_MS);
   }
 
-  // MARK: - 画面比例
-
-  /** 当前档位下视频容器的宽（vp）。16:9 / 4:3 / 原始 收缩容器后交给 FIT，其余铺满。 */
-  private frameWidth(): number {
-    const areaW: number = this.safeWidth();
-    const areaH: number = this.safeHeight();
-    switch (this.scaleMode) {
-      case 1:
-        return Math.max(1, Math.min(areaW, areaH * 16 / 9));
-      case 2:
-        return Math.max(1, Math.min(areaW, areaH * 4 / 3));
-      case 4:
-        return this.originalSize(areaW, areaH)[0];
-      default:
-        return areaW;
+  private clearBannerTimer(): void {
+    if (this.bannerTimer >= 0) {
+      clearTimeout(this.bannerTimer);
+      this.bannerTimer = -1;
     }
   }
 
-  private frameHeight(): number {
-    const areaW: number = this.safeWidth();
-    const areaH: number = this.safeHeight();
-    switch (this.scaleMode) {
-      case 1:
-        return this.frameWidth() * 9 / 16;
-      case 2:
-        return this.frameWidth() * 3 / 4;
-      case 4:
-        return this.originalSize(areaW, areaH)[1];
-      default:
-        return areaH;
-    }
-  }
-
-  /**
-   * 「原始」档：按播放器真实上报的像素尺寸（除以屏幕密度换算成 vp）等比放入可用区域。
-   * 尺寸未上报时退回铺满 + FIT —— 这是唯一诚实的选择，不按 16:9 猜。
-   */
-  private originalSize(areaW: number, areaH: number): number[] {
-    const density: number = this.density();
-    if (this.videoWidth <= 0 || this.videoHeight <= 0 || density <= 0) {
-      return [areaW, areaH];
-    }
-    const rawW: number = this.videoWidth / density;
-    const rawH: number = this.videoHeight / density;
-    const scale: number = Math.min(1, areaW / rawW, areaH / rawH);
-    return [Math.max(1, rawW * scale), Math.max(1, rawH * scale)];
-  }
-
-  /**
-   * 可用区域未知（首帧 onAreaChange 尚未触发）时返回 0，由调用方退回百分比布局。
-   * 这里刻意不给 1920×1080 之类的兜底值：vp 不是像素，猜出来的尺寸只会把画面摆错。
-   */
-  private safeWidth(): number {
-    return this.areaWidth;
-  }
-
-  private safeHeight(): number {
-    return this.areaHeight;
-  }
-
-  private frameWidthAttr(): Length {
-    return this.areaWidth > 0 ? this.frameWidth() : '100%';
-  }
-
-  private frameHeightAttr(): Length {
-    return this.areaHeight > 0 ? this.frameHeight() : '100%';
-  }
-
-  private density(): number {
-    try {
-      const value: number = display.getDefaultDisplaySync().densityPixels;
-      return Number.isFinite(value) && value > 0 ? value : 0;
-    } catch (error) {
-      console.error(`[LivePage] density unavailable: ${error}`);
-      return 0;
-    }
-  }
-
-  private setScaleMode(mode: number): void {
-    if (mode < 0 || mode >= LIVE_SCALE_MODE_COUNT) {
-      return;
-    }
-    this.coordinator.setScaleMode(mode);
-    this.scaleMode = this.coordinator.scaleMode;
-  }
-
-  private resolutionText(): string {
-    if (this.videoWidth > 0 && this.videoHeight > 0) {
-      return `${this.videoWidth}×${this.videoHeight}`;
-    }
-    return '—';
-  }
-
-  // MARK: - 面板
-
-  private openPanel(panel: number): void {
-    this.panel = panel;
-    if (panel === PANEL_CHANNELS) {
-      this.groupCursor = this.selectedGroupIndex >= 0 ? this.selectedGroupIndex : 0;
-      this.channelSection = SECTION_CHANNELS;
-      this.channelCursor = this.channelIndex >= 0 ? this.channelIndex : 0;
-    } else {
-      this.settingsSection = SECTION_SCALE;
-      this.lineCursor = this.lineIndex >= 0 ? this.lineIndex : 0;
-      this.actionCursor = ACTION_FAVORITE;
+  private openPanel(target: number): void {
+    this.panel = target;
+    this.bannerVisible = false;
+    this.clearBannerTimer();
+    if (target === PANEL_LEFT_CHANNELS) {
+      this.epgDrawerMode = false;
+      if (this.playbackGroupIndex >= 0 && this.playbackGroupIndex < this.groups.length) {
+        this.selectedGroupIndex = this.playbackGroupIndex;
+      }
     }
     this.schedulePanelHide();
-    this.restoreInputFocus();
   }
 
   private closePanels(): boolean {
@@ -516,7 +363,6 @@ struct LivePage {
     }
     this.panel = PANEL_NONE;
     this.clearPanelTimer();
-    this.restoreInputFocus();
     return true;
   }
 
@@ -537,319 +383,85 @@ struct LivePage {
     }
   }
 
-  private restoreInputFocus(): void {
-    try {
-      this.getUIContext().getFocusController().requestFocus(INPUT_FOCUS_ID);
-    } catch (error) {
-      console.error(`[LivePage] requestFocus failed: ${error}`);
+  // MARK: - 画面比例
+
+  private frameWidthAttr(): Length {
+    if (this.areaWidth <= 0 || this.areaHeight <= 0) {
+      return '100%';
     }
-  }
-
-  private visibleChannels(): LiveChannelItem[] {
-    const index: number = this.groupCursor >= 0 ? this.groupCursor : this.selectedGroupIndex;
-    if (index < 0 || index >= this.groups.length) {
-      return [];
+    if (this.scaleMode === 1) {
+      return Math.max(1, Math.min(this.areaWidth, this.areaHeight * 16 / 9));
     }
-    return this.groups[index].channels;
-  }
-
-  private clampCursor(value: number, length: number): number {
-    if (length <= 0) {
-      return 0;
+    if (this.scaleMode === 2) {
+      return Math.max(1, Math.min(this.areaWidth, this.areaHeight * 4 / 3));
     }
-    if (value < 0) {
-      return 0;
-    }
-    return value >= length ? length - 1 : value;
-  }
-
-  /**
-   * 面板列表项不是焦点节点（键盘/遥控器由本页统一处理），所以列表不会自己跟着光标滚。
-   * 必须显式把光标滚进视口，否则长分组里光标会跑出屏幕、按键看起来「没反应」。
-   */
-  private scrollIntoView(scroller: Scroller, index: number): void {
-    if (index < 0) {
-      return;
-    }
-    try {
-      scroller.scrollToIndex(index, true, ScrollAlign.CENTER);
-    } catch (error) {
-      console.error(`[LivePage] scrollToIndex failed: ${error}`);
-    }
-  }
-
-  private scrollChannelCursor(): void {
-    this.scrollIntoView(this.channelScroller, this.channelCursor);
-  }
-
-  private scrollGroupCursor(): void {
-    this.scrollIntoView(this.groupScroller, this.groupCursor);
-  }
-
-  private scrollLineCursor(): void {
-    this.scrollIntoView(this.lineScroller, this.lineCursor);
-  }
-
-  // MARK: - 输入：遥控器 / 键盘
-
-  private handleKey(event: KeyEvent): boolean {
-    if (event.type !== KeyType.Down) {
-      return false;
-    }
-    // 遥控器菜单键开关直播设置：这是设置面板在纯遥控器环境下的唯一入口。
-    if (event.keyCode === KeyCode.KEYCODE_MENU) {
-      if (this.panel === PANEL_SETTINGS) {
-        this.closePanels();
-      } else {
-        this.openPanel(PANEL_SETTINGS);
+    if (this.scaleMode === 4 && this.videoWidth > 0 && this.videoHeight > 0) {
+      try {
+        const d: number = display.getDefaultDisplaySync().densityPixels;
+        if (d > 0) {
+          const rw: number = this.videoWidth / d;
+          const rh: number = this.videoHeight / d;
+          const s: number = Math.min(1, this.areaWidth / rw, this.areaHeight / rh);
+          return Math.max(1, rw * s);
+        }
+      } catch (_e) {
       }
-      return true;
     }
-    // 字母快捷键先于面板分发：键盘上没有菜单键，面板打开时也要能用。
-    if (this.handleShortcut(event.keyText)) {
-      return true;
+    return '100%';
+  }
+
+  private frameHeightAttr(): Length {
+    if (this.areaWidth <= 0 || this.areaHeight <= 0) {
+      return '100%';
     }
+    if (this.scaleMode === 1) {
+      const w: number = Math.max(1, Math.min(this.areaWidth, this.areaHeight * 16 / 9));
+      return w * 9 / 16;
+    }
+    if (this.scaleMode === 2) {
+      const w: number = Math.max(1, Math.min(this.areaWidth, this.areaHeight * 4 / 3));
+      return w * 3 / 4;
+    }
+    if (this.scaleMode === 4 && this.videoWidth > 0 && this.videoHeight > 0) {
+      try {
+        const d: number = display.getDefaultDisplaySync().densityPixels;
+        if (d > 0) {
+          const rw: number = this.videoWidth / d;
+          const rh: number = this.videoHeight / d;
+          const s: number = Math.min(1, this.areaWidth / rw, this.areaHeight / rh);
+          return Math.max(1, rh * s);
+        }
+      } catch (_e) {
+      }
+    }
+    return '100%';
+  }
+
+  // MARK: - 交互（左/中/右三区点击 + 上下左右滑动 + 键盘/遥控器）
+
+  private handleTap(tapX: number): void {
     if (this.panel !== PANEL_NONE) {
-      return this.handlePanelKey(event.keyCode);
-    }
-    switch (event.keyCode) {
-      case KeyCode.KEYCODE_DPAD_UP:
-        this.coordinator.switchChannel(-1);
-        return true;
-      case KeyCode.KEYCODE_DPAD_DOWN:
-        this.coordinator.switchChannel(1);
-        return true;
-      case KeyCode.KEYCODE_DPAD_LEFT:
-        this.openPanel(PANEL_CHANNELS);
-        return true;
-      case KeyCode.KEYCODE_DPAD_RIGHT:
-        this.coordinator.switchLine(1);
-        return true;
-      case KeyCode.KEYCODE_DPAD_CENTER:
-      case KeyCode.KEYCODE_ENTER:
-        this.primaryAction();
-        return true;
-      case KeyCode.KEYCODE_MEDIA_PLAY_PAUSE:
-      case KeyCode.KEYCODE_SPACE:
-        this.coordinator.togglePlayback();
-        return true;
-      case KeyCode.KEYCODE_ESCAPE:
-        this.closePanels();
-        return true;
-      default:
-        // 除返回键（交给系统走 onBackPressed）外，未识别的按键也一律吃掉：
-        // 一旦返回 false，ArkUI 会自行做方向焦点移动，焦点可能离开输入层，
-        // 之后方向键就再也送不到本页，遥控器等于失灵。
-        return event.keyCode !== KeyCode.KEYCODE_BACK;
-    }
-  }
-
-  /** 确定键的语义随状态变化：出错先重试，否则打开频道列表。 */
-  private primaryAction(): void {
-    if (this.errorMessage.length > 0) {
-      this.coordinator.retry();
+      this.closePanels();
       return;
     }
-    this.openPanel(PANEL_CHANNELS);
+    if (this.areaWidth > 0) {
+      if (tapX < this.areaWidth * 0.35) {
+        this.openPanel(PANEL_LEFT_CHANNELS);
+        return;
+      }
+      if (tapX > this.areaWidth * 0.65) {
+        this.openPanel(PANEL_RIGHT_SETTINGS);
+        return;
+      }
+    }
+    // 中间区域点击：显示底部频道信息条
+    this.showBannerTemporarily();
   }
-
-  /** 键盘字母快捷键：遥控器与触摸之外的第三条输入通道。 */
-  private handleShortcut(keyText: string): boolean {
-    // 只认单字符字母：方向键/确定键的 keyText 可能是 "DPAD_UP" 之类的名字，不能误判成快捷键。
-    if (keyText.length !== 1) {
-      return false;
-    }
-    switch (keyText.toLowerCase()) {
-      case 's':
-        this.openPanel(PANEL_SETTINGS);
-        return true;
-      case 'c':
-        this.openPanel(PANEL_CHANNELS);
-        return true;
-      case 'f':
-        this.toggleFavorite();
-        return true;
-      case 'r':
-        this.coordinator.retry();
-        return true;
-      default:
-        return false;
-    }
-  }
-
-  private handlePanelKey(keyCode: number): boolean {
-    if (this.panel === PANEL_CHANNELS) {
-      return this.handleChannelPanelKey(keyCode);
-    }
-    return this.handleSettingsPanelKey(keyCode);
-  }
-
-  private handleChannelPanelKey(keyCode: number): boolean {
-    const channels: LiveChannelItem[] = this.visibleChannels();
-    switch (keyCode) {
-      case KeyCode.KEYCODE_DPAD_UP:
-        if (this.channelSection === SECTION_GROUPS) {
-          this.schedulePanelHide();
-          return true;
-        }
-        if (this.channelCursor <= 0) {
-          this.channelSection = SECTION_GROUPS;
-        } else {
-          this.channelCursor = this.channelCursor - 1;
-          this.scrollChannelCursor();
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_DOWN:
-        if (this.channelSection === SECTION_GROUPS) {
-          this.channelSection = SECTION_CHANNELS;
-          this.channelCursor = this.clampCursor(this.channelCursor, channels.length);
-          this.scrollChannelCursor();
-        } else if (channels.length > 0) {
-          this.channelCursor = this.clampCursor(this.channelCursor + 1, channels.length);
-          this.scrollChannelCursor();
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_LEFT:
-        if (this.channelSection === SECTION_GROUPS) {
-          const previous: number = this.clampCursor(this.groupCursor - 1, this.groups.length);
-          if (previous !== this.groupCursor) {
-            this.groupCursor = previous;
-            this.channelCursor = 0;
-            this.scrollGroupCursor();
-            this.scrollChannelCursor();
-          }
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_RIGHT:
-        if (this.channelSection === SECTION_GROUPS) {
-          const next: number = this.clampCursor(this.groupCursor + 1, this.groups.length);
-          if (next !== this.groupCursor) {
-            this.groupCursor = next;
-            this.channelCursor = 0;
-            this.scrollGroupCursor();
-            this.scrollChannelCursor();
-          }
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_CENTER:
-      case KeyCode.KEYCODE_ENTER:
-        if (this.channelSection === SECTION_GROUPS) {
-          this.coordinator.selectGroup(this.groupCursor);
-          this.channelSection = SECTION_CHANNELS;
-          this.channelCursor = 0;
-          this.scrollChannelCursor();
-          this.schedulePanelHide();
-        } else if (this.channelCursor >= 0 && this.channelCursor < channels.length) {
-          this.coordinator.selectChannel(this.channelCursor, this.groupCursor);
-          // 选台即关面板，不要再武装自动隐藏定时器。
-          this.closePanels();
-          return true;
-        }
-        return true;
-      default:
-        return keyCode !== KeyCode.KEYCODE_BACK;
-    }
-  }
-
-  private handleSettingsPanelKey(keyCode: number): boolean {
-    const lineCount: number = this.lineCount();
-    switch (keyCode) {
-      case KeyCode.KEYCODE_DPAD_UP:
-        if (this.settingsSection === SECTION_SCALE) {
-          if (this.scaleMode >= SCALE_COLUMNS) {
-            this.setScaleMode(this.scaleMode - SCALE_COLUMNS);
-          }
-        } else if (this.settingsSection === SECTION_LINES) {
-          if (this.lineCursor <= 0) {
-            this.settingsSection = SECTION_SCALE;
-          } else {
-            this.lineCursor = this.lineCursor - 1;
-            this.scrollLineCursor();
-          }
-        } else {
-          this.settingsSection = SECTION_LINES;
-          this.lineCursor = this.clampCursor(lineCount - 1, lineCount);
-          this.scrollLineCursor();
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_DOWN:
-        if (this.settingsSection === SECTION_SCALE) {
-          if (this.scaleMode + SCALE_COLUMNS < LIVE_SCALE_MODE_COUNT) {
-            this.setScaleMode(this.scaleMode + SCALE_COLUMNS);
-          } else {
-            this.settingsSection = SECTION_LINES;
-            this.lineCursor = 0;
-          }
-        } else if (this.settingsSection === SECTION_LINES) {
-          if (this.lineCursor + 1 < lineCount) {
-            this.lineCursor = this.lineCursor + 1;
-            this.scrollLineCursor();
-          } else {
-            this.settingsSection = SECTION_ACTIONS;
-          }
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_LEFT:
-        if (this.settingsSection === SECTION_SCALE) {
-          if (this.scaleMode % SCALE_COLUMNS > 0) {
-            this.setScaleMode(this.scaleMode - 1);
-          }
-        } else if (this.settingsSection === SECTION_ACTIONS) {
-          this.actionCursor = ACTION_FAVORITE;
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_RIGHT:
-        if (this.settingsSection === SECTION_SCALE) {
-          if (this.scaleMode % SCALE_COLUMNS < SCALE_COLUMNS - 1 &&
-            this.scaleMode + 1 < LIVE_SCALE_MODE_COUNT) {
-            this.setScaleMode(this.scaleMode + 1);
-          }
-        } else if (this.settingsSection === SECTION_ACTIONS) {
-          this.actionCursor = ACTION_RETRY;
-        }
-        this.schedulePanelHide();
-        return true;
-      case KeyCode.KEYCODE_DPAD_CENTER:
-      case KeyCode.KEYCODE_ENTER:
-        this.activateSettingsItem();
-        this.schedulePanelHide();
-        return true;
-      default:
-        return keyCode !== KeyCode.KEYCODE_BACK;
-    }
-  }
-
-  private activateSettingsItem(): void {
-    if (this.settingsSection === SECTION_SCALE) {
-      this.setScaleMode(this.scaleMode);
-      return;
-    }
-    if (this.settingsSection === SECTION_LINES) {
-      this.coordinator.selectLine(this.lineCursor);
-      return;
-    }
-    if (this.actionCursor === ACTION_FAVORITE) {
-      this.toggleFavorite();
-    } else {
-      this.coordinator.retry();
-    }
-  }
-
-  private lineCount(): number {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    return channel === null ? 0 : channel.channelUrls.length;
-  }
-
-  // MARK: - 输入：触摸
 
   private handleSwipe(dx: number, dy: number): void {
+    if (this.panel !== PANEL_NONE) {
+      return;
+    }
     if (Math.abs(dx) < SWIPE_THRESHOLD && Math.abs(dy) < SWIPE_THRESHOLD) {
       return;
     }
@@ -860,527 +472,628 @@ struct LivePage {
     }
   }
 
-  private handleTap(): void {
-    if (this.panel !== PANEL_NONE) {
-      this.closePanels();
-      return;
+  private handleKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) {
+      return false;
     }
-    this.primaryAction();
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE || event.keyCode === KeyCode.KEYCODE_BACK) {
+      if (!this.closePanels()) {
+        RouterModule.pop();
+      }
+      return true;
+    }
+    if (event.keyCode === KeyCode.KEYCODE_MENU) {
+      if (this.panel === PANEL_RIGHT_SETTINGS) {
+        this.closePanels();
+      } else {
+        this.openPanel(PANEL_RIGHT_SETTINGS);
+      }
+      return true;
+    }
+    if (this.panel === PANEL_NONE) {
+      if (event.keyCode === KeyCode.KEYCODE_DPAD_UP) {
+        this.coordinator.switchChannel(-1);
+        return true;
+      }
+      if (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {
+        this.coordinator.switchChannel(1);
+        return true;
+      }
+      if (event.keyCode === KeyCode.KEYCODE_DPAD_LEFT) {
+        this.openPanel(PANEL_LEFT_CHANNELS);
+        return true;
+      }
+      if (event.keyCode === KeyCode.KEYCODE_DPAD_RIGHT) {
+        this.openPanel(PANEL_RIGHT_SETTINGS);
+        return true;
+      }
+      if (event.keyCode === KeyCode.KEYCODE_DPAD_CENTER || event.keyCode === KeyCode.KEYCODE_ENTER) {
+        this.openPanel(PANEL_LEFT_CHANNELS);
+        return true;
+      }
+    }
+    return false;
   }
 
-  // MARK: - 渲染
+  // MARK: - 右侧面板二级取值列表构造（像素级对齐 `live_real_menu.png`）
+
+  private rightSecondaryItems(): string[] {
+    const ch: LiveChannelItem | null = this.currentChannel();
+    if (this.rightGroupIndex === 0) {
+      // 线路选择：源1 / 源2 / ...
+      const count: number = ch !== null ? ch.channelUrls.length : 0;
+      const out: string[] = [];
+      for (let i: number = 0; i < count; i++) {
+        out.push(`源 ${i + 1}`);
+      }
+      return out.length > 0 ? out : ['暂无可用线路'];
+    }
+    if (this.rightGroupIndex === 1) {
+      // 画面比例
+      const out: string[] = [];
+      for (let i: number = 0; i < LIVE_SCALE_MODE_COUNT; i++) {
+        out.push(liveScaleModeTitle(i));
+      }
+      return out;
+    }
+    if (this.rightGroupIndex === 2) {
+      // 播放解码
+      return ['系统硬解'];
+    }
+    if (this.rightGroupIndex === 3) {
+      // 超时换源
+      return TIMEOUT_VALUES.map((v: number): string => `${v} 秒`);
+    }
+    if (this.rightGroupIndex === 4) {
+      // 偏好设置
+      return [
+        `换台反转：${this.reverseSwitch ? '开' : '关'}`,
+        `跨选分类：${this.crossGroup ? '开' : '关'}`,
+        `显示分辨率：${this.showResolution ? '开' : '关'}`,
+        `显示时间：${this.showTime ? '开' : '关'}`
+      ];
+    }
+    if (this.rightGroupIndex === 5) {
+      // 直播地址
+      const liveOpts: LiveSourceOption[] = ApiConfig.liveSourceOptions;
+      if (liveOpts.length > 0) {
+        return liveOpts.map((o: LiveSourceOption): string => o.name || o.url);
+      }
+      return ['前往设置配置'];
+    }
+    return [];
+  }
+
+  private isRightSecondaryActive(idx: number): boolean {
+    if (this.rightGroupIndex === 0) {
+      return idx === this.lineIndex;
+    }
+    if (this.rightGroupIndex === 1) {
+      return idx === this.scaleMode;
+    }
+    if (this.rightGroupIndex === 2) {
+      return idx === 0;
+    }
+    if (this.rightGroupIndex === 3) {
+      return TIMEOUT_VALUES[idx] === this.timeoutSec;
+    }
+    if (this.rightGroupIndex === 4) {
+      if (idx === 0) { return this.reverseSwitch; }
+      if (idx === 1) { return this.crossGroup; }
+      if (idx === 2) { return this.showResolution; }
+      if (idx === 3) { return this.showTime; }
+    }
+    if (this.rightGroupIndex === 5) {
+      const liveOpts: LiveSourceOption[] = ApiConfig.liveSourceOptions;
+      const sel: LiveSourceOption = ApiConfig.selectedLiveSource();
+      return idx < liveOpts.length && liveOpts[idx].url === sel.url;
+    }
+    return false;
+  }
+
+  private tapRightSecondaryItem(idx: number): void {
+    this.schedulePanelHide();
+    if (this.rightGroupIndex === 0) {
+      const ch: LiveChannelItem | null = this.currentChannel();
+      if (ch !== null && idx >= 0 && idx < ch.channelUrls.length) {
+        this.coordinator.selectLine(idx);
+      }
+      return;
+    }
+    if (this.rightGroupIndex === 1) {
+      this.coordinator.setScaleMode(idx);
+      this.scaleMode = this.coordinator.scaleMode;
+      return;
+    }
+    if (this.rightGroupIndex === 3) {
+      const val: number = TIMEOUT_VALUES[idx] ?? 10;
+      this.timeoutSec = val;
+      Prefs.setInt(HawkConfig.LIVE_CONNECT_TIMEOUT, val);
+      this.toast(`超时换源已设为 ${val} 秒`);
+      return;
+    }
+    if (this.rightGroupIndex === 4) {
+      if (idx === 0) {
+        this.reverseSwitch = !this.reverseSwitch;
+        Prefs.setBool(HawkConfig.LIVE_CHANNEL_REVERSE, this.reverseSwitch);
+      } else if (idx === 1) {
+        this.crossGroup = !this.crossGroup;
+        Prefs.setBool(HawkConfig.LIVE_CROSS_GROUP, this.crossGroup);
+      } else if (idx === 2) {
+        this.showResolution = !this.showResolution;
+        Prefs.setBool(HawkConfig.LIVE_SHOW_RESOLUTION, this.showResolution);
+      } else if (idx === 3) {
+        this.showTime = !this.showTime;
+        Prefs.setBool(HawkConfig.LIVE_SHOW_TIME, this.showTime);
+      }
+      return;
+    }
+    if (this.rightGroupIndex === 5) {
+      const liveOpts: LiveSourceOption[] = ApiConfig.liveSourceOptions;
+      if (idx >= 0 && idx < liveOpts.length) {
+        Prefs.setString(HawkConfig.LIVE_API_URL, liveOpts[idx].url);
+        this.toast(`已切换直播源：${liveOpts[idx].name || liveOpts[idx].url}`);
+      } else {
+        this.closePanels();
+        RouterModule.push(RouteName.SETTINGS);
+      }
+    }
+  }
+
+  private tapRightGroupItem(idx: number): void {
+    if (idx === RIGHT_GROUPS.length - 1) {
+      // 「退出直播」直接退出直播页
+      RouterModule.pop();
+      return;
+    }
+    this.rightGroupIndex = idx;
+    this.schedulePanelHide();
+  }
+
+  private toast(msg: string): void {
+    try {
+      promptAction.showToast({ message: msg });
+    } catch (_e) {
+    }
+  }
+
+  // MARK: - 视图构建
+
+  /** 底部悬浮频道信息条（像素级对齐 `live_real_play.png`） */
+  @Builder
+  private channelBannerOverlay() {
+    Row({ space: 14 }) {
+      // 左侧深黑圆角台标块
+      Column() {
+        Text(this.currentChannel() !== null ? (this.currentChannel() as LiveChannelItem).channelName : 'TV')
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width(68)
+      .height(54)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor('#CC0B0D11')
+      .borderRadius(8)
+
+      // 中间：橙色序号 | 白色频道名 + 当前/下档 EPG
+      Column({ space: 4 }) {
+        Row({ space: 6 }) {
+          Text(`${this.channelIndex >= 0 ? this.channelIndex + 1 : 1}`)
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FA8C16')
+          Text('|')
+            .fontSize(15)
+            .fontColor('#66FFFFFF')
+          Text(this.currentChannel() !== null ? (this.currentChannel() as LiveChannelItem).channelName : '未选择频道')
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+
+        Text(this.epgNow.length > 0 ? this.epgNow : '精彩节目 - 暂未提供节目预告信息')
+          .fontSize(12)
+          .fontColor('#E6FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        if (this.epgNext.length > 0) {
+          Text(this.epgNext)
+            .fontSize(11)
+            .fontColor('#99FFFFFF')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      // 右侧两个细白框胶囊
+      Row({ space: 8 }) {
+        Text(`线路 ${this.lineIndex + 1}/${Math.max(1, this.currentChannel() !== null ? (this.currentChannel() as LiveChannelItem).channelUrls.length : 1)}`)
+          .fontSize(12)
+          .fontColor('#FFFFFF')
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .border({ width: 0.8, color: '#80FFFFFF' })
+          .borderRadius(6)
+
+        Text('上下换台 · 左右换源')
+          .fontSize(12)
+          .fontColor('#E6FFFFFF')
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .border({ width: 0.8, color: '#66FFFFFF' })
+          .borderRadius(6)
+      }
+    }
+    .width('68%')
+    .constraintSize({ minWidth: 440, maxWidth: 820 })
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .backgroundColor('#D914161B')
+    .border({ width: 0.8, color: '#2EFFFFFF' })
+    .borderRadius(12)
+    .margin({ bottom: 26 })
+    .hitTestBehavior(HitTestMode.None)
+  }
+
+  /** 左侧双列频道抽屉（像素级对齐 `live_real_drawer.png`） */
+  @Builder
+  private leftChannelDrawer() {
+    Stack({ alignContent: Alignment.Start }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#33000000')
+        .onClick((): void => {
+          this.closePanels();
+        })
+
+      Row({ space: 0 }) {
+        // 1. 左列：分类列表
+        List({ space: 6, scroller: this.groupScroller }) {
+          ForEach(this.groups, (group: LiveChannelGroup, idx: number) => {
+            ListItem() {
+              Text(group.groupName.length > 0 ? group.groupName : `分组 ${idx + 1}`)
+                .fontSize(15)
+                .fontWeight(idx === this.selectedGroupIndex ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(idx === this.selectedGroupIndex ? '#1890FF' : '#E6FFFFFF')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 12, bottom: 12 })
+                .onClick((): void => {
+                  this.selectedGroupIndex = idx;
+                  this.coordinator.selectGroup(idx);
+                  this.schedulePanelHide();
+                })
+            }
+          }, (group: LiveChannelGroup, idx: number): string => `lg_${idx}_${group.groupName}`)
+        }
+        .width('34%')
+        .height('100%')
+        .padding({ top: 16, bottom: 16 })
+        .scrollBar(BarState.Off)
+
+        // 细竖分隔线
+        Column().width(1).height('100%').backgroundColor('#22FFFFFF')
+
+        // 2. 中列：带序号频道列表（或 EPG 节目单）
+        if (this.epgDrawerMode) {
+          Column({ space: 10 }) {
+            Text('节目信息')
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#1890FF')
+              .width('100%')
+            Text(this.epgNow.length > 0 ? `正在播出\n${this.epgNow}` : '暂无正在播出的节目单')
+              .fontSize(13)
+              .fontColor('#FFFFFF')
+              .width('100%')
+            if (this.epgNext.length > 0) {
+              Text(`即将播出\n${this.epgNext}`)
+                .fontSize(13)
+                .fontColor('#B8C0D0')
+                .width('100%')
+            }
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .padding(16)
+          .alignItems(HorizontalAlign.Start)
+        } else {
+          List({ space: 6, scroller: this.channelScroller }) {
+            ForEach(this.visibleChannels(), (ch: LiveChannelItem, idx: number) => {
+              ListItem() {
+                Row({ space: 10 }) {
+                  Text(`${idx + 1}`)
+                    .fontSize(14)
+                    .fontWeight(idx === this.channelIndex && this.selectedGroupIndex === this.playbackGroupIndex
+                      ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor('#FFFFFF')
+                    .width(26)
+                  Text(ch.channelName)
+                    .fontSize(15)
+                    .fontWeight(idx === this.channelIndex && this.selectedGroupIndex === this.playbackGroupIndex
+                      ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor('#FFFFFF')
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                }
+                .width('100%')
+                .height(44)
+                .padding({ left: 14, right: 12 })
+                .backgroundColor(idx === this.channelIndex && this.selectedGroupIndex === this.playbackGroupIndex
+                  ? '#1890FF' : Color.Transparent)
+                .borderRadius(10)
+                .onClick((): void => {
+                  this.coordinator.selectChannel(idx, this.selectedGroupIndex);
+                  this.closePanels();
+                })
+              }
+            }, (ch: LiveChannelItem, idx: number): string => `lc_${this.selectedGroupIndex}_${idx}_${ch.channelName}`)
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .padding({ left: 10, right: 10, top: 14, bottom: 14 })
+          .scrollBar(BarState.Off)
+        }
+
+        // 3. 最右竖排「节目 » 信息」切换条
+        Column() {
+          Text('节\n目\n»\n信\n息')
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor('#B8C0D0')
+            .textAlign(TextAlign.Center)
+        }
+        .width(26)
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor('#14FFFFFF')
+        .onClick((): void => {
+          this.epgDrawerMode = !this.epgDrawerMode;
+          this.schedulePanelHide();
+        })
+      }
+      .width('42%')
+      .constraintSize({ minWidth: 340, maxWidth: 480 })
+      .height('100%')
+      .backgroundColor('#EB12161E')
+      .borderRadius({ topRight: 14, bottomRight: 14 })
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 右侧双列设置面板（像素级对齐 `live_real_menu.png`：左列二级取值 + 右列一级设置组） */
+  @Builder
+  private rightSettingsDrawer() {
+    Stack({ alignContent: Alignment.End }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#33000000')
+        .onClick((): void => {
+          this.closePanels();
+        })
+
+      Row({ space: 0 }) {
+        // 1. 左列：二级取值列表（选中项蓝字 `#1890FF`）
+        List({ space: 6 }) {
+          ForEach(this.rightSecondaryItems(), (item: string, idx: number) => {
+            ListItem() {
+              Text(item)
+                .fontSize(14)
+                .fontWeight(this.isRightSecondaryActive(idx) ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(this.isRightSecondaryActive(idx) ? '#1890FF' : '#E6FFFFFF')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 12, bottom: 12 })
+                .onClick((): void => this.tapRightSecondaryItem(idx))
+            }
+          }, (item: string, idx: number): string => `rs_${this.rightGroupIndex}_${idx}_${item}`)
+        }
+        .width('46%')
+        .height('100%')
+        .padding({ top: 16, bottom: 16 })
+        .scrollBar(BarState.Off)
+
+        // 细竖分隔线
+        Column().width(1).height('100%').backgroundColor('#22FFFFFF')
+
+        // 2. 右列：一级设置组（当前选中亮蓝圆角胶囊 `#1890FF`，末项「退出直播」）
+        List({ space: 8 }) {
+          ForEach(RIGHT_GROUPS, (groupLabel: string, idx: number) => {
+            ListItem() {
+              Text(groupLabel)
+                .fontSize(15)
+                .fontWeight(idx === this.rightGroupIndex ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor('#FFFFFF')
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .height(42)
+                .backgroundColor(idx === this.rightGroupIndex ? '#1890FF' : Color.Transparent)
+                .borderRadius(10)
+                .onClick((): void => this.tapRightGroupItem(idx))
+            }
+          }, (groupLabel: string, idx: number): string => `rg_${idx}_${groupLabel}`)
+        }
+        .width('54%')
+        .height('100%')
+        .padding({ left: 10, right: 12, top: 14, bottom: 14 })
+        .scrollBar(BarState.Off)
+      }
+      .width('34%')
+      .constraintSize({ minWidth: 280, maxWidth: 400 })
+      .height('100%')
+      .backgroundColor('#EB12161E')
+      .borderRadius({ topLeft: 14, bottomLeft: 14 })
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
 
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Center }) {
+        // 1. 纯黑底 + 全屏视频层
+        Column() {
+          XComponent({
+            id: 'live-player-surface',
+            type: XComponentType.SURFACE,
+            controller: this.surfaceController
+          })
+            .width('100%')
+            .height('100%')
+            .onLoad((): void => {
+              this.surfaceReady = true;
+              this.coordinator.setSurfaceId(this.surfaceController.getXComponentSurfaceId());
+              this.startIfPossible();
+            })
+        }
+        .width(this.frameWidthAttr())
+        .height(this.frameHeightAttr())
+        .backgroundColor('#000000')
+
+        // 2. 四角可选悬浮信息（左上分辨率 / 右上时间）
+        if (this.showResolution && this.videoWidth > 0 && this.videoHeight > 0) {
+          Text(`${this.videoWidth}×${this.videoHeight}`)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#E6FFFFFF')
+            .position({ left: 20, top: 16 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        if (this.showTime) {
+          Text(this.clockText)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#E6FFFFFF')
+            .position({ right: 20, top: 16 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+
+        // 3. 无遮罩缓冲 Loading
+        if (this.loading && this.groups.length > 0) {
+          LoadingProgress()
+            .width(42)
+            .height(42)
+            .color('#FFFFFF')
+            .hitTestBehavior(HitTestMode.None)
+        }
+
+        // 4. 全屏三区输入层（左开频道 / 右开设置 / 中显信息条 + 上下换台 / 左右换源）
         Column()
           .width('100%')
           .height('100%')
-          .backgroundColor('#000000')
-        this.videoLayer()
-        this.hudLayer()
-        this.inputLayer()
-        if (this.panel === PANEL_CHANNELS) {
-          this.channelPanel()
+          .focusable(true)
+          .id(INPUT_FOCUS_ID)
+          .defaultFocus(true)
+          .onKeyEvent((event: KeyEvent): boolean => this.handleKey(event))
+          .gesture(
+            GestureGroup(GestureMode.Parallel,
+              TapGesture({ count: 1 })
+                .onAction((event: GestureEvent): void => {
+                  const localX: number = event.fingerList.length > 0 ? event.fingerList[0].localX : 0;
+                  this.handleTap(localX);
+                }),
+              PanGesture({ fingers: 1, direction: PanDirection.All, distance: SWIPE_THRESHOLD })
+                .onActionEnd((event: GestureEvent): void => {
+                  this.handleSwipe(event.offsetX, event.offsetY);
+                })
+            )
+          )
+
+        // 5. 空直播源引导（含直接退出按钮，绝不卡死黑屏）
+        if (this.groups.length === 0 && !this.loading) {
+          Column({ space: 14 }) {
+            Text('暂无可用直播源')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+            Text('点击屏幕右侧打开菜单，或前往设置配置直播地址')
+              .fontSize(13)
+              .fontColor('#9AA0AE')
+            Row({ space: 12 }) {
+              Button('退出直播')
+                .height(38)
+                .fontSize(14)
+                .fontColor('#FFFFFF')
+                .backgroundColor('#6C717A')
+                .borderRadius(8)
+                .padding({ left: 20, right: 20 })
+                .onClick((): void => {
+                  RouterModule.pop();
+                })
+              Button('配置地址')
+                .height(38)
+                .fontSize(14)
+                .fontColor('#FFFFFF')
+                .backgroundColor('#1890FF')
+                .borderRadius(8)
+                .padding({ left: 20, right: 20 })
+                .onClick((): void => {
+                  RouterModule.push(RouteName.SETTINGS);
+                })
+            }
+          }
+          .padding(24)
+          .backgroundColor('#CC14161B')
+          .borderRadius(14)
+          .border({ width: 0.8, color: '#2EFFFFFF' })
         }
-        if (this.panel === PANEL_SETTINGS) {
-          this.settingsPanel()
+
+        // 6. 底部悬浮频道信息条
+        if (this.bannerVisible && this.panel === PANEL_NONE && this.groups.length > 0) {
+          Column() {
+            Blank()
+            this.channelBannerOverlay()
+          }
+          .width('100%')
+          .height('100%')
+          .alignItems(HorizontalAlign.Center)
+          .hitTestBehavior(HitTestMode.None)
+        }
+
+        // 7. 左侧双列频道抽屉
+        if (this.panel === PANEL_LEFT_CHANNELS) {
+          this.leftChannelDrawer()
+        }
+
+        // 8. 右侧双列设置抽屉（含「退出直播」）
+        if (this.panel === PANEL_RIGHT_SETTINGS) {
+          this.rightSettingsDrawer()
         }
       }
       .width('100%')
       .height('100%')
       .backgroundColor('#000000')
       .onAreaChange((_oldArea: Area, newArea: Area): void => {
-        const width: number = Number(newArea.width);
-        const height: number = Number(newArea.height);
-        if (Number.isFinite(width) && width > 0 && Math.abs(width - this.areaWidth) > 0.5) {
-          this.areaWidth = width;
+        const w: number = Number(newArea.width);
+        const h: number = Number(newArea.height);
+        if (Number.isFinite(w) && w > 0) {
+          this.areaWidth = w;
         }
-        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.areaHeight) > 0.5) {
-          this.areaHeight = height;
+        if (Number.isFinite(h) && h > 0) {
+          this.areaHeight = h;
         }
       })
     }
     .hideTitleBar(true)
     .backgroundColor('#000000')
-    // 返回键先关最上层面板，面板全关时才真的退出直播路由。
     .onBackPressed((): boolean => this.closePanels())
-  }
-
-  /**
-   * 视频层。XComponentType.SURFACE 自带独立合成层，父节点 clip 对 surface 不生效，
-   * 所以「裁剪」档靠 AVPlayer 的 FIT_CROP，这里只负责把容器摆成正确尺寸。
-   */
-  @Builder
-  private videoLayer() {
-    Column() {
-      XComponent({
-        id: 'live-player-surface',
-        type: XComponentType.SURFACE,
-        controller: this.surfaceController
-      })
-        .width('100%')
-        .height('100%')
-        .onLoad((): void => {
-          this.surfaceReady = true;
-          this.coordinator.setSurfaceId(this.surfaceController.getXComponentSurfaceId());
-          this.startIfPossible();
-        })
-    }
-    .width(this.frameWidthAttr())
-    .height(this.frameHeightAttr())
-    .backgroundColor('#000000')
-  }
-
-  /** 顶部信息 + 底部节目单。整层不吃事件，触摸/按键统一交给下面那层输入层。 */
-  @Builder
-  private hudLayer() {
-    Column() {
-      Row() {
-        Column({ space: 3 }) {
-          Text(this.channelTitle())
-            .fontSize(22)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppTheme.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.subTitle())
-            .fontSize(12)
-            .fontColor(AppTheme.TEXT_MUTED)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Row({ space: 10 }) {
-          Text(this.resolutionText())
-            .fontSize(12)
-            .fontColor(AppTheme.TEXT_MUTED)
-          Text(this.clockText)
-            .fontSize(15)
-            .fontColor(AppTheme.ACCENT)
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Top)
-
-      Blank()
-
-      Column({ space: 3 }) {
-        if (this.epgNow.length > 0) {
-          Text(`正在播出  ${this.epgNow}`)
-            .fontSize(13)
-            .fontColor(AppTheme.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        if (this.epgNext.length > 0) {
-          Text(`接下来  ${this.epgNext}`)
-            .fontSize(12)
-            .fontColor(AppTheme.TEXT_MUTED)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        if (this.loading || this.errorMessage.length > 0) {
-          Text(this.errorMessage.length > 0 ? this.errorMessage : this.statusText)
-            .fontSize(13)
-            .fontColor(this.errorMessage.length > 0 ? AppTheme.DANGER : AppTheme.WARM)
-            .maxLines(2)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .width('100%')
-
-      Text('↑↓ 换台　← 频道列表　→ 换线路　确定 打开列表')
-        .fontSize(11)
-        .fontColor(AppTheme.TEXT_MUTED)
-        .opacity(0.75)
-        .maxLines(1)
-        .margin({ top: 8 })
-    }
-    .width('100%')
-    .height('100%')
-    .padding({ left: 28, right: 28, top: 22, bottom: 20 })
-    .alignItems(HorizontalAlign.Start)
-    .hitTestBehavior(HitTestMode.None)
-  }
-
-  /** 全屏输入层：唯一的可聚焦节点，把遥控器/键盘/触摸手势收在一处。 */
-  @Builder
-  private inputLayer() {
-    Column()
-      .width('100%')
-      .height('100%')
-      .focusable(true)
-      .id(INPUT_FOCUS_ID)
-      .defaultFocus(true)
-      .onKeyEvent((event: KeyEvent): boolean => this.handleKey(event))
-      .gesture(
-        GestureGroup(GestureMode.Parallel,
-          TapGesture({ count: 1 })
-            .onAction((): void => {
-              this.handleTap();
-            }),
-          PanGesture({ fingers: 1, direction: PanDirection.All, distance: SWIPE_THRESHOLD })
-            .onActionEnd((event: GestureEvent): void => {
-              this.handleSwipe(event.offsetX, event.offsetY);
-            })
-        )
-      )
-  }
-
-  // MARK: - 频道面板
-
-  /**
-   * 左面板。用 alignContent 定位面板体、而不是再用一个满屏 Row 包一层：
-   * 满屏 Row 会盖住下面的遮罩，点面板外的区域就永远关不掉面板。
-   * 面板体自己只占 330 宽，右边剩下的区域由遮罩接收点击。
-   */
-  @Builder
-  private channelPanel() {
-    Stack({ alignContent: Alignment.Start }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#99000000')
-        .focusable(false)
-        .onClick((): void => {
-          this.closePanels();
-        })
-      this.channelPanelBody()
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  private channelPanelBody() {
-    Column({ space: 10 }) {
-      Row() {
-        Text('频道')
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppTheme.TEXT)
-        Blank()
-        Text('直播设置')
-          .fontSize(13)
-          .fontColor(AppTheme.ACCENT)
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .onClick((): void => {
-            this.openPanel(PANEL_SETTINGS);
-          })
-      }
-      .width('100%')
-
-      List({ space: 8, scroller: this.groupScroller }) {
-        ForEach(this.groups, (group: LiveChannelGroup, index: number) => {
-          ListItem() {
-            Text(group.groupName.length > 0 ? group.groupName : `分组 ${index + 1}`)
-              .fontSize(13)
-              .fontColor(index === this.groupCursor ? AppTheme.ACCENT_DARK : AppTheme.TEXT)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-              .backgroundColor(index === this.groupCursor ? AppTheme.ACCENT : AppTheme.SURFACE_RAISED)
-              .borderRadius(16)
-              .onClick((): void => {
-                this.groupCursor = index;
-                this.channelCursor = 0;
-                this.channelSection = SECTION_CHANNELS;
-                this.coordinator.selectGroup(index);
-                this.scrollGroupCursor();
-                this.scrollChannelCursor();
-                this.schedulePanelHide();
-              })
-          }
-        }, (group: LiveChannelGroup, index: number): string => `g${index}_${group.groupName}`)
-      }
-      .listDirection(Axis.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-      .height(40)
-
-      List({ space: 4, scroller: this.channelScroller }) {
-        ForEach(this.visibleChannels(), (channel: LiveChannelItem, index: number) => {
-          ListItem() {
-            Row({ space: 8 }) {
-              Text(channel.channelName.length > 0 ? channel.channelName : `频道 ${index + 1}`)
-                .fontSize(14)
-                .fontColor(index === this.channelIndex && this.groupCursor === this.playbackGroupIndex
-                  ? AppTheme.ACCENT : AppTheme.TEXT)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              if (channel.channelUrls.length > 1) {
-                Text(`${channel.channelUrls.length}`)
-                  .fontSize(11)
-                  .fontColor(AppTheme.TEXT_MUTED)
-              }
-            }
-            .width('100%')
-            .padding({ left: 12, right: 12, top: 9, bottom: 9 })
-            .backgroundColor(index === this.channelCursor && this.channelSection === SECTION_CHANNELS
-              ? AppTheme.SURFACE_RAISED : Color.Transparent)
-            .borderRadius(AppTheme.CARD_RADIUS)
-            .onClick((): void => {
-              this.channelCursor = index;
-              this.channelSection = SECTION_CHANNELS;
-              this.coordinator.selectChannel(index, this.groupCursor);
-              this.closePanels();
-            })
-          }
-        }, (channel: LiveChannelItem, index: number): string => `c${index}_${channel.channelName}`)
-      }
-      .layoutWeight(1)
-      .width('100%')
-      .scrollBar(BarState.Auto)
-    }
-    .width(330)
-    .height('100%')
-    .padding({ left: 18, right: 18, top: 20, bottom: 20 })
-    .backgroundColor(AppTheme.SURFACE)
-    // 面板内不注册焦点节点：方向键统一由 inputLayer 处理，不让焦点系统抢走按键。
-    .focusable(false)
-  }
-
-  // MARK: - 设置面板
-
-  @Builder
-  private settingsPanel() {
-    Stack({ alignContent: Alignment.End }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#99000000')
-        .focusable(false)
-        .onClick((): void => {
-          this.closePanels();
-        })
-      this.settingsPanelBody()
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  private settingsPanelBody() {
-    Column({ space: 12 }) {
-      Row() {
-        Text('直播设置')
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppTheme.TEXT)
-        Blank()
-        Text('关闭')
-          .fontSize(13)
-          .fontColor(AppTheme.TEXT_MUTED)
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .onClick((): void => {
-            this.closePanels();
-          })
-      }
-      .width('100%')
-
-      Text('画面比例')
-        .fontSize(12)
-        .fontColor(AppTheme.TEXT_MUTED)
-        .width('100%')
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          this.scaleModeCell(0)
-          this.scaleModeCell(1)
-          this.scaleModeCell(2)
-        }
-        .width('100%')
-        Row({ space: 8 }) {
-          this.scaleModeCell(3)
-          this.scaleModeCell(4)
-          this.scaleModeCell(5)
-        }
-        .width('100%')
-      }
-      .width('100%')
-
-      Text(`线路（${this.lineCount()} 条）`)
-        .fontSize(12)
-        .fontColor(AppTheme.TEXT_MUTED)
-        .width('100%')
-      List({ space: 4, scroller: this.lineScroller }) {
-        ForEach(this.lineEntries(), (entry: string, index: number) => {
-          ListItem() {
-            Row({ space: 8 }) {
-              Text(entry)
-                .fontSize(13)
-                .fontColor(index === this.lineIndex ? AppTheme.ACCENT : AppTheme.TEXT)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              if (index === this.lineIndex) {
-                Text('播放中')
-                  .fontSize(11)
-                  .fontColor(AppTheme.ACCENT)
-              }
-            }
-            .width('100%')
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-            .backgroundColor(index === this.lineCursor && this.settingsSection === SECTION_LINES
-              ? AppTheme.SURFACE_RAISED : Color.Transparent)
-            .borderRadius(AppTheme.CARD_RADIUS)
-            .onClick((): void => {
-              this.lineCursor = index;
-              this.settingsSection = SECTION_LINES;
-              this.coordinator.selectLine(index);
-              this.scrollLineCursor();
-              this.schedulePanelHide();
-            })
-          }
-        }, (entry: string, index: number): string => `l${index}_${entry}`)
-      }
-      .width('100%')
-      .height(140)
-      .scrollBar(BarState.Auto)
-
-      Row({ space: 10 }) {
-        this.actionButton(this.isFavorite() ? '取消收藏' : '收藏频道',
-          this.actionCursor === ACTION_FAVORITE,
-          (): void => {
-            this.actionCursor = ACTION_FAVORITE;
-            this.toggleFavorite();
-          })
-        this.actionButton('重试播放', this.actionCursor === ACTION_RETRY, (): void => {
-          this.actionCursor = ACTION_RETRY;
-          this.coordinator.retry();
-        })
-      }
-      .width('100%')
-
-      Column({ space: 4 }) {
-        Text(`状态  ${this.errorMessage.length > 0 ? this.errorMessage : this.statusText}`)
-          .fontSize(12)
-          .fontColor(this.errorMessage.length > 0 ? AppTheme.DANGER : AppTheme.TEXT_MUTED)
-          .maxLines(2)
-          .width('100%')
-        Text(`分辨率  ${this.resolutionText()}　播放器  ${playerEngineTitle(
-          this.currentPlayerType())}`)
-          .fontSize(12)
-          .fontColor(AppTheme.TEXT_MUTED)
-          .width('100%')
-        Text('网速  该平台无可靠数据，未显示')
-          .fontSize(12)
-          .fontColor(AppTheme.TEXT_MUTED)
-          .width('100%')
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width(360)
-    .height('100%')
-    .padding({ left: 18, right: 18, top: 20, bottom: 20 })
-    .backgroundColor(AppTheme.SURFACE)
-    .focusable(false)
-  }
-
-  @Builder
-  private scaleModeCell(mode: number) {
-    Text(liveScaleModeTitle(mode))
-      .fontSize(13)
-      .fontColor(mode === this.scaleMode ? AppTheme.ACCENT_DARK : AppTheme.TEXT)
-      .textAlign(TextAlign.Center)
-      .maxLines(1)
-      .layoutWeight(1)
-      .padding({ top: 8, bottom: 8 })
-      .backgroundColor(mode === this.scaleMode ? AppTheme.ACCENT : AppTheme.SURFACE_RAISED)
-      .borderRadius(AppTheme.CARD_RADIUS)
-      .onClick((): void => {
-        this.settingsSection = SECTION_SCALE;
-        this.setScaleMode(mode);
-        this.schedulePanelHide();
-      })
-  }
-
-  @Builder
-  private actionButton(title: string, selected: boolean, action: () => void) {
-    Text(title)
-      .fontSize(13)
-      .fontColor(selected ? AppTheme.ACCENT_DARK : AppTheme.TEXT)
-      .textAlign(TextAlign.Center)
-      .maxLines(1)
-      .layoutWeight(1)
-      .padding({ top: 9, bottom: 9 })
-      .backgroundColor(selected ? AppTheme.ACCENT : AppTheme.SURFACE_RAISED)
-      .borderRadius(AppTheme.CARD_RADIUS)
-      .onClick(action)
-  }
-
-  private currentPlayerType(): PlayerEngine {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel === null) {
-      return PlayerEngine.System;
-    }
-    const raw: number = channel.currentPlayerType;
-    // 解析层已知的引擎原始值只有 0/10/20，其余一律按系统播放器呈现（本端只实现系统播放器）。
-    if (raw === PlayerEngine.VLC) {
-      return PlayerEngine.VLC;
-    }
-    if (raw === PlayerEngine.IJK) {
-      return PlayerEngine.IJK;
-    }
-    return PlayerEngine.System;
-  }
-
-  private lineEntries(): string[] {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel === null) {
-      return [];
-    }
-    const entries: string[] = [];
-    for (let index: number = 0; index < channel.channelUrls.length; index++) {
-      const name: string = index < channel.lineSourceNames.length
-        ? channel.lineSourceNames[index].trim() : '';
-      const label: string = name.length > 0 ? name : `线路 ${index + 1}`;
-      const hasAgent: boolean = index < channel.lineUserAgents.length &&
-        channel.lineUserAgents[index].trim().length > 0;
-      const hasEpg: boolean = index < channel.lineEpgUrls.length &&
-        channel.lineEpgUrls[index].trim().length > 0;
-      let suffix: string = '';
-      if (hasAgent) {
-        suffix += '  UA';
-      }
-      if (hasEpg) {
-        suffix += '  EPG';
-      }
-      entries.push(`${label}${suffix}`);
-    }
-    return entries;
-  }
-
-  private channelTitle(): string {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel === null) {
-      return this.groups.length > 0 ? '未选择频道' : '暂无直播源';
-    }
-    return channel.channelName;
-  }
-
-  private subTitle(): string {
-    const channel: LiveChannelItem | null = this.currentChannel();
-    if (channel === null) {
-      return this.groups.length > 0 ? '按确定键打开频道列表' : '请先在设置中配置直播源';
-    }
-    const parts: string[] = [];
-    const group: string = this.currentGroupName();
-    if (group.length > 0) {
-      parts.push(group);
-    }
-    parts.push(`线路 ${channel.sourceIndex + 1}/${channel.channelUrls.length}`);
-    const source: string = this.favoriteSourceName();
-    if (source.length > 0) {
-      parts.push(source);
-    }
-    if (Prefs.getBool(HawkConfig.LIVE_CHANNEL_REVERSE, false)) {
-      parts.push('反向');
-    }
-    return parts.join('　');
   }
 }
 
