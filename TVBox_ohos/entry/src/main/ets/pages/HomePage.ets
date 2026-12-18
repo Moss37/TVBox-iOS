@@ -13,6 +13,7 @@ import { AppTheme } from '../common/Theme';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingOverlay } from '../components/LoadingOverlay';
 import { PosterCard } from '../components/PosterCard';
+import { ConfigManageDialog } from '../components/ConfigManageDialog';
 
 const HOME_LOAD_BUDGET_MS: number = 30000;
 
@@ -44,6 +45,7 @@ export struct HomePage {
   @State private errorDetail: string = '';
   @State private cancelled: boolean = false;
   @State private quickMenuVisible: boolean = false;
+  @State private configDialogVisible: boolean = false;
   @State private pushDialogVisible: boolean = false;
   @State private pushInputText: string = '';
 
@@ -462,7 +464,9 @@ export struct HomePage {
       this.navTile('历史', '⏱', $r('app.media.nav_history'), (): void => RouterModule.push(RouteName.HISTORY))
       this.navTile('直播', '📺', $r('app.media.nav_live'), (): void => RouterModule.push(RouteName.LIVE))
       this.navTile('搜索', '🔍', $r('app.media.nav_search'), (): void => RouterModule.push(RouteName.SEARCH))
-      this.navTile('配置', '⚙', null, (): void => RouterModule.push(RouteName.CONFIG_HISTORY))
+      this.navTile('配置', '⚙', null, (): void => {
+        this.configDialogVisible = true;
+      })
       this.navTile('线路', '⇄', $r('app.media.nav_route'), (): void => this.onOpenRoutePicker())
       this.navTile('本地', '📁', null, (): void => this.openLocalStorage())
       this.navTile('收藏', '★', $r('app.media.nav_collect'), (): void => RouterModule.push(RouteName.COLLECT))
@@ -537,7 +541,7 @@ export struct HomePage {
             .borderRadius(10)
             .onClick((): void => {
               this.quickMenuVisible = false;
-              RouterModule.push(RouteName.CONFIG_HISTORY);
+              this.configDialogVisible = true;
             })
 
           Button('线路切换')
@@ -703,6 +707,17 @@ export struct HomePage {
 
       if (this.quickMenuVisible) {
         this.quickCloudConfigDialog()
+      }
+
+      if (this.configDialogVisible) {
+        ConfigManageDialog({
+          onDismiss: (): void => {
+            this.configDialogVisible = false;
+          },
+          onApplied: (): void => {
+            this.cancelled = false;
+          }
+        })
       }
 
       if (this.pushDialogVisible) {

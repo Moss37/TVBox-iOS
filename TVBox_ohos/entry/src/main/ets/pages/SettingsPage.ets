@@ -5,30 +5,33 @@ import { DanmakuService } from '../services/DanmakuService';
 import { DataStore } from '../services/DataStore';
 import { describeError } from '../services/Http';
 import { ImageLoader } from '../services/ImageLoader';
-import { HawkConfig, SourceBean } from '../services/Models';
+import { HawkConfig, MultiRepoEntry, SourceBean } from '../services/Models';
 import { Prefs } from '../services/Preferences';
 import { SourceService } from '../services/SourceService';
 import { WallpaperService } from '../services/WallpaperService';
 import { RouteName, RouterModule } from '../common/RouterModule';
-import { AppTheme } from '../common/Theme';
+import { ConfigManageDialog } from '../components/ConfigManageDialog';
+import { RoutePickerDialog } from '../components/RoutePickerDialog';
 import { SourcePickerDialog } from '../components/SourcePickerDialog';
 import { WallpaperBackground } from '../components/WallpaperBackground';
 
 const HOME_REC_LABELS: string[] = ['豆瓣热播', '站点推荐', '观看历史'];
 const SEARCH_VIEW_LABELS: string[] = ['缩略图', '文字列表'];
 const SCALE_LABELS: string[] = ['默认', '铺满', '16:9', '4:3'];
-const STEP_OPTIONS: number[] = [5, 10, 15, 30, 60];
-const TIMEOUT_OPTIONS: number[] = [5, 10, 15, 30];
-const DOH_LABELS: string[] = ['关闭', '腾讯 DoH', '阿里 DoH', '360 DoH'];
-const HISTORY_LIMITS: number[] = [20, 50, 100, 200];
+const STEP_LABELS: string[] = ['5秒', '10秒', '15秒', '30秒', '60秒'];
+const STEP_VALUES: number[] = [5, 10, 15, 30, 60];
+const TIMEOUT_LABELS: string[] = ['5s', '10s', '15s', '30s'];
+const TIMEOUT_VALUES: number[] = [5, 10, 15, 30];
+const DOH_LABELS: string[] = ['关闭', '腾讯', '阿里', '360'];
+const HISTORY_LABELS: string[] = ['20条', '30条', '50条', '100条', '200条'];
+const HISTORY_VALUES: number[] = [20, 30, 50, 100, 200];
 
 /**
- * 影视仓 2.0 网格设置页，完全对齐 iOS 2.0 `SettingsViewController.swift`：
- * - 底层挂载全局 `WallpaperBackground`；
- * - 上部 2 列宽条卡片：配置地址 / 线路切换 / Spider 代理 / 直播地址；
- * - 下部 4 列紧凑功能网格：首页数据源、首页推荐、搜索展示、搜索并发（预设+自定义 1~32）、
- *   换张壁纸、重置壁纸、弹幕开关、画面缩放、快进步长、超时换源、安全 DNS、历史上限、
- *   阿里云盘 Token、清理网盘 Cookie、清空历史记录、清空图片缓存、运行日志、版本信息。
+ * 影视仓 2.0 设置页，像素级对齐 iOS 2.0 `SettingsViewController.swift`（`compare_ios_settings.png`）：
+ * - 顶栏：左白字「设置」，右深灰圆形 `✕` 关闭按钮；
+ * - 全部磁贴统一左右单行排布（左白字标题 + 右灰字当前值 + `>` 箭头，深黑微透底 + 细描边）；
+ * - 上部 2 列宽条（配置地址 / 线路切换 / Spider代理 / 直播地址），下部 4 列功能网格；
+ * - 选项弹窗像素级对齐 `compare_ios_settings_option.png`（居中白色圆角卡片 + 选中蓝底橙圆白勾 + 未选中灰底白字）。
  */
 @Component
 struct SettingsPage {
@@ -36,23 +39,31 @@ struct SettingsPage {
   @State private spiderProxyUrl: string = '';
   @State private liveApiUrl: string = '';
   @State private aliyunToken: string = '';
-  @State private homeSourceName: string = '未选择';
+  @State private homeSourceName: string = '未配置';
   @State private homeRecIndex: number = 0;
   @State private searchViewIndex: number = 0;
   @State private searchConcurrency: number = 16;
   @State private danmakuEnabled: boolean = true;
   @State private scaleIndex: number = 0;
-  @State private fastStepSec: number = 15;
+  @State private fastStepSec: number = 10;
   @State private timeoutSwitchSec: number = 10;
   @State private dohIndex: number = 0;
-  @State private historyLimit: number = 100;
-  @State private repoCount: number = 0;
+  @State private historyLimit: number = 30;
+  @State private repos: MultiRepoEntry[] = [];
   @State private changingWallpaper: boolean = false;
 
-  // 弹窗状态
+  // 各类居中白色弹窗
+  @State private configDialogVisible: boolean = false;
+  @State private routePickerVisible: boolean = false;
   @State private sourcePickerVisible: boolean = false;
   @State private sources: SourceBean[] = [];
   @State private currentSourceKey: string = '';
+
+  @State private optionModalVisible: boolean = false;
+  @State private optionModalTitle: string = '';
+  @State private optionModalItems: string[] = [];
+  @State private optionModalSelected: number = 0;
+  @State private optionModalId: string = '';
 
   @State private inputModalVisible: boolean = false;
   @State private inputModalTitle: string = '';
@@ -75,26 +86,64 @@ struct SettingsPage {
     this.liveApiUrl = Prefs.getString(HawkConfig.LIVE_API_URL);
     this.aliyunToken = Prefs.getString(HawkConfig.ALIYUN_TOKEN);
     const home: SourceBean | null = ApiConfig.homeSourceBean;
-    this.homeSourceName = home !== null && home.name.length > 0 ? home.name : '未选择';
+    this.homeSourceName = home !== null && home.name.length > 0 ? home.name : '未配置';
     this.currentSourceKey = home !== null ? home.key : '';
     this.sources = ApiConfig.sourceBeanList.filter((s: SourceBean): boolean => s.isSupported);
-    this.repoCount = ApiConfig.multiRepoList.length;
+    this.repos = ApiConfig.multiRepoList.slice();
     this.homeRecIndex = Math.max(0, Math.min(2, Prefs.getInt(HawkConfig.HOME_REC, 0)));
     this.searchViewIndex = Math.max(0, Math.min(1, Prefs.getInt(HawkConfig.SEARCH_VIEW, 0)));
     this.searchConcurrency = Math.max(1, Math.min(32, Prefs.getInt(HawkConfig.SEARCH_CONCURRENCY, 16)));
     this.danmakuEnabled = DanmakuService.enabled;
     this.scaleIndex = Math.max(0, Math.min(3, Prefs.getInt(HawkConfig.PLAY_SCALE, 0)));
-    this.fastStepSec = Prefs.getInt(HawkConfig.PLAY_TIME_STEP, 15);
+    this.fastStepSec = Prefs.getInt(HawkConfig.PLAY_TIME_STEP, 10);
     this.timeoutSwitchSec = Prefs.getInt(HawkConfig.TIMEOUT_SWITCH_SOURCE, 10);
     this.dohIndex = Math.max(0, Math.min(3, Prefs.getInt(HawkConfig.DOH_URL, 0)));
-    this.historyLimit = Prefs.getInt(HawkConfig.HISTORY_NUM, 100);
+    this.historyLimit = Prefs.getInt(HawkConfig.HISTORY_NUM, 30);
   }
 
   private toast(msg: string): void {
     try {
       promptAction.showToast({ message: msg });
     } catch (_e) {
-      // ignore
+    }
+  }
+
+  private openOptionModal(id: string, title: string, items: string[], selectedIdx: number): void {
+    this.optionModalId = id;
+    this.optionModalTitle = title;
+    this.optionModalItems = items;
+    this.optionModalSelected = selectedIdx;
+    this.optionModalVisible = true;
+  }
+
+  private selectOption(idx: number): void {
+    this.optionModalVisible = false;
+    const id: string = this.optionModalId;
+    if (id === 'home_rec') {
+      this.homeRecIndex = idx;
+      Prefs.setInt(HawkConfig.HOME_REC, idx);
+      AppEvents.post(HOME_RECOMMENDATION_DID_CHANGE);
+    } else if (id === 'search_view') {
+      this.searchViewIndex = idx;
+      Prefs.setInt(HawkConfig.SEARCH_VIEW, idx);
+    } else if (id === 'scale') {
+      this.scaleIndex = idx;
+      Prefs.setInt(HawkConfig.PLAY_SCALE, idx);
+    } else if (id === 'step') {
+      this.fastStepSec = STEP_VALUES[idx] ?? 10;
+      Prefs.setInt(HawkConfig.PLAY_TIME_STEP, this.fastStepSec);
+    } else if (id === 'timeout') {
+      this.timeoutSwitchSec = TIMEOUT_VALUES[idx] ?? 10;
+      Prefs.setInt(HawkConfig.TIMEOUT_SWITCH_SOURCE, this.timeoutSwitchSec);
+    } else if (id === 'doh') {
+      this.dohIndex = idx;
+      Prefs.setInt(HawkConfig.DOH_URL, idx);
+    } else if (id === 'history') {
+      this.historyLimit = HISTORY_VALUES[idx] ?? 30;
+      Prefs.setInt(HawkConfig.HISTORY_NUM, this.historyLimit);
+    } else if (id === 'danmaku') {
+      this.danmakuEnabled = idx === 0;
+      DanmakuService.enabled = this.danmakuEnabled;
     }
   }
 
@@ -108,9 +157,8 @@ struct SettingsPage {
 
   private saveTextInput(): void {
     const val: string = this.inputModalValue.trim();
-    const key: string = this.inputModalKey;
+    Prefs.setString(this.inputModalKey, val);
     this.inputModalVisible = false;
-    Prefs.setString(key, val);
     this.syncAllState();
     this.toast('设置已保存');
   }
@@ -138,71 +186,58 @@ struct SettingsPage {
     });
   }
 
-  private handleResetWallpaper(): void {
-    WallpaperService.resetWallpaper();
-    this.toast('已重置为默认壁纸');
-  }
-
   private handleClearPanCookie(drive: string, label: string): void {
     this.panCookieModalVisible = false;
     SourceService.clearPanCookies(drive).then((ok: boolean): void => {
-      this.toast(ok ? `已清理${label} Cookie` : `未连接 Spider 代理或清理失败`);
+      this.toast(ok ? `已清理${label} Cookie` : '未连接 Spider 代理或清理失败');
     }).catch((): void => {
       this.toast('清理失败');
     });
   }
 
+  private currentConfigLabel(): string {
+    if (this.apiUrl.length === 0) {
+      return '未配置';
+    }
+    return ApiConfig.configDisplayName(this.apiUrl);
+  }
+
+  private currentRepoLabel(): string {
+    if (this.repos.length === 0) {
+      return '默认线路';
+    }
+    const found: MultiRepoEntry | undefined = this.repos.find(
+      (r: MultiRepoEntry): boolean => r.url.trim() === this.apiUrl.trim()
+    );
+    return found !== undefined && found.name.length > 0 ? found.name : `${this.repos.length} 条线路`;
+  }
+
+  /** 像素级对齐 iOS 2.0 `TVBoxSettingTileButton`：左白字标题 + 右灰字值 + `>` 箭头 */
   @Builder
-  private wideCard(title: string, value: string, onTap: () => void) {
-    Row({ space: 12 }) {
+  private settingTile(title: string, value: string, valueColor: string, onTap: () => void) {
+    Row({ space: 6 }) {
       Text(title)
-        .fontSize(15)
-        .fontWeight(FontWeight.Bold)
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
         .fontColor('#FFFFFF')
-      Text(value.length > 0 ? value : '未配置')
+        .maxLines(1)
+      Text(value)
         .fontSize(13)
-        .fontColor('#B8C0D0')
+        .fontColor(valueColor)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.End)
         .layoutWeight(1)
-      Text('›')
-        .fontSize(16)
+      Text('>')
+        .fontSize(13)
         .fontColor('#8A909E')
     }
     .width('100%')
-    .height(54)
-    .padding({ left: 16, right: 16 })
-    .backgroundColor('#2B1C2029')
-    .borderRadius(10)
-    .border({ width: 0.5, color: '#2EFFFFFF' })
-    .focusable(true)
-    .onClick(() => onTap())
-  }
-
-  @Builder
-  private gridTile(title: string, subtitle: string, highlight: boolean, onTap: () => void) {
-    Column({ space: 5 }) {
-      Text(title)
-        .fontSize(14)
-        .fontWeight(FontWeight.Bold)
-        .fontColor('#FFFFFF')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(subtitle)
-        .fontSize(12)
-        .fontColor(highlight ? '#91CAFF' : '#A7ADC2')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .width('100%')
-    .height(68)
-    .padding({ left: 12, right: 12 })
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .backgroundColor('#2B1C2029')
-    .borderRadius(10)
-    .border({ width: 0.5, color: '#2EFFFFFF' })
+    .height(44)
+    .padding({ left: 14, right: 12 })
+    .backgroundColor('#CC14161B')
+    .borderRadius(8)
+    .border({ width: 0.8, color: '#26FFFFFF' })
     .focusable(true)
     .onClick(() => onTap())
   }
@@ -213,9 +248,8 @@ struct SettingsPage {
       .layoutWeight(1)
       .height(36)
       .fontSize(13)
-      .fontWeight(this.searchConcurrency === val ? FontWeight.Bold : FontWeight.Normal)
-      .fontColor(this.searchConcurrency === val ? '#FFFFFF' : '#1F2329')
-      .backgroundColor(this.searchConcurrency === val ? '#1890FF' : '#F0F2F5')
+      .fontColor('#FFFFFF')
+      .backgroundColor(this.searchConcurrency === val ? '#1890FF' : '#6C717A')
       .borderRadius(8)
       .onClick(() => this.applyConcurrency(val))
   }
@@ -224,10 +258,10 @@ struct SettingsPage {
   private panDriveBtn(drive: string, label: string) {
     Button(label)
       .width('100%')
-      .height(38)
-      .fontSize(13)
-      .fontColor('#1F2329')
-      .backgroundColor('#F2F4F7')
+      .height(40)
+      .fontSize(14)
+      .fontColor('#FFFFFF')
+      .backgroundColor('#6C717A')
       .borderRadius(8)
       .onClick(() => this.handleClearPanCookie(drive, label))
   }
@@ -237,200 +271,209 @@ struct SettingsPage {
       Stack() {
         WallpaperBackground()
 
-        Column({ space: 12 }) {
-          // 顶部栏
-          Row({ space: 12 }) {
-            Button('‹ 返回')
-              .height(36)
-              .fontSize(14)
-              .fontColor('#FFFFFF')
-              .backgroundColor('#29FFFFFF')
-              .borderRadius(18)
-              .padding({ left: 14, right: 14 })
-              .onClick((): void => {
-                RouterModule.pop();
-              })
-
+        Column({ space: 10 }) {
+          // 顶栏：左「设置」+ 右圆形深灰关闭按钮 ✕（像素级对齐 `compare_ios_settings.png`）
+          Row() {
             Text('设置')
               .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontColor('#FFFFFF')
-              .layoutWeight(1)
-
-            Text('TVBox HarmonyOS 2.0.0')
-              .fontSize(12)
-              .fontColor('#91CAFF')
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-              .backgroundColor('#331890FF')
-              .borderRadius(12)
+            Blank()
+            Button('✕')
+              .width(38)
+              .height(38)
+              .fontSize(16)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#2B2E36')
+              .border({ width: 0.8, color: '#33FFFFFF' })
+              .borderRadius(19)
+              .padding(0)
+              .onClick((): void => {
+                RouterModule.pop();
+              })
           }
           .width('100%')
+          .height(46)
 
           Scroll() {
-            Column({ space: 14 }) {
-              // 上部：2 列宽条（配置地址 / 线路切换 / Spider 代理 / 直播地址）
+            Column({ space: 10 }) {
+              // 上部 2 列宽条区
               Grid() {
                 GridItem() {
-                  this.wideCard('配置地址', this.apiUrl, () => {
-                    RouterModule.push(RouteName.CONFIG_HISTORY);
+                  this.settingTile('配置地址', this.currentConfigLabel(), '#B8C0D0', () => {
+                    this.configDialogVisible = true;
                   })
                 }
                 GridItem() {
-                  this.wideCard('线路切换', this.repoCount > 0 ? `${this.repoCount} 条线路` : '单仓配置', () => {
-                    RouterModule.push(RouteName.REPO);
+                  this.settingTile('线路切换', this.currentRepoLabel(), '#B8C0D0', () => {
+                    this.syncAllState();
+                    this.routePickerVisible = true;
                   })
                 }
                 GridItem() {
-                  this.wideCard('Spider 代理', this.spiderProxyUrl || '未配置', () => {
+                  this.settingTile('Spider代理', this.spiderProxyUrl || '未配置', '#B8C0D0', () => {
                     this.openTextInput('Spider 代理地址', '例如 http://192.168.1.10:9978',
                       HawkConfig.SPIDER_PROXY_URL, this.spiderProxyUrl);
                   })
                 }
                 GridItem() {
-                  this.wideCard('直播地址', this.liveApiUrl || '跟随点播配置', () => {
-                    this.openTextInput('独立直播配置地址', '留空则跟随点播接口里的 lives',
+                  this.settingTile('直播地址', this.liveApiUrl || '未配置', '#B8C0D0', () => {
+                    this.openTextInput('直播地址', '留空则跟随点播接口里的 lives',
                       HawkConfig.LIVE_API_URL, this.liveApiUrl);
                   })
                 }
               }
               .columnsTemplate('1fr 1fr')
-              .columnsGap(12)
-              .rowsGap(10)
+              .columnsGap(8)
+              .rowsGap(8)
               .width('100%')
 
-              // 下部：4 列紧凑功能网格
+              // 下部 4 列紧凑功能网格区（全部左右单行 `标题 + 值 >`）
               Grid() {
                 GridItem() {
-                  this.gridTile('首页数据源', this.homeSourceName, true, () => {
+                  this.settingTile('首页数据源', this.homeSourceName, '#B8C0D0', () => {
                     this.syncAllState();
                     this.sourcePickerVisible = true;
                   })
                 }
                 GridItem() {
-                  this.gridTile('首页推荐', HOME_REC_LABELS[this.homeRecIndex], false, () => {
-                    this.homeRecIndex = (this.homeRecIndex + 1) % HOME_REC_LABELS.length;
-                    Prefs.setInt(HawkConfig.HOME_REC, this.homeRecIndex);
-                    AppEvents.post(HOME_RECOMMENDATION_DID_CHANGE);
-                    this.toast(`首页推荐：${HOME_REC_LABELS[this.homeRecIndex]}`);
+                  this.settingTile('首页推荐', HOME_REC_LABELS[this.homeRecIndex], '#B8C0D0', () => {
+                    this.openOptionModal('home_rec', '首页推荐', HOME_REC_LABELS, this.homeRecIndex);
                   })
                 }
                 GridItem() {
-                  this.gridTile('搜索展示', SEARCH_VIEW_LABELS[this.searchViewIndex], false, () => {
-                    this.searchViewIndex = (this.searchViewIndex + 1) % SEARCH_VIEW_LABELS.length;
-                    Prefs.setInt(HawkConfig.SEARCH_VIEW, this.searchViewIndex);
-                    this.toast(`搜索展示：${SEARCH_VIEW_LABELS[this.searchViewIndex]}`);
+                  this.settingTile('搜索展示', SEARCH_VIEW_LABELS[this.searchViewIndex], '#B8C0D0', () => {
+                    this.openOptionModal('search_view', '搜索展示', SEARCH_VIEW_LABELS, this.searchViewIndex);
                   })
                 }
                 GridItem() {
-                  this.gridTile('搜索并发', `${this.searchConcurrency} 并发`, true, () => {
+                  this.settingTile('搜索并发', `${this.searchConcurrency}`, '#91CAFF', () => {
                     this.concurrencyDraft = `${this.searchConcurrency}`;
                     this.concurrencyModalVisible = true;
                   })
                 }
                 GridItem() {
-                  this.gridTile('换张壁纸', this.changingWallpaper ? '拉取中…' : '随机动态壁纸', true, () => {
+                  this.settingTile('换张壁纸', this.changingWallpaper ? '拉取中…' : '', '#B8C0D0', () => {
                     this.handleChangeWallpaper();
                   })
                 }
                 GridItem() {
-                  this.gridTile('重置壁纸', '恢复默认深黑', false, () => {
-                    this.handleResetWallpaper();
+                  this.settingTile('重置壁纸', '', '#B8C0D0', () => {
+                    WallpaperService.resetWallpaper();
+                    this.toast('已重置为默认壁纸');
                   })
                 }
                 GridItem() {
-                  this.gridTile('弹幕开关', this.danmakuEnabled ? '已开启' : '已关闭', this.danmakuEnabled, () => {
-                    this.danmakuEnabled = !this.danmakuEnabled;
-                    DanmakuService.enabled = this.danmakuEnabled;
-                    this.toast(this.danmakuEnabled ? '弹幕已开启' : '弹幕已关闭');
+                  this.settingTile('弹幕开关', this.danmakuEnabled ? '开启' : '关闭', '#B8C0D0', () => {
+                    this.openOptionModal('danmaku', '弹幕开关', ['开启', '关闭'], this.danmakuEnabled ? 0 : 1);
                   })
                 }
                 GridItem() {
-                  this.gridTile('画面缩放', SCALE_LABELS[this.scaleIndex], false, () => {
-                    this.scaleIndex = (this.scaleIndex + 1) % SCALE_LABELS.length;
-                    Prefs.setInt(HawkConfig.PLAY_SCALE, this.scaleIndex);
-                    this.toast(`默认画面缩放：${SCALE_LABELS[this.scaleIndex]}`);
+                  this.settingTile('画面缩放', SCALE_LABELS[this.scaleIndex], '#B8C0D0', () => {
+                    this.openOptionModal('scale', '画面缩放', SCALE_LABELS, this.scaleIndex);
                   })
                 }
                 GridItem() {
-                  this.gridTile('快进步长', `${this.fastStepSec} 秒`, false, () => {
-                    const idx: number = STEP_OPTIONS.indexOf(this.fastStepSec);
-                    this.fastStepSec = STEP_OPTIONS[(idx + 1) % STEP_OPTIONS.length];
-                    Prefs.setInt(HawkConfig.PLAY_TIME_STEP, this.fastStepSec);
-                    this.toast(`快进步长：${this.fastStepSec} 秒`);
+                  this.settingTile('快进步长', `${this.fastStepSec}秒`, '#B8C0D0', () => {
+                    const idx: number = Math.max(0, STEP_VALUES.indexOf(this.fastStepSec));
+                    this.openOptionModal('step', '快进步长', STEP_LABELS, idx);
                   })
                 }
                 GridItem() {
-                  this.gridTile('超时换源', `${this.timeoutSwitchSec} 秒`, false, () => {
-                    const idx: number = TIMEOUT_OPTIONS.indexOf(this.timeoutSwitchSec);
-                    this.timeoutSwitchSec = TIMEOUT_OPTIONS[(idx + 1) % TIMEOUT_OPTIONS.length];
-                    Prefs.setInt(HawkConfig.TIMEOUT_SWITCH_SOURCE, this.timeoutSwitchSec);
-                    this.toast(`超时换源：${this.timeoutSwitchSec} 秒`);
+                  this.settingTile('超时换源', `${this.timeoutSwitchSec}s`, '#B8C0D0', () => {
+                    const idx: number = Math.max(0, TIMEOUT_VALUES.indexOf(this.timeoutSwitchSec));
+                    this.openOptionModal('timeout', '超时换源', TIMEOUT_LABELS, idx);
                   })
                 }
                 GridItem() {
-                  this.gridTile('安全 DNS', DOH_LABELS[this.dohIndex], this.dohIndex > 0, () => {
-                    this.dohIndex = (this.dohIndex + 1) % DOH_LABELS.length;
-                    Prefs.setInt(HawkConfig.DOH_URL, this.dohIndex);
-                    this.toast(`安全 DNS：${DOH_LABELS[this.dohIndex]}`);
+                  this.settingTile('安全DNS', DOH_LABELS[this.dohIndex], '#B8C0D0', () => {
+                    this.openOptionModal('doh', '安全 DNS', DOH_LABELS, this.dohIndex);
                   })
                 }
                 GridItem() {
-                  this.gridTile('历史上限', `${this.historyLimit} 条`, false, () => {
-                    const idx: number = HISTORY_LIMITS.indexOf(this.historyLimit);
-                    this.historyLimit = HISTORY_LIMITS[(idx + 1) % HISTORY_LIMITS.length];
-                    Prefs.setInt(HawkConfig.HISTORY_NUM, this.historyLimit);
-                    this.toast(`历史记录上限：${this.historyLimit} 条`);
-                  })
-                }
-                GridItem() {
-                  this.gridTile('阿里云盘 Token', this.aliyunToken.length > 0 ? '已设置' : '未设置', false, () => {
-                    this.openTextInput('阿里云盘 Refresh Token', '输入 32 位 refresh_token',
+                  this.settingTile('阿里云盘', this.aliyunToken.length > 0 ? '已配置' : '未配置', '#B8C0D0', () => {
+                    this.openTextInput('阿里云盘 Token', '输入 32 位 refresh_token',
                       HawkConfig.ALIYUN_TOKEN, this.aliyunToken);
                   })
                 }
                 GridItem() {
-                  this.gridTile('清理网盘 Cookie', '夸克/UC/阿里/115', false, () => {
-                    this.panCookieModalVisible = true;
+                  this.settingTile('历史记录', `${this.historyLimit}条`, '#B8C0D0', () => {
+                    const idx: number = Math.max(0, HISTORY_VALUES.indexOf(this.historyLimit));
+                    this.openOptionModal('history', '历史记录上限', HISTORY_LABELS, idx);
                   })
                 }
                 GridItem() {
-                  this.gridTile('清空历史记录', '删除观看记录', false, () => {
+                  this.settingTile('清空历史', '', '#B8C0D0', () => {
                     this.clearHistoryConfirmVisible = true;
                   })
                 }
                 GridItem() {
-                  this.gridTile('清空图片缓存', '释放内存缓存', false, () => {
+                  this.settingTile('清空缓存', '', '#B8C0D0', () => {
                     ImageLoader.clearImageCache();
-                    this.toast('图片缓存已清空');
+                    this.toast('缓存已清空');
                   })
                 }
                 GridItem() {
-                  this.gridTile('运行日志', '查看调试输出', false, () => {
+                  this.settingTile('清理网盘', 'Cookie', '#B8C0D0', () => {
+                    this.panCookieModalVisible = true;
+                  })
+                }
+                GridItem() {
+                  this.settingTile('运行日志', 'v2.0.0', '#B8C0D0', () => {
                     RouterModule.push(RouteName.LOG);
-                  })
-                }
-                GridItem() {
-                  this.gridTile('当前版本', 'v2.0.0', true, () => {
-                    this.toast('TVBox HarmonyOS 2.0.0（对齐 iOS 2.0）');
                   })
                 }
               }
               .columnsTemplate('1fr 1fr 1fr 1fr')
-              .columnsGap(10)
-              .rowsGap(10)
+              .columnsGap(8)
+              .rowsGap(8)
               .width('100%')
             }
             .width('100%')
-            .padding({ bottom: 20 })
+            .padding({ bottom: 16 })
           }
           .layoutWeight(1)
           .align(Alignment.TopStart)
+          .scrollBar(BarState.Off)
         }
         .width('100%')
         .height('100%')
-        .padding(AppTheme.PAGE_PADDING)
+        .padding({ left: 26, right: 26, top: 14, bottom: 12 })
 
-        // 1. 首页数据源选择弹窗
+        // 1. 居中白色配置弹窗（像素级对齐 `compare_ios_config.png`）
+        if (this.configDialogVisible) {
+          ConfigManageDialog({
+            onDismiss: (): void => {
+              this.configDialogVisible = false;
+            },
+            onApplied: (): void => {
+              this.syncAllState();
+            }
+          })
+        }
+
+        // 2. 居中白色线路弹窗
+        if (this.routePickerVisible) {
+          RoutePickerDialog({
+            repos: this.repos,
+            currentUrl: this.apiUrl,
+            onSelect: (repo: MultiRepoEntry): void => {
+              this.routePickerVisible = false;
+              ApiConfig.applyRepo(repo.url);
+              this.syncAllState();
+              this.toast(`正在切换线路：${repo.name || '默认线路'}`);
+            },
+            onManage: (): void => {
+              this.routePickerVisible = false;
+              RouterModule.push(RouteName.REPO);
+            },
+            onDismiss: (): void => {
+              this.routePickerVisible = false;
+            }
+          })
+        }
+
+        // 3. 居中白色首页数据源弹窗
         if (this.sourcePickerVisible) {
           SourcePickerDialog({
             sources: this.sources,
@@ -448,20 +491,82 @@ struct SettingsPage {
           })
         }
 
-        // 2. 通用文本输入弹窗
+        // 4. 居中白色选项弹窗（像素级对齐 `compare_ios_settings_option.png`：蓝底橙勾 + 灰底白字）
+        if (this.optionModalVisible) {
+          Stack({ alignContent: Alignment.Center }) {
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor('#8C000000')
+              .onClick((): void => {
+                this.optionModalVisible = false;
+              })
+
+            Column({ space: 10 }) {
+              Text(this.optionModalTitle)
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#1A1D24')
+                .margin({ bottom: 6 })
+
+              ForEach(this.optionModalItems, (label: string, idx: number) => {
+                Stack({ alignContent: Alignment.Center }) {
+                  Row() {
+                    Text(label)
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#FFFFFF')
+                      .textAlign(TextAlign.Center)
+                      .width('100%')
+                  }
+                  .width('100%')
+                  .height(44)
+                  .backgroundColor(idx === this.optionModalSelected ? '#1890FF' : '#6C717A')
+                  .borderRadius(8)
+
+                  if (idx === this.optionModalSelected) {
+                    Text('✓')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor('#FFFFFF')
+                      .textAlign(TextAlign.Center)
+                      .width(22)
+                      .height(22)
+                      .borderRadius(11)
+                      .backgroundColor('#FA8C16')
+                      .position({ right: 14, top: 11 })
+                  }
+                }
+                .width('100%')
+                .height(44)
+                .onClick((): void => this.selectOption(idx))
+              }, (label: string, idx: number): string => `${idx}_${label}`)
+            }
+            .width('44%')
+            .constraintSize({ minWidth: 320, maxWidth: 460 })
+            .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+            .backgroundColor('#FFFFFF')
+            .borderRadius(14)
+            .shadow({ radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 })
+          }
+          .width('100%')
+          .height('100%')
+        }
+
+        // 5. 居中白色文本输入弹窗
         if (this.inputModalVisible) {
           Stack({ alignContent: Alignment.Center }) {
             Column()
               .width('100%')
               .height('100%')
-              .backgroundColor('#99000000')
+              .backgroundColor('#8C000000')
               .onClick((): void => {
                 this.inputModalVisible = false;
               })
 
             Column({ space: 14 }) {
               Text(this.inputModalTitle)
-                .fontSize(18)
+                .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#1A1D24')
 
@@ -472,7 +577,7 @@ struct SettingsPage {
                 .fontColor('#1F2329')
                 .placeholderColor('#9AA0AE')
                 .backgroundColor('#F2F4F7')
-                .borderRadius(10)
+                .borderRadius(8)
                 .padding({ left: 12, right: 12 })
                 .onChange((val: string): void => {
                   this.inputModalValue = val;
@@ -483,47 +588,47 @@ struct SettingsPage {
                   .layoutWeight(1)
                   .height(40)
                   .fontSize(14)
-                  .fontColor('#555B68')
-                  .backgroundColor('#F0F2F5')
-                  .borderRadius(10)
+                  .fontColor('#FFFFFF')
+                  .backgroundColor('#6C717A')
+                  .borderRadius(8)
                   .onClick((): void => {
                     this.inputModalVisible = false;
                   })
-                Button('保存')
+                Button('确定')
                   .layoutWeight(1)
                   .height(40)
                   .fontSize(14)
                   .fontColor('#FFFFFF')
                   .backgroundColor('#1890FF')
-                  .borderRadius(10)
+                  .borderRadius(8)
                   .onClick((): void => this.saveTextInput())
               }
               .width('100%')
             }
-            .width('50%')
+            .width('46%')
             .constraintSize({ minWidth: 340, maxWidth: 480 })
             .padding(20)
             .backgroundColor('#FFFFFF')
-            .borderRadius(16)
+            .borderRadius(14)
           }
           .width('100%')
           .height('100%')
         }
 
-        // 3. 搜索并发自定义弹窗（预设档位 + 1~32 自定义输入）
+        // 6. 搜索并发自定义弹窗
         if (this.concurrencyModalVisible) {
           Stack({ alignContent: Alignment.Center }) {
             Column()
               .width('100%')
               .height('100%')
-              .backgroundColor('#99000000')
+              .backgroundColor('#8C000000')
               .onClick((): void => {
                 this.concurrencyModalVisible = false;
               })
 
             Column({ space: 14 }) {
-              Text('搜索并发数（1 ~ 32）')
-                .fontSize(18)
+              Text('搜索并发（1 ~ 32）')
+                .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#1A1D24')
 
@@ -545,17 +650,17 @@ struct SettingsPage {
                   .fontSize(14)
                   .fontColor('#1F2329')
                   .backgroundColor('#F2F4F7')
-                  .borderRadius(10)
+                  .borderRadius(8)
                   .padding({ left: 12, right: 12 })
                   .onChange((val: string): void => {
                     this.concurrencyDraft = val;
                   })
-                Button('应用')
+                Button('确定')
                   .height(40)
                   .fontSize(14)
                   .fontColor('#FFFFFF')
                   .backgroundColor('#1890FF')
-                  .borderRadius(10)
+                  .borderRadius(8)
                   .padding({ left: 18, right: 18 })
                   .onClick((): void => {
                     const parsed: number = parseInt(this.concurrencyDraft, 10);
@@ -568,29 +673,29 @@ struct SettingsPage {
               }
               .width('100%')
             }
-            .width('48%')
+            .width('46%')
             .constraintSize({ minWidth: 340, maxWidth: 460 })
             .padding(20)
             .backgroundColor('#FFFFFF')
-            .borderRadius(16)
+            .borderRadius(14)
           }
           .width('100%')
           .height('100%')
         }
 
-        // 4. 清理网盘 Cookie 弹窗
+        // 7. 清理网盘 Cookie 弹窗
         if (this.panCookieModalVisible) {
           Stack({ alignContent: Alignment.Center }) {
             Column()
               .width('100%')
               .height('100%')
-              .backgroundColor('#99000000')
+              .backgroundColor('#8C000000')
               .onClick((): void => {
                 this.panCookieModalVisible = false;
               })
 
             Column({ space: 10 }) {
-              Text('选择要清理的网盘 Cookie')
+              Text('清理网盘 Cookie')
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#1A1D24')
@@ -607,35 +712,24 @@ struct SettingsPage {
               .columnsGap(8)
               .rowsGap(8)
               .width('100%')
-
-              Button('取消')
-                .width('100%')
-                .height(36)
-                .fontSize(13)
-                .fontColor('#6E7585')
-                .backgroundColor('#F7F8FA')
-                .borderRadius(8)
-                .onClick((): void => {
-                  this.panCookieModalVisible = false;
-                })
             }
-            .width('44%')
+            .width('42%')
             .constraintSize({ minWidth: 320, maxWidth: 420 })
             .padding(20)
             .backgroundColor('#FFFFFF')
-            .borderRadius(16)
+            .borderRadius(14)
           }
           .width('100%')
           .height('100%')
         }
 
-        // 5. 清空历史确认弹窗
+        // 8. 清空历史确认弹窗
         if (this.clearHistoryConfirmVisible) {
           Stack({ alignContent: Alignment.Center }) {
             Column()
               .width('100%')
               .height('100%')
-              .backgroundColor('#99000000')
+              .backgroundColor('#8C000000')
               .onClick((): void => {
                 this.clearHistoryConfirmVisible = false;
               })
@@ -645,27 +739,24 @@ struct SettingsPage {
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#1A1D24')
-              Text('此操作不可恢复，收藏列表不受影响。')
-                .fontSize(13)
-                .fontColor('#6E7585')
               Row({ space: 10 }) {
                 Button('取消')
                   .layoutWeight(1)
-                  .height(38)
+                  .height(40)
                   .fontSize(14)
-                  .fontColor('#555B68')
-                  .backgroundColor('#F0F2F5')
-                  .borderRadius(10)
+                  .fontColor('#FFFFFF')
+                  .backgroundColor('#6C717A')
+                  .borderRadius(8)
                   .onClick((): void => {
                     this.clearHistoryConfirmVisible = false;
                   })
                 Button('确认清空')
                   .layoutWeight(1)
-                  .height(38)
+                  .height(40)
                   .fontSize(14)
                   .fontColor('#FFFFFF')
                   .backgroundColor('#D93025')
-                  .borderRadius(10)
+                  .borderRadius(8)
                   .onClick((): void => {
                     this.clearHistoryConfirmVisible = false;
                     DataStore.clearHistory();
@@ -674,11 +765,11 @@ struct SettingsPage {
               }
               .width('100%')
             }
-            .width('42%')
+            .width('40%')
             .constraintSize({ minWidth: 300, maxWidth: 400 })
             .padding(20)
             .backgroundColor('#FFFFFF')
-            .borderRadius(16)
+            .borderRadius(14)
           }
           .width('100%')
           .height('100%')
@@ -686,9 +777,10 @@ struct SettingsPage {
       }
       .width('100%')
       .height('100%')
+      .backgroundColor('#000000')
     }
     .hideTitleBar(true)
-    .backgroundColor(AppTheme.BG)
+    .backgroundColor('#000000')
   }
 }
 
