@@ -275,15 +275,29 @@ export class PlaybackController {
       this.subscribe(created, token);
       if (url.toLowerCase().startsWith('file://')) {
         await this.setLocalSource(created, token, url);
+      } else if (Object.keys(headers).length === 0) {
+        // 无自定义请求头时直接赋值 created.url，兼容所有 HarmonyOS API 版本（避免 setMediaSource 缺 strategy 抛错）
+        created.url = url;
       } else {
         const source: media.MediaSource | undefined = media.createMediaSourceWithUrl(url, headers);
         if (source === undefined) {
-          throw new Error('无法创建媒体源');
+          created.url = url;
+        } else {
+          if (!this.isCurrent(created, token)) {
+            return;
+          }
+          const strategy: media.PlaybackStrategy = {
+            preferredBufferDuration: 20
+          };
+          try {
+            await this.withTimeout(created.setMediaSource(source, strategy), '媒体源设置超时');
+          } catch (_mediaSourceErr) {
+            if (!this.isCurrent(created, token)) {
+              return;
+            }
+            created.url = url;
+          }
         }
-        if (!this.isCurrent(created, token)) {
-          return;
-        }
-        await this.withTimeout(created.setMediaSource(source), '媒体源设置超时');
       }
       this.queuePrepare(created, token);
     } catch (error) {
