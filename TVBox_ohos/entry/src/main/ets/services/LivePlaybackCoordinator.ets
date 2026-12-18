@@ -457,7 +457,8 @@ export class LivePlaybackCoordinator {
     }
     const lineIndex: number = this.nextUnattemptedLine(channel);
     if (lineIndex < 0) {
-      this.recoverAdjacentChannel();
+      // 对齐 iOS 2.0：当前频道所有线路均失败时停留在当前频道，绝不跨频道自动乱跳
+      this.finishRecovery('当前频道播放失败，可尝试切换其他频道');
       return;
     }
     this.recoveryAttempts = this.recoveryAttempts + 1;
