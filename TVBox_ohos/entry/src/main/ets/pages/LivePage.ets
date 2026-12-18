@@ -631,8 +631,8 @@ struct LivePage {
     if (this.rightGroupIndex === 5) {
       const liveOpts: LiveSourceOption[] = ApiConfig.liveSourceOptions;
       if (idx >= 0 && idx < liveOpts.length) {
-        Prefs.setString(HawkConfig.LIVE_API_URL, liveOpts[idx].url);
-        this.toast(`已切换直播源：${liveOpts[idx].name || liveOpts[idx].url}`);
+        ApiConfig.applyLiveUrl(liveOpts[idx].url);
+        this.toast(`正在切换直播源：${liveOpts[idx].name || liveOpts[idx].url}`);
       } else {
         this.closePanels();
         RouterModule.push(RouteName.SETTINGS);

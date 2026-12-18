@@ -1286,6 +1286,44 @@ class ApiConfigImpl {
    * 并行拉每条 live：谁先回来谁先合并、先发事件（直播页监听 LIVE_CHANNELS_DID_LOAD 增量刷新），
    * 慢源不拖住整体 —— 与 iOS 的 withTaskGroup + 增量发布语义一致。
    */
+  /**
+   * 立即应用独立直播地址（设置页「直播地址」或直播页切换直播源调用）：
+   * 写入 Prefs、更新 liveSourceOptions 并立即异步解析 M3U/TXT 频道列表。
+   */
+  applyLiveUrl(rawUrl: string): void {
+    const trimmed: string = rawUrl.trim();
+    Prefs.setString(HawkConfig.LIVE_API_URL, trimmed);
+    const currentVod: string = Prefs.getString(HawkConfig.API_URL).trim();
+    if (currentVod.length > 0) {
+      Prefs.setString(HawkConfig.LIVE_API_URL_FOR, normalizeUrl(currentVod));
+    }
+    this.liveLoadEpoch = this.liveLoadEpoch + 1;
+    const epoch: number = this.liveLoadEpoch;
+    if (trimmed.length === 0) {
+      this.liveChannelGroupList = [];
+      this.bumpVersion();
+      AppEvents.post(LIVE_CHANNELS_DID_LOAD);
+      return;
+    }
+    const normalized: string = normalizeUrl(trimmed);
+    const exists: boolean = this.liveSourceOptions.some(
+      (o: LiveSourceOption): boolean => normalizeUrl(o.url) === normalized
+    );
+    if (!exists) {
+      const opt: LiveSourceOption = new LiveSourceOption(this.friendlyRepoName(normalized), normalized);
+      this.liveSourceOptions = [opt, ...this.liveSourceOptions];
+    }
+    const cfg: LiveConfig = new LiveConfig();
+    cfg.name = this.friendlyRepoName(normalized);
+    cfg.url = normalized;
+    this.liveChannelGroupList = [];
+    this.bumpVersion();
+    AppEvents.post(LIVE_CHANNELS_DID_LOAD);
+    this.parseLives([cfg], normalized, epoch).catch((err: Object): void => {
+      LogManager.logError(`[Live] 加载独立直播地址失败: ${describeError(err)}`);
+    });
+  }
+
   private async parseLives(lives: LiveConfig[], apiUrl: string, epoch: number): Promise<LiveChannelGroup[]> {
     const urls: string[] = [];
     for (const live of lives) {

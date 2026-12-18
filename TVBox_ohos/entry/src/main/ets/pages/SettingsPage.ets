@@ -1,6 +1,6 @@
 import { promptAction } from '@kit.ArkUI';
 import { ApiConfig } from '../services/ApiConfig';
-import { AppEvents, CONFIG_DID_RELOAD, HOME_RECOMMENDATION_DID_CHANGE } from '../services/AppEvents';
+import { AppEvents, CONFIG_DID_RELOAD, EventToken, HOME_RECOMMENDATION_DID_CHANGE, LIVE_CHANNELS_DID_LOAD } from '../services/AppEvents';
 import { DanmakuService } from '../services/DanmakuService';
 import { DataStore } from '../services/DataStore';
 import { describeError } from '../services/Http';
@@ -76,8 +76,24 @@ struct SettingsPage {
   @State private panCookieModalVisible: boolean = false;
   @State private clearHistoryConfirmVisible: boolean = false;
 
+  private configEventToken: EventToken = 0;
+  private liveEventToken: EventToken = 0;
+
   aboutToAppear(): void {
     this.syncAllState();
+    this.configEventToken = AppEvents.on(CONFIG_DID_RELOAD, (): void => this.syncAllState());
+    this.liveEventToken = AppEvents.on(LIVE_CHANNELS_DID_LOAD, (): void => this.syncAllState());
+  }
+
+  aboutToDisappear(): void {
+    if (this.configEventToken !== 0) {
+      AppEvents.off(CONFIG_DID_RELOAD, this.configEventToken);
+      this.configEventToken = 0;
+    }
+    if (this.liveEventToken !== 0) {
+      AppEvents.off(LIVE_CHANNELS_DID_LOAD, this.liveEventToken);
+      this.liveEventToken = 0;
+    }
   }
 
   private syncAllState(): void {
@@ -157,8 +173,16 @@ struct SettingsPage {
 
   private saveTextInput(): void {
     const val: string = this.inputModalValue.trim();
-    Prefs.setString(this.inputModalKey, val);
+    const key: string = this.inputModalKey;
     this.inputModalVisible = false;
+    if (key === HawkConfig.LIVE_API_URL) {
+      this.liveApiUrl = val;
+      ApiConfig.applyLiveUrl(val);
+      this.syncAllState();
+      this.toast(val.length > 0 ? '直播地址已保存，正在加载频道…' : '已清除独立直播地址');
+      return;
+    }
+    Prefs.setString(key, val);
     this.syncAllState();
     this.toast('设置已保存');
   }
@@ -210,6 +234,24 @@ struct SettingsPage {
       (r: MultiRepoEntry): boolean => r.url.trim() === this.apiUrl.trim()
     );
     return found !== undefined && found.name.length > 0 ? found.name : `${this.repos.length} 条线路`;
+  }
+
+  private currentLiveLabel(): string {
+    const saved: string = this.liveApiUrl.trim();
+    if (saved.length > 0) {
+      const matched = ApiConfig.liveSourceOptions.find(
+        (o): boolean => o.url.trim() === saved
+      );
+      if (matched !== undefined && matched.name.trim().length > 0) {
+        return matched.name.trim();
+      }
+      return saved;
+    }
+    const selected = ApiConfig.selectedLiveSource();
+    if (selected.url.trim().length > 0) {
+      return selected.name.trim().length > 0 ? selected.name.trim() : selected.url.trim();
+    }
+    return '未配置';
   }
 
   /** 像素级对齐 iOS 2.0 `TVBoxSettingTileButton`：左白字标题 + 右灰字值 + `>` 箭头 */
@@ -317,7 +359,7 @@ struct SettingsPage {
                   })
                 }
                 GridItem() {
-                  this.settingTile('直播地址', this.liveApiUrl || '未配置', '#B8C0D0', () => {
+                  this.settingTile('直播地址', this.currentLiveLabel(), '#B8C0D0', () => {
                     this.openTextInput('直播地址', '留空则跟随点播接口里的 lives',
                       HawkConfig.LIVE_API_URL, this.liveApiUrl);
                   })
