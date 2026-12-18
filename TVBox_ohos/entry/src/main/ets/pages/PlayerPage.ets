@@ -558,7 +558,7 @@ struct PlayerPage {
 
       Column({ space: 14 }) {
         Row() {
-          Text('弹幕设置')
+          Text(this.danmakuItems.length > 0 ? `弹幕设置（已加载 ${this.danmakuItems.length} 条）` : '弹幕设置')
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
@@ -777,8 +777,10 @@ struct PlayerPage {
         DanmakuOverlay({
           items: this.danmakuItems,
           currentTimeSec: this.currentTimeMs / 1000,
+          durationSec: this.durationMs / 1000,
           danmakuEnabled: this.danmakuEnabled,
           playing: this.playing,
+          playbackRate: SPEED_OPTIONS[this.speedIndex] ?? 1.0,
           settingsVersion: this.danmakuSettingsVer
         })
 

@@ -797,6 +797,11 @@ class SourceServiceImpl {
       getString(first, 'vod_play_from'), getString(first, 'vod_play_url'));
     // 响应级 msg：jar 用它在安卓端 Toast + showEmpty（功能卡的结果消息）。
     info.msg = getString(obj, 'msg');
+    info.danmakuUrl = (
+      getString(first, 'vod_danmaku').trim() ||
+      getString(first, 'danmaku').trim() ||
+      getString(first, 'danmuku').trim()
+    );
     return info;
   }
 

@@ -6,35 +6,41 @@ class ActiveDanmaku {
   x: number;
   y: number;
   width: number;
-  speedPxPerSec: number;
+  speedVpPerSec: number;
   mode: number;
   lifeSec: number;
+  track: number;
 
   constructor(text: string, color: string, x: number, y: number, width: number,
-    speedPxPerSec: number, mode: number) {
+    speedVpPerSec: number, mode: number, track: number) {
     this.text = text;
     this.color = color;
     this.x = x;
     this.y = y;
     this.width = width;
-    this.speedPxPerSec = speedPxPerSec;
+    this.speedVpPerSec = speedVpPerSec;
     this.mode = mode;
     this.lifeSec = 0;
+    this.track = track;
   }
 }
 
 /**
- * 轻量 Canvas 弹幕覆盖层，对齐 iOS 2.0 `DanmakuOverlayView`：
- * - 响应 `DanmakuService` 的开关、字号、速度、透明度、显示区域占比；
- * - 随 `currentTimeSec` 增量发射弹幕，拖动进度条自动清空并重定位游标；
+ * Canvas 弹幕覆盖层，对齐 iOS 2.0 `DanmakuOverlayView`：
+ * - 支持滚动（mode=1）、底部固定（mode=4）、顶部固定（mode=5）三种弹幕；
+ * - 使用 `vp` 字体单位，4K/高 DPI 屏下字号与描边清晰锐利；
+ * - 响应 `DanmakuService` 的开关、字号、速度、透明度、显示区域占比与播放器倍速；
+ * - 支持异步加载弹幕到达后自动重定位、拖动进度条清空重排，以及无总时长流相对时钟兜底；
  * - `HitTestMode.None` 不拦截播放器点击与手势。
  */
 @Component
 export struct DanmakuOverlay {
-  @Prop items: DanmakuItem[] = [];
+  @Prop @Watch('onItemsChange') items: DanmakuItem[] = [];
   @Prop @Watch('onTimeChange') currentTimeSec: number = 0;
+  @Prop durationSec: number = 0;
   @Prop danmakuEnabled: boolean = true;
   @Prop playing: boolean = true;
+  @Prop playbackRate: number = 1.0;
   @Prop @Watch('onSettingsChange') settingsVersion: number = 0;
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
@@ -42,12 +48,14 @@ export struct DanmakuOverlay {
   private activeList: ActiveDanmaku[] = [];
   private cursorIndex: number = 0;
   private lastTimeSec: number = -1;
+  private localClockSec: number = 0;
+  private useRelativeClock: boolean = false;
   private canvasWidth: number = 0;
   private canvasHeight: number = 0;
   private timerId: number = -1;
   private lastTickMs: number = 0;
   private mounted: boolean = false;
-  private trackLastRight: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  private trackLastRight: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -64,6 +72,18 @@ export struct DanmakuOverlay {
     this.activeList = [];
   }
 
+  private onItemsChange(): void {
+    this.activeList = [];
+    this.localClockSec = 0;
+    this.lastTimeSec = -1;
+    this.useRelativeClock = this.shouldUseRelativeClock(this.currentTimeSec);
+    const effectiveSec: number = this.useRelativeClock ? this.localClockSec : this.currentTimeSec;
+    this.cursorIndex = this.findStartIndex(Math.max(0, effectiveSec - 0.5));
+    if (this.danmakuEnabled && this.items.length > 0 && this.canvasWidth > 0) {
+      this.spawnDueItems(effectiveSec);
+    }
+  }
+
   private onSettingsChange(): void {
     if (!this.danmakuEnabled) {
       this.activeList = [];
@@ -71,16 +91,30 @@ export struct DanmakuOverlay {
     }
   }
 
+  private shouldUseRelativeClock(nowSec: number): boolean {
+    if (this.items.length === 0) {
+      return false;
+    }
+    const maxItemSec: number = this.items[this.items.length - 1].timeSec;
+    // 无总时长流（如 HLS 直播/测试流）PTS 可能从数小时起步，改用相对播放时长循环驱动弹幕
+    return this.durationSec <= 0 && nowSec > maxItemSec + 30;
+  }
+
   private onTimeChange(): void {
     if (!this.danmakuEnabled || this.items.length === 0) {
       return;
     }
     const nowSec: number = this.currentTimeSec;
+    this.useRelativeClock = this.shouldUseRelativeClock(nowSec);
+    if (this.useRelativeClock) {
+      return;
+    }
     // 检测用户拖动进度条（回跳或前跳超过 2.5s）
     if (this.lastTimeSec < 0 || Math.abs(nowSec - this.lastTimeSec) > 2.5) {
       this.activeList = [];
-      this.cursorIndex = this.findStartIndex(nowSec);
+      this.cursorIndex = this.findStartIndex(Math.max(0, nowSec - 0.5));
       this.lastTimeSec = nowSec;
+      this.spawnDueItems(nowSec);
       return;
     }
     this.lastTimeSec = nowSec;
@@ -101,45 +135,71 @@ export struct DanmakuOverlay {
     return lo;
   }
 
+  private measureDanmakuWidth(text: string, fontSize: number): number {
+    try {
+      this.ctx.font = `bold ${fontSize}vp sans-serif`;
+      const m = this.ctx.measureText(text);
+      if (m && Number.isFinite(m.width) && m.width > 0) {
+        return m.width;
+      }
+    } catch (_e) {
+    }
+    return Math.max(40, text.length * fontSize * 0.95);
+  }
+
   private spawnDueItems(nowSec: number): void {
-    if (this.canvasWidth <= 0 || this.canvasHeight <= 0) {
+    if (this.canvasWidth <= 0 || this.canvasHeight <= 0 || !this.danmakuEnabled) {
       return;
     }
     const fontSize: number = DanmakuService.fontSize;
-    const rowHeight: number = fontSize + 10;
+    const rowHeight: number = fontSize + 12;
     const maxAreaHeight: number = Math.max(rowHeight, this.canvasHeight * DanmakuService.areaRatio);
-    const trackCount: number = Math.max(1, Math.min(10, Math.floor(maxAreaHeight / rowHeight)));
-    const baseSpeed: number = (130 + this.canvasWidth * 0.08) * DanmakuService.speed;
+    const trackCount: number = Math.max(1, Math.min(this.trackLastRight.length, Math.floor(maxAreaHeight / rowHeight)));
+    const rate: number = Math.max(0.5, Math.min(2.0, this.playbackRate));
+    const baseSpeed: number = (130 + this.canvasWidth * 0.11) * DanmakuService.speed * rate;
 
     let spawnedInTick: number = 0;
-    while (this.cursorIndex < this.items.length && spawnedInTick < 6) {
+    while (this.cursorIndex < this.items.length && spawnedInTick < 8) {
       const it: DanmakuItem = this.items[this.cursorIndex];
-      if (it.timeSec > nowSec + 0.15) {
+      if (it.timeSec > nowSec + 0.2) {
         break;
       }
       this.cursorIndex = this.cursorIndex + 1;
-      if (nowSec - it.timeSec > 1.5) {
+      if (nowSec - it.timeSec > 2.0) {
         continue;
       }
-      if (this.activeList.length >= 60) {
+      if (this.activeList.length >= 64) {
         break;
       }
-      const textWidth: number = Math.max(40, it.text.length * fontSize * 0.95);
-      // 选最不拥挤的轨道
+      const textWidth: number = this.measureDanmakuWidth(it.text, fontSize);
+      const isStatic: boolean = it.mode === 4 || it.mode === 5;
       let bestTrack: number = spawnedInTick % trackCount;
-      for (let t: number = 0; t < trackCount; t++) {
-        if (this.trackLastRight[t] < this.canvasWidth - 24) {
-          bestTrack = t;
-          break;
+      if (!isStatic) {
+        for (let t: number = 0; t < trackCount; t++) {
+          if (this.trackLastRight[t] < this.canvasWidth - 36) {
+            bestTrack = t;
+            break;
+          }
         }
       }
-      const y: number = 14 + bestTrack * rowHeight + fontSize;
-      const startX: number = it.mode === 4 || it.mode === 5
+      let y: number = 36 + bestTrack * rowHeight + fontSize;
+      if (it.mode === 4) {
+        // 底部固定弹幕
+        const bottomTrack: number = spawnedInTick % Math.min(3, trackCount);
+        y = Math.max(fontSize + 36, this.canvasHeight - 86 - bottomTrack * rowHeight);
+      } else if (it.mode === 5) {
+        // 顶部固定弹幕：避开滚动弹幕首行
+        const topTrack: number = Math.min(trackCount - 1, 1 + (spawnedInTick % Math.min(2, trackCount)));
+        y = 36 + topTrack * rowHeight + fontSize;
+      }
+      const startX: number = isStatic
         ? Math.max(12, (this.canvasWidth - textWidth) / 2)
-        : this.canvasWidth + 10;
-      const speed: number = it.mode === 4 || it.mode === 5 ? 0 : baseSpeed * (0.9 + (it.text.length % 5) * 0.05);
-      this.activeList.push(new ActiveDanmaku(it.text, it.color, startX, y, textWidth, speed, it.mode));
-      this.trackLastRight[bestTrack] = startX + textWidth;
+        : this.canvasWidth + 12;
+      const speed: number = isStatic ? 0 : baseSpeed * (0.92 + (it.text.length % 5) * 0.04);
+      this.activeList.push(new ActiveDanmaku(it.text, it.color, startX, y, textWidth, speed, it.mode, bestTrack));
+      if (!isStatic) {
+        this.trackLastRight[bestTrack] = startX + textWidth;
+      }
       spawnedInTick = spawnedInTick + 1;
     }
   }
@@ -155,6 +215,15 @@ export struct DanmakuOverlay {
       const now: number = Date.now();
       const dtSec: number = Math.min(0.1, Math.max(0.01, (now - this.lastTickMs) / 1000));
       this.lastTickMs = now;
+      if (this.danmakuEnabled && this.playing && this.items.length > 0 && this.useRelativeClock) {
+        this.localClockSec = this.localClockSec + dtSec * Math.max(0.5, Math.min(2.0, this.playbackRate));
+        const maxItemSec: number = this.items[this.items.length - 1].timeSec;
+        if (maxItemSec > 0 && this.localClockSec > maxItemSec + 4) {
+          this.localClockSec = 0;
+          this.cursorIndex = 0;
+        }
+        this.spawnDueItems(this.localClockSec);
+      }
       this.stepAndRender(dtSec);
     }, 33);
   }
@@ -175,9 +244,10 @@ export struct DanmakuOverlay {
     }
     const fontSize: number = DanmakuService.fontSize;
     const alpha: number = DanmakuService.alpha;
-    this.ctx.font = `bold ${fontSize}px sans-serif`;
+    const speedScale: number = DanmakuService.speed * Math.max(0.5, Math.min(2.0, this.playbackRate));
+    this.ctx.font = `bold ${fontSize}vp sans-serif`;
     this.ctx.globalAlpha = alpha;
-    this.ctx.lineWidth = 2.5;
+    this.ctx.lineWidth = 3;
     this.ctx.strokeStyle = '#CC000000';
 
     for (let t: number = 0; t < this.trackLastRight.length; t++) {
@@ -185,25 +255,26 @@ export struct DanmakuOverlay {
     }
 
     const kept: ActiveDanmaku[] = [];
-    const rowHeight: number = fontSize + 10;
     for (const d of this.activeList) {
+      const isStatic: boolean = d.mode === 4 || d.mode === 5;
       if (this.playing) {
         d.lifeSec = d.lifeSec + dtSec;
-        if (d.mode !== 4 && d.mode !== 5) {
-          d.x = d.x - d.speedPxPerSec * dtSec;
+        if (!isStatic) {
+          d.x = d.x - d.speedVpPerSec * dtSec;
         }
       }
-      const alive: boolean = d.mode === 4 || d.mode === 5
-        ? d.lifeSec < 3.5
-        : (d.x + d.width > -20);
+      const alive: boolean = isStatic
+        ? d.lifeSec < (3.8 / Math.max(0.6, speedScale))
+        : (d.x + d.width > -24);
       if (alive) {
         this.ctx.fillStyle = d.color;
         this.ctx.strokeText(d.text, d.x, d.y);
         this.ctx.fillText(d.text, d.x, d.y);
-        const trackIdx: number = Math.max(0, Math.min(9, Math.floor((d.y - fontSize - 14) / rowHeight)));
-        const rightEdge: number = d.x + d.width;
-        if (rightEdge > this.trackLastRight[trackIdx]) {
-          this.trackLastRight[trackIdx] = rightEdge;
+        if (!isStatic && d.track >= 0 && d.track < this.trackLastRight.length) {
+          const rightEdge: number = d.x + d.width;
+          if (rightEdge > this.trackLastRight[d.track]) {
+            this.trackLastRight[d.track] = rightEdge;
+          }
         }
         kept.push(d);
       }
@@ -219,6 +290,10 @@ export struct DanmakuOverlay {
       .onReady((): void => {
         this.canvasWidth = this.ctx.width;
         this.canvasHeight = this.ctx.height;
+        if (this.danmakuEnabled && this.items.length > 0) {
+          const effectiveSec: number = this.useRelativeClock ? this.localClockSec : this.currentTimeSec;
+          this.spawnDueItems(effectiveSec);
+        }
       })
       .onAreaChange((_old: Area, now: Area): void => {
         const w: number = Number(now.width);

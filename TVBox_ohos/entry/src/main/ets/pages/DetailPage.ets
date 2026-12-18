@@ -227,7 +227,8 @@ struct DetailPage {
       this.resolvedHeaders = result.headers;
       this.qualities = result.qualities;
       this.selectedQualityIndex = 0;
-      this.resolvedDanmakuUrl = result.danmakuUrl;
+      const fallbackDanmaku: string = this.info !== null ? this.info.danmakuUrl : '';
+      this.resolvedDanmakuUrl = result.danmakuUrl.trim().length > 0 ? result.danmakuUrl.trim() : fallbackDanmaku;
       if (result.url.trim().length === 0) {
         this.previewError = '未解析到可播放地址';
         return;

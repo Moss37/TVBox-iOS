@@ -255,6 +255,8 @@ export class VodInfo {
   sourceKey: string = '';
   /** detailContent 顶层 msg：非空且≠"数据列表"时按功能卡处理（弹 msg + 退出详情）。 */
   msg: string = '';
+  /** 详情接口可选附带的弹幕 URL（vod_danmaku / danmaku / danmuku）。 */
+  danmakuUrl: string = '';
   playFlags: string[] = [];
   playUrlMap: Map<string, Episode[]> = new Map<string, Episode[]>();
   playFlag: string = '';
